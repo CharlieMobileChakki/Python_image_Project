@@ -863,6 +863,57 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
         self.assertIn("ZERO FUSED INNER SHIRT / ZERO T-SHIRT / ZERO TIE", prompt)
         self.assertIn("STRICT COAT/JACKET TAILORING FIDELITY", prompt)
 
+    def test_outerwear_shirt_and_tie_layering_tryon(self):
+        """Verify Virtual Try-On prompt seamlessly layers jacket over shirt with necktie fastened at collar."""
+        from app.core.flow_b.tryon_stylist import build_qwen_tryon_prompt
+
+        jacket = {
+            "garment_index": 0,
+            "role": "outerwear",
+            "title": "Classic Black Tailored Blazer",
+            "colors": "solid jet black",
+            "fabric_texture": "fine wool blend suiting",
+            "surface_finish": "matte with subtle satin lapel sheen",
+            "has_logo": False,
+            "logo_and_graphics": "",
+            "patterns_and_design": "single-breasted black blazer with tailored notch lapels",
+        }
+        shirt = {
+            "garment_index": 1,
+            "role": "top",
+            "title": "Crisp White Button-Up Dress Shirt",
+            "colors": "optic white",
+            "fabric_texture": "smooth combed cotton poplin",
+            "surface_finish": "crisp matte finish",
+            "has_logo": False,
+            "logo_and_graphics": "",
+            "patterns_and_design": "classic spread collar with full button placket and long sleeves",
+        }
+        tie = {
+            "garment_index": 2,
+            "role": "neckwear",
+            "title": "Vibrant Red Silk Necktie",
+            "colors": "crimson red",
+            "fabric_texture": "smooth woven silk satin",
+            "surface_finish": "subtle silk luster",
+            "has_logo": False,
+            "logo_and_graphics": "",
+            "patterns_and_design": "tailored necktie with top knot and vertical blade drape",
+        }
+
+        prompt, cond_count = build_qwen_tryon_prompt(
+            avatar_summary="Man in his 50s with spectacles and greyish hair",
+            selected_garments=[jacket, shirt, tie],
+            selected_accessories=[],
+            avatar_gender="male",
+        )
+
+        self.assertIn("MANDATORY FORMAL 3-PIECE UPPER STYLING", prompt)
+        self.assertIn("FORMAL NECKTIE", prompt)
+        self.assertIn("Button the collar to cleanly hold the formal necktie", prompt)
+        self.assertNotIn("clearly visible at the open neck", prompt)
+        self.assertIn("Vibrant Red Silk Necktie", prompt)
+
 
 if __name__ == "__main__":
     unittest.main()

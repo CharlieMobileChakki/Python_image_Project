@@ -1284,7 +1284,9 @@
             ${isGarments ? `
               <select class="tryon-role-select" onchange="setTryonGarmentRole(${idx}, this.value)">
                 <option value="auto" ${entry.role === 'auto' ? 'selected' : ''}>Role: Auto</option>
+                <option value="outerwear" ${entry.role === 'outerwear' ? 'selected' : ''}>Coat / Jacket</option>
                 <option value="top" ${entry.role === 'top' ? 'selected' : ''}>Top / Shirt</option>
+                <option value="neckwear" ${entry.role === 'neckwear' ? 'selected' : ''}>Tie / Neckwear</option>
                 <option value="bottom" ${entry.role === 'bottom' ? 'selected' : ''}>Bottom / Pant</option>
                 <option value="outfit" ${entry.role === 'outfit' ? 'selected' : ''}>Full Outfit</option>
               </select>
@@ -1345,6 +1347,8 @@
         tryonState.garments.forEach(g => {
           if (g.role === 'top') fd.append('tops', g.file);
           else if (g.role === 'bottom') fd.append('bottoms', g.file);
+          else if (g.role === 'outerwear') fd.append('outerwears', g.file);
+          else if (g.role === 'neckwear') fd.append('neckwears', g.file);
           else fd.append('garments', g.file);
         });
         tryonState.accessories.forEach(a => fd.append('accessories', a.file));

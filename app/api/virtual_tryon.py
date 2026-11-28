@@ -55,6 +55,8 @@ async def virtual_tryon(
     garments: list[UploadFile] | None = File(None, description="Wardrobe garment images (shirts, pants, dresses, kurtas, etc.)."),
     tops: list[UploadFile] | None = File(None, description="Optional upper-body garments (shirts, t-shirts, jackets, tops)."),
     bottoms: list[UploadFile] | None = File(None, description="Optional lower-body garments (pants, jeans, trousers, skirts)."),
+    outerwears: list[UploadFile] | None = File(None, description="Optional outerwear garments (blazers, jackets, coats)."),
+    neckwears: list[UploadFile] | None = File(None, description="Optional neckwear garments (neckties, bowties, ties)."),
     accessories: list[UploadFile] | None = File(None, description="Optional accessories (watch, shoes, sunglasses, bag, jewelry)."),
     max_combinations: int = Form(2, ge=1, le=4, description="Maximum curated outfit combinations to generate (1 to 4)."),
     occasion: str = Form("smart_casual", description="Target styling occasion."),
@@ -72,7 +74,9 @@ async def virtual_tryon(
         await avatar.close()
 
     garment_entries = (
-        await _read_upload_group(tops, role_hint="top", max_items=6)
+        await _read_upload_group(outerwears, role_hint="outerwear", max_items=4)
+        + await _read_upload_group(tops, role_hint="top", max_items=6)
+        + await _read_upload_group(neckwears, role_hint="neckwear", max_items=4)
         + await _read_upload_group(bottoms, role_hint="bottom", max_items=6)
         + await _read_upload_group(garments, role_hint="auto", max_items=8)
     )[:12]

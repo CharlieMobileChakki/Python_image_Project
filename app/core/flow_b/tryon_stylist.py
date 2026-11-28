@@ -13,6 +13,7 @@ from itertools import product
 import json
 import logging
 import os
+import re
 from typing import Any
 
 import httpx
@@ -55,7 +56,7 @@ Return STRICTLY valid JSON:
 GARMENT_ANALYSIS_SYSTEM_PROMPT = """You are a master e-commerce textile, fabric texture, and apparel forensic inspector performing a deep pixel-by-pixel inspection of ONE standalone garment image.
 
 Classify:
-- `role`: "top" | "bottom" | "full_outfit" | "outerwear" (honor caller `role_hint` if valid unless clearly contradicted).
+- `role`: "top" | "bottom" | "full_outfit" | "outerwear" | "neckwear" (honor caller `role_hint` if valid unless clearly contradicted; neckties, bowties, ties, and cravats must be classified as "neckwear").
 - `target_gender`: "men" | "women" | "unisex" (e.g., sarees, lehengas, female kurtis/crop-tops/gowns -> "women"; standard t-shirts, jeans, chinos, hoodies -> "unisex" unless tailored distinctively for "men" or "women").
 
 Inspect EVERY visual pixel with extreme precision:
@@ -112,9 +113,10 @@ COMBO_CURATION_SYSTEM_PROMPT = """You are a celebrity fashion stylist curating c
 
 Rules:
 - Create up to `max_combinations` distinct, well-coordinated looks matching `avatar_gender`.
-- CRITICAL MULTI-LAYER RULE (OUTERWEAR + INNER SHIRT):
+- CRITICAL MULTI-LAYER RULE (OUTERWEAR + INNER SHIRT + NECKWEAR):
   When the catalog contains both an Outerwear item (blazer, suit jacket, coat, jacket, cardigan) AND an Inner Top (shirt, dress shirt, t-shirt, polo, sweater), prioritize layering them together in a single look!
-  Select BOTH indices `[outerwear_index, inner_top_index]` (plus bottom index if available) so the model wears the outer jacket over the inner shirt. Outerwear must NEVER be worn without an inner shirt!
+  If a Neckwear item (necktie, bowtie, tie) is also in the catalog, you MUST include it with the collared dress shirt and suit jacket ensemble!
+  Select BOTH outerwear and inner top indices, plus the neckwear index `[outerwear_index, inner_top_index, neckwear_index]` (plus bottom index if available) so the model wears the outer jacket over the inner shirt with the necktie tied neatly around the shirt collar. Outerwear must NEVER be worn without an inner shirt!
 - Pair complementary tops with bottoms (and include full_outfit entries). Order upper/full garments before bottoms.
 - If a look has ONLY upper garments (no bottom, not full_outfit), dynamically include `"complement_bottom"` describing well-matched solid jet-black/dark trousers or black denim suited to the top's style and gender.
 - If a look has ONLY lower garments/pants/jeans (no top, not full_outfit), you MUST dynamically include `"complement_top"` describing a clean, modest, solid neutral upper shirt or fitted crew-neck T-shirt suited to `avatar_gender` so the torso is NEVER shirtless.
@@ -146,21 +148,25 @@ _TOP_HINTS = (
 )
 _BOTTOM_HINTS = ("pant", "pants", "jean", "jeans", "trouser", "chino", "cargo", "short", "skirt", "joggers", "palazzo")
 _OUTFIT_HINTS = ("dress", "gown", "saree", "lehenga", "jumpsuit", "suit")
+_NECKWEAR_HINTS = ("necktie", "bowtie", "bow tie", "cravat", "ascot", "silk tie", "neck tie")
 _WOMEN_ITEM_HINTS = (
     "jhumka", "jhumkas", "earring", "earrings", "mangalsutra", "necklace", "choker", "haar",
     "bangle", "bangles", "payal", "anklet", "stiletto", "heels", "clutch", "saree", "lehenga",
     "blouse", "gown", "kurti", "salwar", "dupatta", "skirt", "nose ring", "maang tikka",
 )
 _MEN_ITEM_HINTS = ("necktie", "bowtie", "bow tie", "mens kada", "cufflink")
-_ROLE_SORT_ORDER = {"outerwear": 0, "top": 1, "bottom": 2, "full_outfit": 3}
+_ROLE_SORT_ORDER = {"outerwear": 0, "top": 1, "neckwear": 2, "bottom": 3, "full_outfit": 4}
 
 
 def _infer_garment_role(item: dict[str, Any], idx: int, total: int) -> str:
     """Infer garment role from explicit upload hint, filename keywords, or upload order."""
     hint = str(item.get("role_hint") or "auto").strip().lower()
-    if hint in ("top", "bottom", "full_outfit", "outerwear"):
+    if hint in ("top", "bottom", "full_outfit", "outerwear", "neckwear"):
         return hint
     fname = str(item.get("filename") or "").lower()
+    fname_clean = re.sub(r'[^a-zA-Z0-9]+', ' ', fname)
+    if any(k in fname for k in _NECKWEAR_HINTS) or bool(re.search(r'\b(tie|necktie|bowtie|neckwear|cravat|ascot)\b', fname_clean)):
+        return "neckwear"
     if any(k in fname for k in _OUTERWEAR_HINTS):
         return "outerwear"
     if any(k in fname for k in _TOP_HINTS):
@@ -176,6 +182,8 @@ def _infer_garment_role(item: dict[str, Any], idx: int, total: int) -> str:
 
 def _normalize_role(raw_role: str | None, fallback: str) -> str:
     val = (raw_role or "").strip().lower()
+    if val in ("neckwear", "tie", "necktie", "bowtie", "cravat"):
+        return "neckwear"
     if val in ("outerwear", "jacket", "coat", "blazer", "cardigan", "suit_jacket", "overcoat", "shrug"):
         return "outerwear"
     if val in ("top", "upper", "upper_clothes", "shirt", "t-shirt", "tshirt", "jersey", "polo"):
@@ -262,32 +270,47 @@ def _validate_face_box_2d(raw_box: Any) -> list[int] | None:
 
 
 def _generate_diverse_garment_pairs(garment_catalog: list[dict[str, Any]], max_combinations: int) -> list[list[int]]:
-    """Pair tops with bottoms, layer outerwear with inner tops, and include full outfits."""
+    """Pair tops with bottoms, layer outerwear with inner tops and neckwear, and include full outfits."""
     outerwears = [g["garment_index"] for g in garment_catalog if g["role"] == "outerwear"]
     inner_tops = [g["garment_index"] for g in garment_catalog if g["role"] == "top"]
     bottoms = [g["garment_index"] for g in garment_catalog if g["role"] == "bottom"]
     fulls = [g["garment_index"] for g in garment_catalog if g["role"] == "full_outfit"]
+    neckwears = [g["garment_index"] for g in garment_catalog if g["role"] == "neckwear"]
 
     candidates: list[list[int]] = []
 
-    # 1. Layered ensembles: Outerwear + Inner Top (+ Bottom if available)
+    # 1. Layered ensembles: Outerwear + Inner Top (+ Neckwear if available) (+ Bottom if available)
     if outerwears and inner_tops:
         if bottoms:
-            for ow, it, b in zip(outerwears, inner_tops, bottoms):
-                candidates.append([ow, it, b])
-        for ow, it in zip(outerwears, inner_tops):
-            pair = [ow, it]
-            if pair not in candidates:
-                candidates.append(pair)
+            for ow in outerwears:
+                for it in inner_tops:
+                    for b in bottoms:
+                        combo = [ow, it] + ([neckwears[0]] if neckwears else []) + [b]
+                        if combo not in candidates:
+                            candidates.append(combo)
+        for ow in outerwears:
+            for it in inner_tops:
+                combo = [ow, it] + ([neckwears[0]] if neckwears else [])
+                if combo not in candidates:
+                    candidates.append(combo)
 
-    # 2. Outerwear + Bottoms (when no inner top uploaded, or alternative look)
+    # 2. Inner Top + Neckwear (+ Bottom if available)
+    if inner_tops and neckwears and not outerwears:
+        for it in inner_tops:
+            for nw in neckwears:
+                combo = [it, nw] + ([bottoms[0]] if bottoms else [])
+                if combo not in candidates:
+                    candidates.append(combo)
+
+    # 3. Outerwear + Bottoms (when no inner top uploaded, or alternative look)
     if outerwears and bottoms:
-        for ow, b in zip(outerwears, bottoms):
-            pair = [ow, b]
-            if pair not in candidates:
-                candidates.append(pair)
+        for ow in outerwears:
+            for b in bottoms:
+                pair = [ow, b]
+                if pair not in candidates:
+                    candidates.append(pair)
 
-    # 3. Standard Tops + Bottoms
+    # 4. Standard Tops + Bottoms
     if inner_tops and bottoms:
         diag_count = min(len(inner_tops), len(bottoms))
         for i in range(diag_count):
@@ -299,7 +322,7 @@ def _generate_diverse_garment_pairs(garment_catalog: list[dict[str, Any]], max_c
             if pair not in candidates:
                 candidates.append(pair)
 
-    # 4. Standalone singles if not already represented
+    # 5. Standalone singles if not already represented
     if inner_tops and not bottoms and not outerwears:
         candidates.extend([[t] for t in inner_tops])
     elif outerwears and not inner_tops and not bottoms:
@@ -320,14 +343,19 @@ def _build_fallback_garment_item(g: dict[str, Any], idx: int, total: int) -> dic
     role = _infer_garment_role(g, idx, total)
     raw_name = str(g.get("filename") or f"Garment {idx + 1}")
     stem = os.path.splitext(raw_name)[0].replace("_", " ").replace("-", " ").strip()
+    is_neckwear = role == "neckwear" or any(k in stem.lower() for k in ("necktie", "bowtie", "bow tie", "tie", "cravat"))
+    if is_neckwear:
+        role = "neckwear"
     is_denim = any(k in stem.lower() for k in ("jean", "denim"))
     is_jersey = any(k in stem.lower() for k in ("jersey", "sport", "athletic"))
     has_logo = is_jersey or any(k in stem.lower() for k in ("logo", "crest", "graphic", "print"))
 
     tex = (
-        "heavy diagonal twill denim with authentic slub weave"
+        "smooth woven silk satin with subtle luster"
+        if is_neckwear
+        else ("heavy diagonal twill denim with authentic slub weave"
         if is_denim
-        else ("breathable athletic jersey knit with micro-mesh texture" if is_jersey else "fine woven textile fabric")
+        else ("breathable athletic jersey knit with micro-mesh texture" if is_jersey else "fine woven textile fabric"))
     )
     return {
         "garment_index": idx,
@@ -608,9 +636,17 @@ def _analyze_garment_single(
         if fabric_tex and fabric_tex.lower() not in patterns.lower():
             patterns = f"{patterns}. Fabric: {fabric_tex}".strip(". ")
 
+        role_raw = parsed.get("role")
+        title_clean = re.sub(r'[^a-zA-Z0-9]+', ' ', title.lower())
+        patterns_clean = re.sub(r'[^a-zA-Z0-9]+', ' ', patterns.lower())
+        if bool(re.search(r'\b(tie|necktie|bowtie|neckwear|cravat|ascot)\b', title_clean)) or bool(re.search(r'\b(tie|necktie|bowtie|neckwear|cravat|ascot)\b', patterns_clean)):
+            resolved_role = "neckwear"
+        else:
+            resolved_role = _normalize_role(role_raw, fallback["role"])
+
         return {
             "garment_index": idx,
-            "role": _normalize_role(parsed.get("role"), fallback["role"]),
+            "role": resolved_role,
             "target_gender": _normalize_target_gender(parsed.get("target_gender"), f"{title} {patterns}"),
             "title": title,
             "colors": str(parsed.get("colors") or fallback["colors"]).strip(),
@@ -1046,38 +1082,82 @@ def build_qwen_tryon_prompt(
     # Identify outerwear (blazer/jacket/coat) and inner tops for multi-layer architecture
     outerwear_entries: list[tuple[str, dict[str, Any]]] = []
     inner_top_entries: list[tuple[str, dict[str, Any]]] = []
+    neckwear_entries: list[tuple[str, dict[str, Any]]] = []
+
     for idx_offset, g in enumerate(selected_garments):
         tag = f"<image{2 + idx_offset}>"
         r = g.get("role", "")
         t = f"{g.get('title', '')} {g.get('patterns_and_design', '')}".lower()
-        if r == "outerwear" or any(k in t for k in _OUTERWEAR_HINTS):
+        if r == "neckwear" or any(k in t for k in ("necktie", "bowtie", "bow tie", "tie")):
+            neckwear_entries.append((tag, g))
+        elif r == "outerwear" or any(k in t for k in _OUTERWEAR_HINTS):
             outerwear_entries.append((tag, g))
         elif r == "top":
             inner_top_entries.append((tag, g))
+
+    for idx_offset, a in enumerate(selected_accessories):
+        acc_tag = f"<image{2 + len(selected_garments) + idx_offset}>"
+        at = f"{a.get('title', '')} {a.get('accessory_type', '')} {a.get('design_details', '')}".lower()
+        if any(k in at for k in ("necktie", "bowtie", "bow tie", "tie")) and not any(k in at for k in ("shoe", "boot", "pant", "bottom")):
+            neckwear_entries.append((acc_tag, a))
+
+    has_tie = bool(neckwear_entries)
+    tie_tag, tie_g = neckwear_entries[0] if has_tie else (None, None)
 
     layering_directive = ""
     if outerwear_entries and inner_top_entries:
         outer_tag, outer_g = outerwear_entries[0]
         inner_tag, inner_g = inner_top_entries[0]
+        if has_tie:
+            tie_colors = tie_g.get("colors") or "authentic vibrant"
+            layering_directive = (
+                f"MANDATORY FORMAL 3-PIECE UPPER STYLING (OUTERWEAR JACKET + INNER COLLARED DRESS SHIRT + FORMAL NECKTIE): "
+                f"The model is dressed in an impeccably tailored 3-piece formal layered ensemble: "
+                f"1. INNER DRESS SHIRT: The model wears {inner_tag} ({inner_g['title']}) as the inner shirt, neatly tucked into the waistband. "
+                f"The shirt collar is buttoned up neatly at the throat to properly hold the necktie, and the crisp {inner_g['colors']} textile fabric is cleanly visible at the chest and cuffs! "
+                f"2. FORMAL NECKTIE: The model is styled wearing the authentic {tie_tag} ({tie_g['title']}) tied cleanly around the collar of {inner_tag}! "
+                f"The tie knot (four-in-hand or windsor knot) is centered snugly at the throat collar, and the vibrant {tie_colors} tie blade drapes plumb vertically down the center placket of {inner_tag}, layered cleanly INSIDE the lapels of {outer_tag}! "
+                f"The tie knot, body, and pointed arrowhead blade tip of {tie_tag} MUST BE CLEARLY VISIBLE down the center chest! "
+                f"3. OUTER JACKET / BLAZER: The model wears {outer_tag} ({outer_g['title']}) as the outer tailored jacket layered OVER {inner_tag} and cleanly framing {tie_tag}. "
+                f"The jacket is worn with natural drape (unfastened or single-button fastened), perfectly framing the white dress shirt and the {tie_colors} necktie down the center! "
+                f"CRITICAL REFERENCE PHOTO DISCARD MANDATE: Discard any inner shirt or tie from the original {outer_tag} jacket photo itself — the model MUST wear the inner shirt {inner_tag} and the dedicated uploaded necktie {tie_tag}! "
+            )
+        else:
+            layering_directive = (
+                f"MANDATORY MULTI-LAYER STYLING ARCHITECTURE (OUTERWEAR JACKET LAYERED OVER INNER SHIRT): "
+                f"The model is dressed in a sophisticated 2-piece layered upper outfit: "
+                f"1. INNER BASE LAYER: The model wears {inner_tag} ({inner_g['title']}) directly as the inner shirt, neatly tucked into the waistband. "
+                f"The authentic collar, collar buttons, chest placket, and {inner_g['colors']} textile fabric of {inner_tag} MUST BE CLEARLY VISIBLE at the open neck and down the center chest! "
+                f"2. OUTER JACKET / BLAZER: The model wears {outer_tag} ({outer_g['title']}) as the OUTER JACKET layered cleanly OVER {inner_tag}. "
+                f"The jacket is worn with natural drape (unfastened or single-button fastened), cleanly framing and displaying the inner shirt {inner_tag} underneath. "
+                f"CRITICAL INNER SHIRT REPLACEMENT MANDATE: If the original reference photo of {outer_tag} showed a different inner shirt, t-shirt, or necktie (such as a black shirt, red tie, or mannequin), "
+                f"YOU MUST COMPLETELY DISREGARD AND REMOVE THAT ORIGINAL INNER SHIRT/TIE! "
+                f"The inner shirt worn under the jacket MUST 100% BE {inner_tag} ({inner_g['title']})! "
+                f"ABSOLUTELY DO NOT copy, paint, or keep the old inner shirt or old tie from the {outer_tag} reference photo! "
+            )
+    elif inner_top_entries and has_tie and not outerwear_entries:
+        inner_tag, inner_g = inner_top_entries[0]
+        tie_colors = tie_g.get("colors") or "authentic"
         layering_directive = (
-            f"MANDATORY MULTI-LAYER STYLING ARCHITECTURE (OUTERWEAR JACKET LAYERED OVER INNER SHIRT): "
-            f"The model is dressed in a sophisticated 2-piece layered upper outfit: "
-            f"1. INNER BASE LAYER: The model wears {inner_tag} ({inner_g['title']}) directly as the inner shirt, neatly tucked into the waistband. "
-            f"The authentic collar, collar buttons, chest placket, and {inner_g['colors']} textile fabric of {inner_tag} MUST BE CLEARLY VISIBLE at the open neck and down the center chest! "
-            f"2. OUTER JACKET / BLAZER: The model wears {outer_tag} ({outer_g['title']}) as the OUTER JACKET layered cleanly OVER {inner_tag}. "
-            f"The jacket is worn with natural drape (unfastened or single-button fastened), cleanly framing and displaying the inner shirt {inner_tag} underneath. "
-            f"CRITICAL INNER SHIRT REPLACEMENT MANDATE: If the original reference photo of {outer_tag} showed a different inner shirt, t-shirt, or necktie (such as a black shirt, red tie, or mannequin), "
-            f"YOU MUST COMPLETELY DISREGARD AND REMOVE THAT ORIGINAL INNER SHIRT/TIE! "
-            f"The inner shirt worn under the jacket MUST 100% BE {inner_tag} ({inner_g['title']})! "
-            f"ABSOLUTELY DO NOT copy, paint, or keep the old inner shirt or old tie from the {outer_tag} reference photo! "
+            f"MANDATORY COLLARED DRESS SHIRT & TIE STYLING: "
+            f"The model wears the crisp collared shirt {inner_tag} ({inner_g['title']}) with the top collar button fastened at the throat, "
+            f"and wears {tie_tag} ({tie_g['title']}) tied neatly around the collar with the knot centered at the throat and the {tie_colors} tie blade draping vertically down the front placket."
         )
     elif outerwear_entries and not inner_top_entries:
         outer_tag, outer_g = outerwear_entries[0]
         top_desc = complement_top.strip() or _dynamic_missing_garment("top", selected_garments, avatar_gender, occasion)[1]
-        layering_directive = (
-            f"MANDATORY MULTI-LAYER DRESSING: Since only an outerwear jacket was provided, layer {outer_tag} ({outer_g['title']}) over a clean, modest {top_desc} "
-            f"neatly visible at the collar and chest. The jacket must be worn over this clean inner top, never bare skin. "
-        )
+        if has_tie:
+            tie_colors = tie_g.get("colors") or "authentic"
+            layering_directive = (
+                f"MANDATORY FORMAL JACKET, SHIRT & TIE STYLING: "
+                f"Layer {outer_tag} ({outer_g['title']}) over a clean, modest {top_desc} with collar buttoned, "
+                f"and style {tie_tag} ({tie_g['title']}) neatly knotted around the collar and draped vertically down the chest."
+            )
+        else:
+            layering_directive = (
+                f"MANDATORY MULTI-LAYER DRESSING: Since only an outerwear jacket was provided, layer {outer_tag} ({outer_g['title']}) over a clean, modest {top_desc} "
+                f"neatly visible at the collar and chest. The jacket must be worn over this clean inner top, never bare skin. "
+            )
 
     garment_clauses: list[str] = []
     next_tag_idx = 2
@@ -1112,17 +1192,31 @@ def build_qwen_tryon_prompt(
             outer_tag, outer_g = outerwear_entries[0]
             inner_tag, inner_g = inner_top_entries[0]
             if tag == outer_tag:
-                extra_layer_note = f" (MANDATORY: Layer this outer jacket OVER the inner shirt {inner_tag}. Discard any inner shirt or tie from {outer_tag} itself — the inner shirt underneath MUST 100% come from {inner_tag})."
+                tie_mention = f" and formal necktie {tie_tag}" if has_tie else ""
+                extra_layer_note = f" (MANDATORY: Layer this outer jacket OVER the inner shirt {inner_tag}{tie_mention}. Discard any inner shirt or tie from {outer_tag} itself — the inner shirt underneath MUST 100% come from {inner_tag})."
             elif tag == inner_tag:
-                extra_layer_note = f" (MANDATORY: Wear this inner shirt directly under the outer jacket {outer_tag}. Keep its collar, buttons, and upper chest placket clearly visible under the jacket lapels)."
+                tie_collar = f" Button the collar to cleanly hold the formal necktie {tie_tag}." if has_tie else " Keep its collar, buttons, and upper chest placket clearly visible under the jacket lapels."
+                extra_layer_note = f" (MANDATORY: Wear this inner shirt directly under the outer jacket {outer_tag}.{tie_collar})"
+            elif has_tie and tag == tie_tag:
+                extra_layer_note = f" (MANDATORY: Tie this necktie neatly around the shirt collar of {inner_tag} with knot centered at the throat and blade draped plumb vertically down the placket inside jacket {outer_tag})."
+        elif has_tie and tag == tie_tag:
+            extra_layer_note = f" (MANDATORY: Tie this necktie neatly around the shirt collar with knot centered at the throat and blade draped plumb vertically down the placket)."
 
-        garment_clauses.append(
-            f"Dress the model's {g['role']} EXCLUSIVELY in the EXACT {g['title']} shown in {tag}: "
-            f"colors {g['colors']}; silhouette & cut: {g['patterns_and_design']}. "
-            f"EXACT FABRIC TEXTURE LOCK: Faithfully reproduce the authentic physical textile weave of {tag} — {tex}{finish_str}{stitch_str}. "
-            f"Render realistic fabric tension, natural folds, and authentic micro-texture on the material. "
-            f"{logo_instruction}{extra_layer_note}"
-        )
+        if g.get("role") == "neckwear" or any(k in g.get("title", "").lower() for k in ("necktie", "bowtie", "bow tie", "tie")):
+            garment_clauses.append(
+                f"Style the authentic {g['title']} from {tag} around the model's shirt collar: "
+                f"colors {g['colors']}; tailored knot at the throat and straight vertical blade drape down the front placket. "
+                f"EXACT FABRIC TEXTURE LOCK: Faithfully reproduce the authentic textile weave of {tag} — {tex}{finish_str}{stitch_str}. "
+                f"{logo_instruction}{extra_layer_note}"
+            )
+        else:
+            garment_clauses.append(
+                f"Dress the model's {g['role']} EXCLUSIVELY in the EXACT {g['title']} shown in {tag}: "
+                f"colors {g['colors']}; silhouette & cut: {g['patterns_and_design']}. "
+                f"EXACT FABRIC TEXTURE LOCK: Faithfully reproduce the authentic physical textile weave of {tag} — {tex}{finish_str}{stitch_str}. "
+                f"Render realistic fabric tension, natural folds, and authentic micro-texture on the material. "
+                f"{logo_instruction}{extra_layer_note}"
+            )
 
     accessory_clauses: list[str] = []
     for a in selected_accessories:
@@ -1130,9 +1224,15 @@ def build_qwen_tryon_prompt(
             break
         tag = f"<image{next_tag_idx}>"
         next_tag_idx += 1
-        accessory_clauses.append(
-            f"Wear the EXACT {a['title']} ({a['accessory_type']}) from {tag} {a['body_placement']}: {a['design_details']}"
-        )
+        at = f"{a.get('title', '')} {a.get('accessory_type', '')}".lower()
+        if any(k in at for k in ("necktie", "bowtie", "bow tie", "tie")) and not any(k in at for k in ("shoe", "boot", "pant", "bottom")):
+            accessory_clauses.append(
+                f"Tie the authentic {a['title']} from {tag} neatly around the collared dress shirt at the throat with an elegant knot and vertical blade drape down the front placket: {a['design_details']}"
+            )
+        else:
+            accessory_clauses.append(
+                f"Wear the EXACT {a['title']} ({a['accessory_type']}) from {tag} {a['body_placement']}: {a['design_details']}"
+            )
 
     has_top = any(g["role"] in ("top", "outerwear", "full_outfit") for g in selected_garments)
     has_bottom = any(g["role"] in ("bottom", "full_outfit") for g in selected_garments)
