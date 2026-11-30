@@ -172,6 +172,15 @@ def validate_product_output(
         else:
             border_score = 1.0
 
+        # Category Classification
+        cat_str = str((plan or {}).get("category") or "").lower()
+        trouser_fit_str = str((plan or {}).get("trouser_fit") or "").lower()
+        is_trouser_item = any(k in cat_str for k in ("pant", "jean", "trouser", "churidar", "salwar", "bottom", "cargo", "denim")) or any(k in trouser_fit_str for k in ("flare", "skinny", "wide", "bootcut", "baggy", "straight", "bell_bottom"))
+        is_dress = any(k in cat_str for k in ("dress", "maxi", "bodycon", "gown", "frock", "wrap dress"))
+        has_plan_embroidery = bool((plan or {}).get("has_embroidery")) or any(k in cat_str for k in ("embroid", "zari", "chikan", "phulkari"))
+        is_ethnic = not is_dress and (any(k in cat_str for k in ("kurta", "kurti", "salwar", "saree", "sari", "lehenga", "sherwani", "anarkali", "dupatta")) or (has_plan_embroidery and any(k in cat_str for k in ("desi", "indian", "ethnic", "traditional"))))
+        is_shirt = any(k in cat_str for k in ("shirt", "blouse", "top", "tee", "t-shirt", "polo", "jacket", "coat"))
+
         # Neckline / Collar Verification:
         # Check if plan requested collarless / round neck with slit vs accidental high collar
         neckline_verified = True
@@ -183,7 +192,7 @@ def validate_product_output(
             "collarless" in plan_collar
             or any(k in plan_neckline for k in ("round", "v_neck", "v-neck", "v neck", "slit", "scoop", "sweetheart", "off_shoulder", "off-shoulder", "cowl", "square"))
         )
-        if is_collarless_or_open_neck:
+        if is_collarless_or_open_neck and not is_dress:
             # Measure top contour dip relative to shoulder-neck crests
             top_slice_h = int(h_out * 0.40)
             top_out_fg = out_fg[:top_slice_h, :]
@@ -222,14 +231,6 @@ def validate_product_output(
             embroidery_preservation = 1.0
 
         # Garment Geometry Verification (Trouser leg silhouette & knee-to-flare ratio)
-        cat_str = str((plan or {}).get("category") or "").lower()
-        trouser_fit_str = str((plan or {}).get("trouser_fit") or "").lower()
-        is_trouser_item = any(k in cat_str for k in ("pant", "jean", "trouser", "churidar", "salwar", "bottom", "cargo", "denim")) or any(k in trouser_fit_str for k in ("flare", "skinny", "wide", "bootcut", "baggy", "straight", "bell_bottom"))
-        is_dress = any(k in cat_str for k in ("dress", "maxi", "bodycon", "gown", "frock", "wrap dress"))
-        has_plan_embroidery = bool((plan or {}).get("has_embroidery")) or any(k in cat_str for k in ("embroid", "zari", "chikan", "phulkari"))
-        is_ethnic = not is_dress and (any(k in cat_str for k in ("kurta", "kurti", "salwar", "saree", "sari", "lehenga", "sherwani", "anarkali", "dupatta")) or (has_plan_embroidery and any(k in cat_str for k in ("desi", "indian", "ethnic", "traditional"))))
-        is_shirt = any(k in cat_str for k in ("shirt", "blouse", "top", "tee", "t-shirt", "polo", "jacket", "coat"))
-
         geometry_metrics = None
         geometry_verified = True
         errors = []
