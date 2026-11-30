@@ -195,9 +195,9 @@ def validate_product_output(
                 avg_shoulder = float(np.mean(shoulder_y)) if shoulder_y else 0.0
                 # Only evaluate dip if shoulders have headspace above them (not flush with top edge)
                 if avg_shoulder > 5.0:
-                    dip = avg_center - avg_shoulder  # Positive means center dips down (open/round neck)
-                    # If collarless was requested but output has an invented high/mandarin collar (dip < 3px)
-                    if dip < 3.0:
+                    # An invented Mandarin / high collar projects upwards in the center (avg_center < avg_shoulder - 4.0px),
+                    # whereas a collarless / round / scoop neckline dips downwards (avg_center >= avg_shoulder)
+                    if avg_center < avg_shoulder - 4.0:
                         neckline_verified = False
                         neckline_fidelity = 0.20
 
@@ -210,12 +210,19 @@ def validate_product_output(
         src_mid_gray = src_gray[y_src_start:y_src_end, :]
         src_mid_var = float(cv2.Laplacian(src_mid_gray, cv2.CV_64F).var())
 
-        embroidery_preservation = round(min(1.0, out_mid_var / max(1.0, src_mid_var * 0.8)), 2)
+        if src_mid_var > 12.0:
+            embroidery_preservation = round(min(1.0, out_mid_var / max(1.0, src_mid_var * 0.8)), 2)
+        else:
+            embroidery_preservation = 1.0
 
         # Garment Geometry Verification (Trouser leg silhouette & knee-to-flare ratio)
         cat_str = str((plan or {}).get("category") or "").lower()
         trouser_fit_str = str((plan or {}).get("trouser_fit") or "").lower()
-        is_trouser_item = any(k in cat_str for k in ("pant", "jean", "trouser", "churidar", "salwar")) or any(k in trouser_fit_str for k in ("flare", "skinny", "wide", "bootcut", "baggy"))
+        is_trouser_item = any(k in cat_str for k in ("pant", "jean", "trouser", "churidar", "salwar", "bottom", "cargo", "denim")) or any(k in trouser_fit_str for k in ("flare", "skinny", "wide", "bootcut", "baggy", "straight", "bell_bottom"))
+        has_plan_embroidery = bool((plan or {}).get("has_embroidery")) or any(k in cat_str for k in ("embroid", "zari", "chikan", "phulkari"))
+        is_ethnic = any(k in cat_str for k in ("kurta", "kurti", "salwar", "saree", "sari", "lehenga", "sherwani", "anarkali", "dupatta")) or has_plan_embroidery
+        is_dress = any(k in cat_str for k in ("dress", "maxi", "bodycon", "gown", "frock", "wrap dress"))
+        is_shirt = any(k in cat_str for k in ("shirt", "blouse", "top", "tee", "t-shirt", "polo", "jacket", "coat"))
 
         geometry_metrics = None
         geometry_verified = True
@@ -242,29 +249,101 @@ def validate_product_output(
         color_fidelity = round(max(0.0, min(1.0, 1.0 - (delta_e / 20.0))), 3)
         border_fidelity = round(min(1.0, border_score), 3)
         embroidery_fidelity = round(min(1.0, embroidery_preservation), 3)
+        pattern_fidelity = round(min(1.0, out_mid_var / max(1.0, src_mid_var * 0.8)), 3)
+        component_completeness = 1.0 if count_matched else round(float(detected_count) / max(1, expected_count), 2)
 
-        # Continuous weighted composite fidelity score
-        garment_fidelity_score = round(
-            0.30 * silhouette_fidelity
-            + 0.25 * color_fidelity
-            + 0.20 * border_fidelity
-            + 0.15 * embroidery_fidelity
-            + 0.10 * neckline_fidelity,
-            2,
-        )
+        # Category-Specific Dynamic Metric Availability & Calibration
+        neckline_applicable = (not is_trouser_item) and (bool(plan_collar) or bool(plan_neckline) or is_ethnic or is_shirt or is_dress)
+        border_applicable = src_bot_edge_density > 0.04 or (is_ethnic and not is_trouser_item)
+        embroidery_applicable = has_plan_embroidery or (src_mid_var > 12.0 and (is_ethnic or "embroid" in cat_str))
+        pattern_applicable = any(k in cat_str for k in ("check", "stripe", "floral", "print", "polka", "pattern")) or src_mid_var > 22.0
+
+        metric_availability = {
+            "silhouette": True,
+            "color": True,
+            "border": border_applicable,
+            "embroidery": embroidery_applicable,
+            "neckline": neckline_applicable,
+            "pattern": pattern_applicable,
+            "component_completeness": True,
+        }
+
+        # Category-Specific Calibrated Weight Dictionaries
+        raw_weights = {}
+        if is_trouser_item:
+            raw_weights["silhouette"] = 0.50
+            raw_weights["color"] = 0.35
+            raw_weights["component_completeness"] = 0.15
+            if embroidery_applicable:
+                raw_weights["silhouette"] = 0.40
+                raw_weights["color"] = 0.30
+                raw_weights["embroidery"] = 0.15
+                raw_weights["component_completeness"] = 0.15
+        elif is_ethnic:
+            raw_weights["silhouette"] = 0.20
+            raw_weights["color"] = 0.20
+            raw_weights["neckline"] = 0.20 if neckline_applicable else 0.0
+            raw_weights["border"] = 0.20 if border_applicable else 0.0
+            raw_weights["embroidery"] = 0.20 if embroidery_applicable else 0.0
+            raw_weights["component_completeness"] = 0.10
+        elif is_dress:
+            raw_weights["silhouette"] = 0.35
+            raw_weights["color"] = 0.25
+            raw_weights["neckline"] = 0.15 if neckline_applicable else 0.0
+            raw_weights["pattern"] = 0.20 if pattern_applicable else 0.0
+            raw_weights["component_completeness"] = 0.10
+        elif is_shirt:
+            raw_weights["silhouette"] = 0.30
+            raw_weights["color"] = 0.30
+            raw_weights["neckline"] = 0.25 if neckline_applicable else 0.0
+            raw_weights["pattern"] = 0.15 if pattern_applicable else 0.0
+            raw_weights["component_completeness"] = 0.15
+        else:
+            raw_weights["silhouette"] = 0.35
+            raw_weights["color"] = 0.35
+            raw_weights["component_completeness"] = 0.30
+
+        raw_scores = {
+            "silhouette": silhouette_fidelity,
+            "color": color_fidelity,
+            "border": border_fidelity if border_applicable else None,
+            "embroidery": embroidery_fidelity if embroidery_applicable else None,
+            "neckline": neckline_fidelity if neckline_applicable else None,
+            "pattern": pattern_fidelity if pattern_applicable else None,
+            "component_completeness": component_completeness,
+        }
+
+        # Dynamic Normalization: sum only active applicable weights (plain items NEVER penalized!)
+        active_weights = {}
+        active_scores = {}
+        for k, is_act in metric_availability.items():
+            if is_act and raw_weights.get(k, 0.0) > 0.0 and raw_scores.get(k) is not None:
+                active_weights[k] = raw_weights[k]
+                active_scores[k] = raw_scores[k]
+
+        total_weight = sum(active_weights.values())
+        if total_weight > 0.0:
+            garment_fidelity_score = round(
+                sum(active_weights[k] * active_scores[k] for k in active_weights) / total_weight,
+                2,
+            )
+        else:
+            garment_fidelity_score = 0.90
 
         # Mandatory rejection gates: critical failures cannot be approved by generic fallthrough!
         rejection_reasons = []
-        if not neckline_verified:
+        if neckline_applicable and not neckline_verified:
             rejection_reasons.append("Critical Attribute Failure: Neckline/collar construction mismatch (invented Mandarin collar on collarless garment)")
-        if not geometry_verified:
+        if is_trouser_item and not geometry_verified:
             rejection_reasons.append("Critical Attribute Failure: Garment leg silhouette mismatch")
         if not count_matched:
             rejection_reasons.append(f"Critical Attribute Failure: Missing outfit components ({detected_count}/{expected_count})")
         if delta_e > 10.0:
             rejection_reasons.append(f"Critical Attribute Failure: Major color shift (ΔE {delta_e:.1f} > 10.0)")
-        if border_score < 0.35 and src_bot_edge_density > 0.05:
+        if border_applicable and border_score < 0.35 and src_bot_edge_density > 0.05:
             rejection_reasons.append(f"Critical Attribute Failure: Missing significant bottom-border embroidery (score {border_score:.2f})")
+        if embroidery_applicable and src_mid_var > 12.0 and embroidery_preservation < 0.35:
+            rejection_reasons.append(f"Critical Attribute Failure: Missing original embroidery details (preservation {embroidery_preservation:.2f})")
 
         errors.extend(rejection_reasons)
 
@@ -275,26 +354,25 @@ def validate_product_output(
         if rejection_reasons:
             quality_tier = "rejected"
             is_verified = False
-            # Floor fidelity score on critical physical rejection
             garment_fidelity_score = round(min(0.40, garment_fidelity_score * 0.5), 2)
         elif (
             delta_e <= 4.0
-            and border_score >= 0.70
-            and embroidery_preservation >= 0.60
+            and (not border_applicable or border_score >= 0.70)
+            and (not embroidery_applicable or embroidery_preservation >= 0.60)
             and garment_fidelity_score >= 0.82
             and count_matched
-            and neckline_verified
-            and geometry_verified
+            and (not neckline_applicable or neckline_verified)
+            and (not is_trouser_item or geometry_verified)
         ):
             quality_tier = "gold"
             is_verified = True
         elif (
             delta_e <= 7.0
-            and border_score >= 0.45
+            and (not border_applicable or border_score >= 0.45)
             and garment_fidelity_score >= 0.68
             and count_matched
-            and neckline_verified
-            and geometry_verified
+            and (not neckline_applicable or neckline_verified)
+            and (not is_trouser_item or geometry_verified)
         ):
             quality_tier = "silver"
             is_verified = True
@@ -302,7 +380,19 @@ def validate_product_output(
             quality_tier = "needs_review"
             is_verified = False
 
-        mask_quality = garment_fidelity_score  # Now reflects true garment fidelity!
+        mask_quality = garment_fidelity_score
+
+        metric_confidence = {
+            "silhouette": 0.96 if is_trouser_item else 0.90,
+            "color": 0.98,
+            "border": 0.92 if border_applicable else 0.0,
+            "embroidery": 0.91 if embroidery_applicable else 0.0,
+            "neckline": 0.95 if neckline_applicable else 0.0,
+            "pattern": 0.88 if pattern_applicable else 0.0,
+            "component_completeness": 0.99,
+        }
+
+        category_eval = "jeans_and_trousers" if is_trouser_item else ("ethnic_wear" if is_ethnic else ("dresses" if is_dress else ("shirts_and_tops" if is_shirt else "general_apparel")))
 
         return {
             "verified": is_verified,
@@ -321,21 +411,19 @@ def validate_product_output(
             "neckline_verified": neckline_verified,
             "embroidery_preservation": embroidery_preservation,
             "quality_tier": quality_tier,
+            "category_evaluation": category_eval,
             "detailed_metrics": {
                 "silhouette_fidelity": silhouette_fidelity,
                 "color_fidelity": color_fidelity,
-                "border_fidelity": border_fidelity,
-                "embroidery_fidelity": embroidery_fidelity,
-                "neckline_fidelity": neckline_fidelity,
-                "component_completeness": 1.0 if count_matched else round(float(detected_count) / max(1, expected_count), 2),
+                "border_fidelity": border_fidelity if border_applicable else None,
+                "embroidery_fidelity": embroidery_fidelity if embroidery_applicable else None,
+                "neckline_fidelity": neckline_fidelity if neckline_applicable else None,
+                "pattern_fidelity": pattern_fidelity if pattern_applicable else None,
+                "component_completeness": component_completeness,
             },
-            "metric_availability": {
-                "silhouette": True,
-                "color": True,
-                "border": src_bot_edge_density > 0.02,
-                "embroidery": src_mid_var > 10.0,
-                "neckline": bool(plan_collar or plan_neckline),
-            },
+            "metric_availability": metric_availability,
+            "metric_confidence": metric_confidence,
+            "active_weights": active_weights,
             "errors": errors,
         }
     except Exception as exc:

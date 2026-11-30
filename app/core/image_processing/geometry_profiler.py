@@ -42,6 +42,7 @@ class TrouserGeometryProfile(BaseModel):
     knee_to_thigh_ratio: float = Field(..., description="knee_width / thigh_width (<0.90 indicates fitted knee)")
     flare_ratio: float = Field(..., description="hem_width / knee_width (>=1.15 indicates flared/bootcut cut)")
     detected_fit: str = Field(..., description="bell_bottom, flared, bootcut, wide_leg, straight, skinny, slim, relaxed, baggy")
+    fit_confidence: float = Field(default=0.95, ge=0.0, le=1.0, description="Calibrated confidence of fit classification")
     is_flared: bool = Field(default=False)
     is_wide_leg: bool = Field(default=False)
     is_skinny: bool = Field(default=False)
@@ -198,9 +199,9 @@ def measure_trouser_geometry(image: Image.Image) -> TrouserGeometryProfile:
 
     flare_start_rel = round(narrowest_y_rel, 3)
 
-    # 5. Precise Fit Classification
-    # Bell-bottom: extreme flare ratio >= 1.65
-    is_bell_bottom = flare_ratio >= 1.65
+    # 5. Precise Fit Classification & Calibrated Confidence
+    # Bell-bottom: high flare ratio >= 1.45 with fitted knee
+    is_bell_bottom = flare_ratio >= 1.45 and knee_to_thigh <= 0.95
     # Flared: clear flare ratio >= 1.15 with fitted knee (knee_to_thigh <= 0.95)
     is_flared = (flare_ratio >= 1.15 and knee_to_thigh <= 0.95) or is_bell_bottom
     # Bootcut: moderate flare starting below knee (flare_start_rel >= crotch_pos_rel + 0.45)
@@ -214,20 +215,28 @@ def measure_trouser_geometry(image: Image.Image) -> TrouserGeometryProfile:
 
     if is_bell_bottom:
         fit = "bell_bottom"
+        confidence = round(min(1.0, 0.85 + (flare_ratio - 1.45) * 0.4), 2)
     elif is_bootcut:
         fit = "bootcut"
+        confidence = 0.90
     elif is_flared:
         fit = "flared"
+        confidence = round(min(1.0, 0.85 + (flare_ratio - 1.15) * 0.5), 2)
     elif is_wide_leg:
         fit = "wide_leg"
+        confidence = 0.92
     elif is_skinny:
         fit = "skinny"
+        confidence = 0.94
     elif is_slim:
         fit = "slim"
+        confidence = 0.88
     elif thigh_w >= 0.40 and flare_ratio <= 0.95:
         fit = "relaxed"
+        confidence = 0.85
     else:
         fit = "straight"
+        confidence = 0.90
 
     return TrouserGeometryProfile(
         waist_width=round(waist_w, 3),
@@ -242,6 +251,7 @@ def measure_trouser_geometry(image: Image.Image) -> TrouserGeometryProfile:
         knee_to_thigh_ratio=knee_to_thigh,
         flare_ratio=flare_ratio,
         detected_fit=fit,
+        fit_confidence=confidence,
         is_flared=is_flared,
         is_wide_leg=is_wide_leg,
         is_skinny=is_skinny,

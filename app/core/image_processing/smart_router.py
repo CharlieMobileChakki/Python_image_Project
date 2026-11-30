@@ -128,16 +128,34 @@ def detect_human_presence_detailed(image: Image.Image) -> tuple[bool, float, dic
                 bgr_320 = cv2.resize(bgr, (320, 320), interpolation=cv2.INTER_LINEAR)
                 _, faces = detector.detect(bgr_320)
                 if faces is not None and len(faces) > 0:
-                    best_conf = float(np.max(faces[:, -1]))
-                    if best_conf >= 0.45:
-                        has_face = True
+                    # Filter out faces that are printed on the garment (torso/chest: y > 0.25)
+                    # For a real human wearer, the face center y in normalized coords must be in head region (y <= 0.25)
+                    valid_head_faces = []
+                    graphic_print_faces = []
+                    for face in faces:
+                        f_conf = float(face[-1])
+                        if f_conf < 0.45:
+                            continue
+                        face_y_center = (float(face[1]) + float(face[3]) / 2.0) / 320.0
+                        if face_y_center <= 0.25:
+                            valid_head_faces.append((f_conf, face_y_center))
+                        else:
+                            graphic_print_faces.append((f_conf, face_y_center))
+
+                    if valid_head_faces:
+                        best_conf = max(f[0] for f in valid_head_faces)
                         face_conf = round(best_conf, 3)
                         return True, face_conf, {
                             "method": "yunet_face_detector",
                             "face_detected": True,
                             "confidence": face_conf,
-                            "reason": f"Human face confirmed via YuNet (confidence {face_conf:.2f})",
+                            "reason": f"Human face confirmed via YuNet at head position (confidence {face_conf:.2f})",
+                            "graphic_face_detected": False,
                         }
+                    elif graphic_print_faces:
+                        logger.info(
+                            "[SMART ROUTER] Face detected in torso/chest region (y > 0.25). Classifying as graphic print on clothing, NOT human wearer."
+                        )
             except Exception as face_err:
                 logger.warning("YuNet face detector error: %s", face_err)
 
@@ -225,6 +243,45 @@ def detect_human_presence(image: Image.Image) -> bool:
     return has_human
 
 
+def is_garment_border_clipped(image: Image.Image) -> tuple[bool, str]:
+    """Detect whether a garment foreground is clipped or truncated by image frame boundaries."""
+    try:
+        import cv2
+        rgb = np.array(image.convert("RGB"))
+        h, w = rgb.shape[:2]
+
+        # Sample border background colors (5% margins)
+        cw, ch = max(4, int(w * 0.05)), max(4, int(h * 0.05))
+        corners = [rgb[:ch, :cw], rgb[:ch, -cw:], rgb[-ch:, :cw], rgb[-ch:, -cw:]]
+        corner_means = [np.mean(c, axis=(0, 1)) for c in corners]
+        bg_mean = np.mean(corner_means, axis=0)
+
+        # Distinguish foreground by color distance from background
+        diff = np.linalg.norm(rgb.astype(float) - bg_mean, axis=2)
+        fg_mask = diff > 24.0
+
+        if np.sum(fg_mask) < 500:
+            return False, "Insufficient foreground contrast"
+
+        # Check border touches along boundaries
+        left_touch = float(np.sum(fg_mask[:, 0])) / float(h)
+        right_touch = float(np.sum(fg_mask[:, -1])) / float(h)
+        top_touch = float(np.sum(fg_mask[0, :])) / float(w)
+
+        # If clipped across left or right boundary (> 20% of border height)
+        if left_touch > 0.20 or right_touch > 0.20:
+            return True, f"Garment clipped at lateral canvas edge (left: {left_touch:.1%}, right: {right_touch:.1%})"
+
+        # If clipped across top border (> 25% of border width)
+        if top_touch > 0.25:
+            return True, f"Garment clipped at top canvas edge ({top_touch:.1%})"
+
+        return False, "Garment completely within frame boundaries"
+    except Exception as exc:
+        logger.warning("Border clipping check skipped: %s", exc)
+        return False, str(exc)
+
+
 def classify_image_processing_route(
     image: Image.Image,
     target_garment: str = "all",
@@ -245,6 +302,22 @@ def classify_image_processing_route(
 
     has_human, face_conf, human_meta = detect_human_presence_detailed(image)
     clean_bg = is_clean_light_background(image)
+    is_clipped, clip_reason = is_garment_border_clipped(image)
+
+    # Route E: Partially visible or occluded garment (clipped by canvas boundary)
+    if is_clipped and not has_human:
+        return RouteClassification(
+            route=ProcessingRoute.ROUTE_E_OCCLUDED_GARMENT,
+            confidence=0.93,
+            reason=f"Partially visible / occluded garment: {clip_reason}. Reference inpainting required.",
+            is_already_isolated=False,
+            has_human_wearer=False,
+            face_detected=False,
+            face_confidence=None,
+            background_is_clean_white=clean_bg,
+            estimated_item_count=1,
+            scene_type="clipped_or_occluded",
+        )
 
     # Route A: Already isolated catalogue garment (flat lay, mannequin, or ghost mannequin on clean white background)
     if clean_bg and not has_human:

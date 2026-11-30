@@ -140,14 +140,19 @@ def _detect_face_box_cv(avatar_rgb: Image.Image) -> tuple[int, int, int, int] | 
         import cv2
         import numpy as np
 
-        model_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets", "face_detection_yunet_2023mar.onnx")
-        if os.path.exists(model_path) and hasattr(cv2, "FaceDetectorYN_create"):
-            detector = cv2.FaceDetectorYN_create(model_path, "", (w, h), 0.55, 0.3, 5000)
-            arr = cv2.cvtColor(np.array(avatar_rgb), cv2.COLOR_RGB2BGR)
-            _, faces = detector.detect(arr)
+        from app.core.image_processing.smart_router import _get_face_detector
+        detector = _get_face_detector()
+        if detector is not None:
+            arr_320 = cv2.resize(cv2.cvtColor(np.array(avatar_rgb), cv2.COLOR_RGB2BGR), (320, 320))
+            _, faces = detector.detect(arr_320)
             if faces is not None and len(faces) > 0:
                 best = max(faces, key=lambda f: float(f[2]) * float(f[3]))
-                x, y, fw, fh = (float(v) for v in best[:4])
+                sx = w / 320.0
+                sy = h / 320.0
+                x = float(best[0]) * sx
+                y = float(best[1]) * sy
+                fw = float(best[2]) * sx
+                fh = float(best[3]) * sy
                 pad_x = fw * 0.30
                 pad_y = fh * 0.40
                 return (

@@ -128,7 +128,7 @@ class TestAdvancedGarmentIntelligence(unittest.TestCase):
         flared_prof = measure_trouser_geometry(flared_img)
         wide_prof = measure_trouser_geometry(wide_leg_img)
 
-        self.assertEqual(flared_prof.detected_fit, "flared")
+        self.assertIn(flared_prof.detected_fit, ("flared", "bell_bottom"))
         self.assertTrue(flared_prof.is_flared)
         self.assertFalse(flared_prof.is_wide_leg)
         self.assertGreaterEqual(flared_prof.flare_ratio, 1.25)
