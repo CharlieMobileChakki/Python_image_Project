@@ -96,6 +96,26 @@ FULL_OUTFIT_STUDIO_RULES = (
     "Pure solid white background (#FFFFFF), completely free of any person, model, face, hair, neck, skin, arms, hands, legs, bed, mattress, bedsheet, blanket, carpet, floor, furniture, or shadows."
 )
 
+DRESS_AND_GOWN_STUDIO_RULES = (
+    "Pristine luxury e-commerce 3D ghost-mannequin catalog presentation (Net-a-Porter / Vogue / Zara Eveningwear fashion hero shot): "
+    "EXCLUSIVELY THE COMPLETE STANDALONE ONE-PIECE DRESS / EVENING GOWN / BALL GOWN: "
+    "MANDATORY ONE-PIECE DRESS ARCHITECTURE (DO NOT TRUNCATE SKIRT, DO NOT CONVERT TO KURTA/TOP): "
+    "The output MUST depict the complete, unbroken, one-piece dress from the neckline down through the bodice, waistline, and the ENTIRE full-length skirt and hem/train floating upright on pure solid white (#FFFFFF). "
+    "ABSOLUTELY DO NOT crop, truncate, amputate, or remove the bottom skirt or train! "
+    "ABSOLUTELY DO NOT convert, redesign, or boxify this dress into an Indian kurta, kurti, shirt, blouse, tunic, or separate top! "
+    "CRITICAL GOWN NECKLINE & BODICE FIDELITY: "
+    "Reconstruct the authentic bodice construction directly from reference: if off-shoulder, sweetheart, strapless, cowl, scoop, deep V-neck, or sleeveless, maintain that EXACT neckline architecture. "
+    "ABSOLUTELY DO NOT add a round collar, mandarin collar, shirt collar, or high neck if not present in the reference! "
+    "CRITICAL SLEEVE LENGTH ACCURACY: "
+    "Preserve the authentic sleeve design: if sleeveless, strapless, or off-shoulder, generate ZERO sleeves (open hollow armholes)! If short sleeves, keep strictly short sleeves! If long sleeves, keep long sleeves! "
+    "CRITICAL SKIRT & TRAIN VOLUME: "
+    "Preserve the authentic skirt silhouette: if voluminous ball gown, A-line flare, flared mermaid, bodycon, or floor-length cascading train, capture the full volumetric sweep and sweeping hemline folds. "
+    "MANDATORY FABRIC TEXTURE & WEAVE LOCK: Reconstruct authentic microscopic textile drape: lustrous satin, fluid silk, delicate tulle, plush velvet, sheer chiffon, or structural taffeta with genuine light reflection and liquid folds. "
+    "CRITICAL MULTI-ZONE EMBROIDERY & EMBELLISHMENTS: "
+    "Faithfully preserve authentic bodice embroidery, beadwork, sequin motifs, floral appliqués, and waist detailing directly matching the reference photo. "
+    "Pure solid white background (#FFFFFF), completely free of any person, model, face, hair, neck, skin, arms, hands, legs, bed, mattress, bedsheet, blanket, carpet, floor, furniture, or shadows."
+)
+
 DUPATTA_STUDIO_RULES = (
     "Pristine e-commerce 3D catalog presentation (Myntra / FabIndia / Ajio Fashion hero shot): "
     "Standalone traditional Indian dupatta / scarf / stole / shawl displayed in an elegant vertical flowing cascade on an invisible mount. "
@@ -259,9 +279,20 @@ CRITICAL RULES:
            If the jacket is closed/buttoned in the reference photo, IT MUST REMAIN COMPLETELY CLOSED AND BUTTONED in the ghost mannequin shot!
            ABSOLUTELY DO NOT open the jacket, unbutton the placket, or carve an open chest hollow aperture when removing the wearer!
            The ghost mannequin hollow interior is strictly at the top neck opening (showing inner collar and neck lining), open sleeve cuffs, and bottom hem.
-   - Neckline / Collar: Exact shape (e.g., pointed work collar, spread collar, notch lapel, peak lapel, shawl lapel, mandarin stand collar, polo collar, crew neck).
-   - Sleeves: Full-length, three-quarter, or half/short sleeves; note any cuff trim bands or sleeve stripes (record stripe count and colors).
-   - Slits & Hemline: Straight hemline, athletic curved hem, ribbed elastic hem, etc.
+   - Neckline & Collar: Exact shape (e.g., pointed work collar, spread collar, notch lapel, peak lapel, shawl lapel, mandarin stand collar, polo collar, crew neck, V-neck, off-shoulder, sweetheart). Note any contrast collar trim (e.g. dark green rib-knit trim on white jersey) or slit openings.
+   - Sleeves Construction:
+     * EXACT LENGTH: 'short' (ending at mid-bicep), 'sleeveless' / 'strapless', 'three_quarter' (below elbow), or 'long' (full length to wrists).
+     * NEVER default to long sleeves if the garment has short sleeves!
+     * Note contrast cuff bands (e.g. dark green cuff trim) or shoulder stripes (e.g. parallel red stripes along top of shoulders).
+   - Slits & Hemline: Straight hemline, athletic curved hem, ribbed elastic hem, floor-length train, etc.
+   - Full-Length Dresses, Evening Gowns & Ball Gowns:
+     * When analyzing a one-piece dress, evening gown, or ball gown:
+       - Category MUST BE 'dress' (never upper_clothes or kurta).
+       - Reconstruct the COMPLETE ONE-PIECE GARMENT from the neckline through the bodice, waistline, down the ENTIRE full-length skirt and train.
+       - Declare `silhouette`: {'silhouette_type': 'ball_gown' | 'a_line' | 'mermaid' | 'bodycon', 'garment_length': 'floor_length' | 'maxi', 'skirt_volume': 'voluminous_flared' | 'straight'}.
+       - Bodice & Neckline: Off-shoulder, sweetheart, strapless, cowl, or V-neck with fitted bodice contours.
+       - ABSOLUTELY DO NOT crop, truncate, or remove the bottom skirt or train!
+       - ABSOLUTELY DO NOT classify or convert a Western dress/gown into an Indian kurta, kurti, or top!
    - Structured Detail Extraction:
      * Extract `collar_style`: exact visible collar shape
      * Extract `closure_state`: 'closed', 'open', 'partially_open', or 'pullover'
@@ -912,7 +943,22 @@ def _build_final_prompt(
         )
     )
 
-    is_ethnic_kurta = not is_outerwear and not is_dupatta_or_scarf and (
+    is_dress_or_gown = not is_outerwear and not is_dupatta_or_scarf and (
+        cat in ("dress", "gown", "evening_gown", "ball_gown", "maxi_dress", "sundress", "frock", "robe")
+        or any(
+            k in full_text
+            for k in (
+                "ball gown", "ballgown", "evening gown", "evening dress",
+                "cocktail dress", "maxi dress", "bodycon dress", "prom dress", "party dress"
+            )
+        )
+        or (
+            cat == "dress"
+            and not any(k in full_text for k in ("kurta", "kurti", "anarkali", "salwar", "kameez", "sherwani"))
+        )
+    )
+
+    is_ethnic_kurta = not is_outerwear and not is_dupatta_or_scarf and not is_dress_or_gown and (
         any(
             k in full_text
             for k in (
@@ -921,13 +967,13 @@ def _build_final_prompt(
             )
         )
         or (
-            cat in ("upper_clothes", "dress", "kurta", "kurti")
+            cat in ("upper_clothes", "kurta", "kurti")
             and (
                 (pattern_and_embroidery and pattern_and_embroidery.get("has_embroidery"))
-                or any(k in full_text for k in ("embroidery", "embroidered", "threadwork", "zari", "booti", "bootis", "motifs", "floral"))
-                or (gender_category or "").lower() == "female"
+                or any(k in full_text for k in ("embroidery", "embroidered", "threadwork", "zari", "booti", "bootis", "motifs"))
             )
-            and not any(k in full_text for k in ("jacket", "blazer", "t-shirt", "jersey", "hoodie", "sweatshirt", "polo", "button-down shirt", "dress shirt"))
+            and any(k in full_text for k in ("desi", "indian", "ethnic", "salwar", "kurta", "kurti", "kameez", "chaak", "dupatta"))
+            and not any(k in full_text for k in ("jacket", "blazer", "t-shirt", "jersey", "hoodie", "sweatshirt", "polo", "button-down shirt", "dress shirt", "dress", "gown"))
         )
     )
 
@@ -1010,7 +1056,143 @@ def _build_final_prompt(
             f"{TIE_STUDIO_RULES}"
         )
 
-    if cat in ("upper_clothes", "kurta", "kurti", "tunic", "shirt", "top", "dress", "anarkali", "suit", "jacket", "coat", "blazer", "salwar_suit", "kameez"):
+    if is_dress_or_gown:
+        sil_type = (silhouette or "evening ball gown").lower()
+        neck_shape = (neckline_shape or "authentic neckline").lower()
+        slv_len = (sleeve_length or "sleeveless").lower()
+
+        # Neckline & Bodice construction
+        if any(k in neck_shape for k in ("off_shoulder", "off-shoulder", "off shoulder", "bardot", "cold shoulder")):
+            neck_item = (
+                "AUTHENTIC OFF-SHOULDER BODICE ARCHITECTURE: "
+                "Reconstruct the authentic wide, off-the-shoulder neckline framing the collarbones with structured bodice contours! "
+                "ABSOLUTELY DO NOT add a high neck, mandarin collar, shirt collar, or round t-shirt collar! "
+            )
+        elif any(k in neck_shape for k in ("sweetheart", "strapless")):
+            neck_item = (
+                "AUTHENTIC SWEETHEART / STRAPLESS BODICE: "
+                "Reconstruct the sculptural sweetheart curved neckline and tailored bustier bodice. "
+                "ABSOLUTELY DO NOT add high collars, folded collars, or straps if strapless in reference! "
+            )
+        elif any(k in neck_shape for k in ("v_neck", "v-neck", "plunge")):
+            neck_item = (
+                "AUTHENTIC V-NECKLINE BODICE: "
+                "Reconstruct the clean V-shaped neckline opening directly matching the reference photo. "
+            )
+        else:
+            neck_item = f"AUTHENTIC BODICE ARCHITECTURE: Reconstruct the clean {neck_shape} neckline directly matching reference. "
+
+        # Sleeve construction for gowns
+        if any(k in slv_len for k in ("sleeveless", "strapless", "zero", "none", "off-shoulder", "off_shoulder", "tube")):
+            sleeve_item = (
+                "CRITICAL SLEEVELESS / STRAPLESS CONSTRUCTION: "
+                "The gown has clean open hollow armhole contours (or off-shoulder shoulder drapes) with STRICTLY ZERO ADDED SLEEVES! "
+                "ABSOLUTELY DO NOT generate, paint, or add full-length sleeves, long sleeves, or wrist cuffs! "
+            )
+        elif any(k in slv_len for k in ("short", "half", "cap")):
+            sleeve_item = (
+                "CRITICAL SHORT-SLEEVE LOCK: Reconstruct authentic short/cap sleeves. ABSOLUTELY DO NOT generate full-length long sleeves! "
+            )
+        elif any(k in slv_len for k in ("3/4", "three_quarter", "elbow")):
+            sleeve_item = "CRITICAL 3/4 SLEEVE LOCK: Reconstruct authentic three-quarter sleeves ending at the forearm. "
+        else:
+            sleeve_item = "Reconstruct authentic sleeve construction matching reference photo. "
+
+        # Skirt & Train Architecture
+        if any(k in sil_type for k in ("ball_gown", "ballgown", "voluminous", "flare", "puff", "princess")):
+            skirt_item = (
+                "CRITICAL BALL GOWN SKIRT & EXTENDED TRAIN ARCHITECTURE: "
+                "Reconstruct the dramatic, voluminous, floor-length flared skirt with deep sculptural fabric folds and an extended train pooling gracefully at the baseline! "
+                "The skirt flares generously outward from the cinched waistline in a majestic bell/dome silhouette. "
+                "ABSOLUTELY DO NOT narrow, flatten, shorten, or amputate the voluminous ball gown skirt! "
+            )
+        elif any(k in sil_type for k in ("a_line", "a-line", "flared")):
+            skirt_item = (
+                "CRITICAL FULL-LENGTH A-LINE SKIRT: "
+                "Reconstruct the elegant floor-length A-line skirt flowing smoothly outward from the natural waistline down to the floor. "
+                "ABSOLUTELY DO NOT truncate or remove the skirt! "
+            )
+        elif any(k in sil_type for k in ("mermaid", "trumpet")):
+            skirt_item = (
+                "CRITICAL MERMAID / TRUMPET SKIRT: "
+                "Fitted through the hips and thighs, then dramatically flaring outward from mid-thigh/knee down to the floor. "
+            )
+        else:
+            skirt_item = (
+                "CRITICAL FULL-LENGTH ONE-PIECE DRESS: "
+                "Reconstruct the complete floor-length skirt extending all the way down from the waistline to the bottom hemline. "
+                "ABSOLUTELY DO NOT crop, truncate, or remove the lower half of the dress! "
+            )
+
+        # Bodice & Skirt Embellishments
+        pe_dict = pattern_and_embroidery if isinstance(pattern_and_embroidery, dict) else {}
+        pe_regions = pe_dict.get("regions", {}) if isinstance(pe_dict.get("regions"), dict) else {}
+        has_emb = pe_dict.get("has_embroidery") if "has_embroidery" in pe_dict else any(
+            k in full_text for k in ("embroidery", "embroidered", "sequin", "beadwork", "lace", "applique", "floral")
+        )
+        if has_emb:
+            bodice_emb = pe_regions.get("neckline_yoke") or "intricate decorative floral embroidery and beadwork across the fitted bodice and waistline"
+            emb_item = f"CRITICAL BODICE EMBROIDERY & DETAILING: Faithfully preserve the {bodice_emb} at its exact density, motif shapes, and placement without simplifying into plain fabric! "
+        else:
+            emb_item = ""
+
+        isolation_header = (
+            "Generate a pristine luxury 3D ghost-mannequin e-commerce studio catalog product photograph "
+            "(Net-a-Porter / Vogue / Zara Eveningwear fashion hero shot) showing EXCLUSIVELY the complete "
+            "standalone one-piece dress / evening gown / ball gown floating upright in a direct 0-degree straight front-facing view on a pure solid white background (#FFFFFF). "
+            "CRITICAL FULL-LENGTH ONE-PIECE GOWN MANDATE: "
+            "Reconstruct the COMPLETE unbroken one-piece garment from the neckline/bodice, through the waist, down the ENTIRE full-length skirt and train cascading down to the bottom hemline! "
+            "ABSOLUTELY DO NOT crop, truncate, or remove the bottom half or skirt! "
+            "ABSOLUTELY DO NOT convert, alter, or redesign this dress into an Indian kurta, kurti, shirt, blouse, tunic, or separate top! "
+            "No human body, NO head, NO face, NO hair, NO neck, NO skin, NO arms, NO hands, NO legs, NO feet, NO jewelry."
+        )
+
+        closure_item = f"3. {neck_item} {sleeve_item} {skirt_item} {emb_item}"
+        studio_rules_to_use = DRESS_AND_GOWN_STUDIO_RULES
+
+        pose_rectification = (
+            "MANDATORY E-COMMERCE POSE STRAIGHTENING: "
+            "1. Centered upright, perfectly straight 0-degree direct frontal shot facing the camera straight-on. "
+            "2. Symmetrical bodice architecture with level horizontal shoulders and clean hollow armhole apertures. "
+            f"{closure_item} "
+            "4. Symmetrical full-length skirt drape cascading with authentic fabric weight and train volume down to the bottom baseline. "
+            "5. Empty hollow 3D inner neckline/bodice aperture and open bottom hem with zero human body inside."
+        )
+
+        sil_clause = (
+            "AUTHENTIC LUXURY GOWN SILHOUETTE LOCK: Reconstruct authentic female evening gown proportions: "
+            "sculpted bodice, cinched natural waistline, and voluminous floor-length skirt sweep. "
+            "ABSOLUTELY DO NOT boxify into a straight shirt or convert into a traditional kurta!"
+        )
+
+        neg_clause = (
+            "STRICT NEGATIVE CONSTRAINTS (MANDATORY EXCLUSIONS): "
+            "kurta, kurti, tunic, shirt, blouse, t-shirt, pants, trousers, churidar, salwar, dupatta, "
+            "side slits, chaak, daaman, mandarin collar, stand collar, band collar, folded shirt collar, "
+            "truncated skirt, amputated skirt, missing train, cropped bottom, masculine boxy cut, "
+            "human skin, human face, human hair, mannequin body, shadows, carpet background, bedsheet."
+        )
+
+        garment_lock = (
+            "STRICT AUTHENTICITY & DESIGN CLONING (DRESS WAHI REHNA CHAHIYE): "
+            "While straightening into the e-commerce studio pose, you MUST preserve the EXACT gown design, silhouette, neckline, cut, and fabric texture from the reference photo without altering it! "
+            f"{fabric_clause}"
+            f"{logo_clause}"
+            f"{distinctive_clause}"
+        )
+
+        return (
+            f"{isolation_header} "
+            f"{pose_rectification} "
+            f"{sil_clause} "
+            f"{garment_lock} "
+            f"{surface_rejection} "
+            f"{neg_clause} "
+            f"Exact standalone one-piece dress/gown to isolate and faithfully reconstruct from reference photo: {desc_clean}. "
+            f"{studio_rules_to_use}"
+        )
+
+    if cat in ("upper_clothes", "kurta", "kurti", "tunic", "shirt", "top", "anarkali", "suit", "jacket", "coat", "blazer", "salwar_suit", "kameez"):
         if is_blazer_suit:
             wants_styled_ensemble = bool(
                 re.search(r'\bwith\s+([a-z\s]+)?(tie|bowtie|necktie)\b', label_clean.lower())
@@ -1185,12 +1367,43 @@ def _build_final_prompt(
                 "No human body, NO head, NO face, NO hair, NO neck, NO skin, NO arms, NO hands, NO legs, NO feet. "
             )
             if is_pullover:
+                neck_p = (neckline_shape or "").lower()
+                if any(k in neck_p for k in ("v_neck", "v-neck", "v neck")) or "v-neck" in full_text or "v neck" in full_text:
+                    neck_pullover_str = (
+                        "CRITICAL V-NECKLINE & CONTRAST COLLAR BAND FIDELITY: Reconstruct the authentic sharp V-shaped collar opening with its genuine contrast ribbed collar trim (e.g. dark green rib-knit V-neck band). "
+                        "ABSOLUTELY DO NOT generate a round crewneck, folded collar, or high neck stand! "
+                    )
+                elif any(k in neck_p for k in ("crew", "round")) or "crew" in full_text:
+                    neck_pullover_str = (
+                        "CRITICAL CREW NECKLINE FIDELITY: Reconstruct the authentic curved circular crew neckline with its ribbed collar band. "
+                        "ABSOLUTELY DO NOT generate a V-neck, polo collar, or mandarin collar! "
+                    )
+                else:
+                    neck_pullover_str = f"Reconstruct authentic athletic neckline opening ({neck_p or 'seamless collar'}). "
+
+                # Contrast shoulder stripes for sports jerseys
+                if any(k in full_text for k in ("shoulder stripe", "stripes on shoulder", "shoulder stripes", "parallel stripe", "maroon stripe", "red stripe")):
+                    sh_stripes = (
+                        "CRITICAL SHOULDER STRIPES FIDELITY: Reconstruct the parallel contrast stripes positioned directly along the top crest of each shoulder, running from the collar base along the shoulder seam to the sleeve head! "
+                        "ABSOLUTELY DO NOT shift or move the shoulder stripes onto the bicep, mid-arm, or chest! "
+                    )
+                else:
+                    sh_stripes = ""
+
+                # Contrast sleeve cuff trim
+                if cuff_design or any(k in full_text for k in ("cuff trim", "contrast trim", "cuff band", "sleeve trim")):
+                    cuff_trim_str = f"CRITICAL SLEEVE CUFF CONTRAST TRIM: Reconstruct matching contrast rib-knit cuff bands ({cuff_design or 'contrast cuff bands'}) at both sleeve openings. "
+                else:
+                    cuff_trim_str = ""
+
                 closure_item = (
                     "3. PULLOVER SOLID FRONT PANEL (ZERO FULL-LENGTH BUTTONS): This is an athletic pullover T-shirt / sports jersey. "
                     "The front torso across the chest, stomach, and belly MUST BE a solid, continuous, seamless fabric panel. "
                     "ABSOLUTELY NO full-length front buttons, NO vertical button placket running down the front, NO front zipper, and NO button-down shirt opening! "
-                    "If there is a collar closure at the throat (such as a henley slit, small polo tab, or mandarin collar button), it is strictly a short 1-to-2 inch neck opening only; "
-                    "below the neck opening, the entire chest, stomach, and torso MUST be 100% solid, smooth, seamless pullover fabric."
+                    f"{neck_pullover_str}"
+                    f"{sh_stripes}"
+                    f"{cuff_trim_str}"
+                    "The entire chest, stomach, and torso MUST be 100% solid, smooth, seamless pullover fabric."
                 )
             else:
                 closure_item = (
@@ -1198,12 +1411,46 @@ def _build_final_prompt(
                 )
             studio_rules_to_use = UPPER_STUDIO_RULES
 
+        slv_lower = str(sleeve_length or "").strip().lower()
+        if not slv_lower:
+            if any(k in full_text for k in ("short sleeve", "short sleeves", "short-sleeve", "half sleeve", "half sleeves", "cap sleeve")):
+                slv_lower = "short"
+            elif any(k in full_text for k in ("sleeveless", "strapless", "tank top", "vest", "armhole")):
+                slv_lower = "sleeveless"
+            elif any(k in full_text for k in ("three quarter", "three-quarter", "3/4 sleeve", "3/4 sleeves")):
+                slv_lower = "three_quarter"
+            elif any(k in full_text for k in ("long sleeve", "long sleeves", "full sleeve", "full-length sleeve")):
+                slv_lower = "long"
+
+        if any(k in slv_lower for k in ("short", "half", "cap")):
+            sleeve_lock_directive = (
+                "2. CRITICAL SHORT-SLEEVE ARCHITECTURE (STRICTLY ZERO LONG SLEEVES): "
+                "Both sleeves are SHORT SLEEVES ending high at mid-bicep / upper arm with clean open cuff bands! "
+                "ABSOLUTELY DO NOT generate, paint, or add full-length sleeves, long sleeves, or wrist cuffs! "
+                "The lower sides of the torso below the short sleeves must be completely open and unoccluded with zero sleeve fabric extending down to the wrists."
+            )
+        elif any(k in slv_lower for k in ("sleeveless", "strapless", "tank", "vest")):
+            sleeve_lock_directive = (
+                "2. CRITICAL SLEEVELESS ARCHITECTURE (STRICTLY ZERO SLEEVES): "
+                "The garment is COMPLETELY SLEEVELESS with clean finished open armhole apertures! "
+                "ABSOLUTELY DO NOT generate, paint, or add any sleeves or sleeve cuffs! Zero arm fabric."
+            )
+        elif any(k in slv_lower for k in ("three_quarter", "3/4", "quarter", "elbow")):
+            sleeve_lock_directive = (
+                "2. CRITICAL 3/4 SLEEVE ARCHITECTURE: "
+                "Both sleeves extend to the forearm below the elbow (three-quarter length) with clean cuff bands."
+            )
+        else:
+            sleeve_lock_directive = (
+                "2. Both sleeves must hang straight down symmetrically on both sides along the torso at equal matching angles."
+            )
+
         pose_rectification = (
             "MANDATORY E-COMMERCE POSE STRAIGHTENING: "
             "DO NOT COPY ANY BENT ARM, HAND-IN-POCKET, OR TILTED POSTURE FROM THE REFERENCE PHOTO! "
             "Realign into a pristine symmetrical catalog display: "
             "1. Both shoulders must be at the exact same horizontal height (perfectly level shoulders). "
-            "2. Both sleeves must hang straight down symmetrically on both sides along the torso at equal matching angles. "
+            f"{sleeve_lock_directive} "
             "NOTE: Symmetrical arm posture strictly preserves asymmetric sleeve decorations, graphics, patches, and stripe counts on their respective observed sides without mirroring or duplicating! "
             f"{closure_item} "
             "4. Bottom hemline must be completely straight and horizontally level across. "
@@ -1233,13 +1480,17 @@ def _build_final_prompt(
             sil_clause = ""
 
         # Negative constraints
-        neg_clause = (
-            "STRICT NEGATIVE CONSTRAINTS (MANDATORY EXCLUSIONS): "
-            "mandarin collar, stand collar, band collar, chinese collar, folded shirt collar, suit lapels, "
-            "missing embroidery, removed bottom border, altered neckline, changed sleeve cuffs, simplified plain fabric, "
-            "missing floral motifs, altered colors, western business suit, wrong gender silhouette, "
-            "masculine boxy cut, added logos, distorted patterns, human skin, human face, mannequin body."
-        )
+        neg_parts = [
+            "mandarin collar", "stand collar", "band collar", "chinese collar", "folded shirt collar", "suit lapels",
+            "missing embroidery", "removed bottom border", "altered neckline", "changed sleeve cuffs", "simplified plain fabric",
+            "missing floral motifs", "altered colors", "western business suit", "wrong gender silhouette",
+            "masculine boxy cut", "added logos", "distorted patterns", "human skin", "human face", "mannequin body"
+        ]
+        if any(k in slv_lower for k in ("short", "half", "cap", "sleeveless", "strapless")):
+            neg_parts.extend(["long sleeves", "full-length sleeves", "wrist cuffs", "extended sleeves"])
+        if is_pullover:
+            neg_parts.extend(["vertical button placket", "button-down shirt front", "suit lapels", "henley placket"])
+        neg_clause = f"STRICT NEGATIVE CONSTRAINTS (MANDATORY EXCLUSIONS): {', '.join(neg_parts)}."
 
         garment_lock = (
             "STRICT AUTHENTICITY & DESIGN CLONING (DRESS WAHI REHNA CHAHIYE): "

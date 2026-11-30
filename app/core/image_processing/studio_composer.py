@@ -179,7 +179,11 @@ def validate_product_output(
         plan_collar = str((plan or {}).get("collar_style") or "").lower()
         plan_neckline = str((plan or {}).get("neckline") or "").lower()
 
-        if "collarless" in plan_collar or "round" in plan_neckline:
+        is_collarless_or_open_neck = (
+            "collarless" in plan_collar
+            or any(k in plan_neckline for k in ("round", "v_neck", "v-neck", "v neck", "slit", "scoop", "sweetheart", "off_shoulder", "off-shoulder", "cowl", "square"))
+        )
+        if is_collarless_or_open_neck:
             # Measure top 35% contour dip: collarless garment has lower center neckline than shoulders
             top_slice_h = int(h_out * 0.35)
             top_out_fg = out_fg[:top_slice_h, :]
@@ -219,9 +223,9 @@ def validate_product_output(
         cat_str = str((plan or {}).get("category") or "").lower()
         trouser_fit_str = str((plan or {}).get("trouser_fit") or "").lower()
         is_trouser_item = any(k in cat_str for k in ("pant", "jean", "trouser", "churidar", "salwar", "bottom", "cargo", "denim")) or any(k in trouser_fit_str for k in ("flare", "skinny", "wide", "bootcut", "baggy", "straight", "bell_bottom"))
-        has_plan_embroidery = bool((plan or {}).get("has_embroidery")) or any(k in cat_str for k in ("embroid", "zari", "chikan", "phulkari"))
-        is_ethnic = any(k in cat_str for k in ("kurta", "kurti", "salwar", "saree", "sari", "lehenga", "sherwani", "anarkali", "dupatta")) or has_plan_embroidery
         is_dress = any(k in cat_str for k in ("dress", "maxi", "bodycon", "gown", "frock", "wrap dress"))
+        has_plan_embroidery = bool((plan or {}).get("has_embroidery")) or any(k in cat_str for k in ("embroid", "zari", "chikan", "phulkari"))
+        is_ethnic = not is_dress and (any(k in cat_str for k in ("kurta", "kurti", "salwar", "saree", "sari", "lehenga", "sherwani", "anarkali", "dupatta")) or (has_plan_embroidery and any(k in cat_str for k in ("desi", "indian", "ethnic", "traditional"))))
         is_shirt = any(k in cat_str for k in ("shirt", "blouse", "top", "tee", "t-shirt", "polo", "jacket", "coat"))
 
         geometry_metrics = None
@@ -287,11 +291,15 @@ def validate_product_output(
             raw_weights["embroidery"] = 0.20 if embroidery_applicable else 0.0
             raw_weights["component_completeness"] = 0.10
         elif is_dress:
-            raw_weights["silhouette"] = 0.35
+            raw_weights["silhouette"] = 0.30
             raw_weights["color"] = 0.25
             raw_weights["neckline"] = 0.15 if neckline_applicable else 0.0
-            raw_weights["pattern"] = 0.20 if pattern_applicable else 0.0
-            raw_weights["component_completeness"] = 0.10
+            if embroidery_applicable:
+                raw_weights["embroidery"] = 0.20
+                raw_weights["component_completeness"] = 0.10
+            else:
+                raw_weights["pattern"] = 0.20 if pattern_applicable else 0.0
+                raw_weights["component_completeness"] = 0.10
         elif is_shirt:
             raw_weights["silhouette"] = 0.30
             raw_weights["color"] = 0.30

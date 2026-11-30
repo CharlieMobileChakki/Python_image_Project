@@ -199,7 +199,11 @@
 
             <div id="multiGarmentGallery" class="multi-garment-gallery" style="display: none;"></div>
 
+            <div id="rejectionBanner" style="display: none;"></div>
+
             <div class="telemetry-row" id="telemetryRow"></div>
+
+            <div id="devDiagnosticsPanel" style="display: none;"></div>
           </div>
 
           <div id="progressContainer" class="progress-card" style="display: none;">
@@ -1068,24 +1072,99 @@
       ].filter(Boolean).join(' | ');
       const timeTitle = timeDetails ? `title="${timeDetails}"` : '';
 
+      const valMetrics = activeGarment.validation_metrics || {};
+      const isVerified = valMetrics.verified === true;
+      const qualityTier = String(valMetrics.quality_tier || (isVerified ? 'silver' : 'rejected')).toLowerCase();
+      const isRejected = qualityTier === 'rejected' || !isVerified;
+
+      // Render Prominent Rejection Banner for failed fidelity items
+      const rejBanner = document.getElementById('rejectionBanner');
+      if (rejBanner) {
+        if (isRejected) {
+          const errors = valMetrics.errors || activeGarment.validation_errors || [];
+          const errorList = errors.length > 0 
+            ? errors.map(e => `<li>${escapeHtml(e)}</li>`).join('') 
+            : `<li>Fidelity criteria not met (Fidelity: ${Math.round((valMetrics.mask_quality || 0) * 100)}%, ΔE: ${valMetrics.delta_e !== undefined ? valMetrics.delta_e.toFixed(1) : 'N/A'})</li>`;
+          rejBanner.style.display = 'block';
+          rejBanner.innerHTML = `
+            <div style="background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.6); border-radius: 8px; padding: 12px 16px; margin: 12px 0;">
+              <div style="display: flex; align-items: center; gap: 8px; font-weight: 700; color: #EF4444; font-size: 13px;">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+                GARMENT FIDELITY REJECTED — CRITICAL ATTRIBUTE MISMATCH
+              </div>
+              <ul style="margin: 6px 0 0 24px; padding: 0; font-size: 12px; color: #DC2626; line-height: 1.5;">
+                ${errorList}
+              </ul>
+            </div>
+          `;
+        } else {
+          rejBanner.style.display = 'none';
+        }
+      }
+
+      // Format Honest Badges
+      const statusBadge = isVerified 
+        ? `<div class="telemetry-badge" style="color: #10B981; border-color: rgba(16, 185, 129, 0.4); background: rgba(16, 185, 129, 0.08);">Status: <strong>✓ Verified (${qualityTier.toUpperCase()})</strong></div>`
+        : `<div class="telemetry-badge" style="color: #EF4444; border-color: rgba(239, 68, 68, 0.5); background: rgba(239, 68, 68, 0.1);">Status: <strong>✗ REJECTED (${qualityTier.toUpperCase()})</strong></div>`;
+
+      const quantityBadge = `<div class="telemetry-badge" style="color: ${isVerified ? '#10B981' : '#F59E0B'};">Items: <strong>${valMetrics.detected_count || activeGarment.detected_item_count || 1}/${valMetrics.expected_count || 1} ${isVerified ? 'Verified' : 'Extracted'}</strong></div>`;
+
+      const deltaEVal = valMetrics.delta_e !== undefined ? valMetrics.delta_e.toFixed(1) : null;
+      const deltaColor = valMetrics.delta_e <= 4.0 ? '#10B981' : (valMetrics.delta_e <= 10.0 ? '#F59E0B' : '#EF4444');
+      const deltaBadge = deltaEVal !== null 
+        ? `<div class="telemetry-badge" style="color: ${deltaColor};">ΔE: <strong>${deltaEVal}</strong></div>` 
+        : '';
+
+      const fidelityColor = (valMetrics.mask_quality >= 0.80) ? '#10B981' : (valMetrics.mask_quality >= 0.65 ? '#F59E0B' : '#EF4444');
+      const qualityScore = valMetrics.mask_quality 
+        ? `<div class="telemetry-badge" style="color: ${fidelityColor};">Fidelity: <strong>${Math.round(valMetrics.mask_quality * 100)}%</strong></div>` 
+        : '';
+
       const standInfo = activeGarment.stand_type ? `<div class="telemetry-badge">Stand: <strong>${activeGarment.stand_type}</strong></div>` : '';
       const viewsInfo = (activeGarment.views_analyzed && activeGarment.views_analyzed > 1) ? `<div class="telemetry-badge" style="color: #F59E0B;">Angles Fused: <strong>${activeGarment.views_analyzed} views</strong></div>` : '';
-      const valMetrics = activeGarment.validation_metrics || {};
-      const countStatus = valMetrics.count_status || `${activeGarment.detected_item_count || 1} Item(s) Verified`;
-      const colorBadge = valMetrics.color_status ? `<div class="telemetry-badge" style="color: #10B981;">Color: <strong>${valMetrics.color_status}</strong></div>` : '';
-      const qualityScore = valMetrics.mask_quality ? `<div class="telemetry-badge">Quality: <strong>${Math.round(valMetrics.mask_quality * 100)}%</strong></div>` : '';
+      const colorBadge = valMetrics.color_status ? `<div class="telemetry-badge" style="color: ${isVerified ? '#10B981' : '#F59E0B'};">Color: <strong>${valMetrics.color_status}</strong></div>` : '';
 
       document.getElementById('telemetryRow').innerHTML = `
         <div class="telemetry-badge">Category: <strong>${activeGarment.recognized_label || activeGarment.category}</strong></div>
-        <div class="telemetry-badge" style="color: #F59E0B;">Quantity: <strong>${countStatus}</strong></div>
+        ${statusBadge}
+        ${quantityBadge}
         ${standInfo}
         ${viewsInfo}
         ${colorBadge}
+        ${deltaBadge}
         ${qualityScore}
         <div class="telemetry-badge">Canvas: <strong>${activeGarment.resolution || '1024×1024'} PNG</strong></div>
         <div class="telemetry-badge">Engine: <strong>${activeGarment.engine || 'NVIDIA GPU Turbo (bfloat16)'}</strong></div>
         <div class="telemetry-badge" ${timeTitle}>Time: <strong>${elapsedSec}s</strong></div>
       `;
+
+      // Developer Diagnostics & Forensic Trace Panel
+      const devPanel = document.getElementById('devDiagnosticsPanel');
+      if (devPanel) {
+        const detailed = valMetrics.detailed_metrics || {};
+        const jobId = activeGarment.runpod_job_id || activeGarment.gpu_job_id || result.job_id || diag.job_id || 'N/A';
+        const route = activeGarment.processing_route || result.processing_route || diag.route || 'Route C (Ghost Mannequin)';
+        devPanel.style.display = 'block';
+        devPanel.innerHTML = `
+          <details style="margin-top: 14px; background: rgba(15, 23, 42, 0.6); border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 8px; padding: 10px 14px; font-size: 12px; color: var(--text-secondary);">
+            <summary style="cursor: pointer; font-weight: 600; color: var(--text-primary); user-select: none;">
+              🔍 Developer Diagnostics & Forensic Trace (Job: <code style="color: #38BDF8;">${escapeHtml(String(jobId))}</code>)
+            </summary>
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px; margin-top: 10px; font-family: monospace; font-size: 11px;">
+              <div><strong>Route:</strong> ${escapeHtml(String(route))}</div>
+              <div><strong>Quality Tier:</strong> <span style="color: ${isVerified ? '#10B981' : '#EF4444'}; font-weight: 700;">${qualityTier.toUpperCase()}</span></div>
+              <div><strong>ΔE Color Shift:</strong> ${deltaEVal !== null ? deltaEVal : 'N/A'}</div>
+              <div><strong>Silhouette Fidelity:</strong> ${detailed.silhouette_fidelity !== undefined ? (detailed.silhouette_fidelity * 100).toFixed(0) + '%' : 'N/A'}</div>
+              <div><strong>Color Fidelity:</strong> ${detailed.color_fidelity !== undefined ? (detailed.color_fidelity * 100).toFixed(0) + '%' : 'N/A'}</div>
+              <div><strong>Neckline Fidelity:</strong> ${detailed.neckline_fidelity !== null && detailed.neckline_fidelity !== undefined ? (detailed.neckline_fidelity * 100).toFixed(0) + '%' : 'N/A (Collarless/NA)'}</div>
+              <div><strong>Border Fidelity:</strong> ${detailed.border_fidelity !== null && detailed.border_fidelity !== undefined ? (detailed.border_fidelity * 100).toFixed(0) + '%' : 'N/A'}</div>
+              <div><strong>Embroidery Fidelity:</strong> ${detailed.embroidery_fidelity !== null && detailed.embroidery_fidelity !== undefined ? (detailed.embroidery_fidelity * 100).toFixed(0) + '%' : 'N/A'}</div>
+              <div><strong>Pattern Fidelity:</strong> ${detailed.pattern_fidelity !== null && detailed.pattern_fidelity !== undefined ? (detailed.pattern_fidelity * 100).toFixed(0) + '%' : 'N/A'}</div>
+              <div><strong>Completeness:</strong> ${detailed.component_completeness !== undefined ? (detailed.component_completeness * 100).toFixed(0) + '%' : 'N/A'}</div>
+            </div>
+          </details>
+        `;
+      }
 
       switchOutputView(currentOutputView);
     }

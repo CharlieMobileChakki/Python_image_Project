@@ -165,7 +165,12 @@ def get_optimal_item_reference_crop(
             box_w, box_h = right - left, bottom - top
 
             norm_ymax = ymax if is_norm_1 else (ymax / 1000.0)
-            if is_ethnic_kurta_dress and norm_ymax <= 0.70 and h > w * 1.1:
+            is_full_length_dress = any(k in cat_str for k in ("dress", "gown", "maxi", "anarkali"))
+            if is_full_length_dress and h > w * 1.1:
+                logger.info("Extending crop bottom for full-length dress/gown '%s' to protect skirt and train.", cat_str)
+                bottom = max(bottom, int(h * 0.98))
+                box_h = bottom - top
+            elif is_ethnic_kurta_dress and norm_ymax <= 0.70 and h > w * 1.1:
                 logger.info(
                     "Extending crop bottom for ethnic garment '%s' (norm_ymax=%.2f) to protect hem border.",
                     cat_str,
@@ -323,6 +328,8 @@ def _process_single_planned_garment(
         "repair_method": f"chatgpt_vision + {gpu_meta.get('model', 'qwen_gpu')}",
         "engine": f"{gpu_meta.get('gpu_name', 'NVIDIA GPU')} Turbo (bfloat16)",
         "gpu_name": gpu_meta.get("gpu_name", "NVIDIA GPU"),
+        "gpu_job_id": gpu_meta.get("job_id") or gpu_meta.get("runpod_job_id") or "gpu_direct",
+        "runpod_job_id": gpu_meta.get("runpod_job_id") or gpu_meta.get("job_id"),
         "width": 2048 if is_jewelry else 1024,
         "height": 2048 if is_jewelry else 1024,
         "image_dimensions": [2048, 2048] if is_jewelry else [1024, 1024],

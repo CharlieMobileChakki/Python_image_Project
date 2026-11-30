@@ -334,8 +334,10 @@ def _call_runpod_endpoint(
             if status == "COMPLETED":
                 logger.info("RunPod job %s completed in %.2fs.", job_id, time.perf_counter() - t_start)
                 output = state.get("output") or {}
-                if isinstance(output, dict) and output.get("error"):
-                    raise RuntimeError(f"RunPod worker error: {output['error']}")
+                if isinstance(output, dict):
+                    output["runpod_job_id"] = job_id
+                    if output.get("error"):
+                        raise RuntimeError(f"RunPod worker error: {output['error']}")
                 return output
             if status in ("FAILED", "CANCELLED", "TIMED_OUT"):
                 raise RuntimeError(f"RunPod job {job_id} {status}: {state.get('error') or state}")
@@ -558,6 +560,8 @@ def generate_garment_via_gpu(
                     "inference_time_sec": str(raw_meta.get("inference_time_sec", "0")),
                     "seed": str(raw_meta.get("seed", seed or "")),
                     "execution_mode": "runpod_serverless",
+                    "job_id": output.get("runpod_job_id") or raw_meta.get("job_id") or "gpu_runpod",
+                    "runpod_job_id": output.get("runpod_job_id") or raw_meta.get("job_id"),
                 }
                 return out_img, meta
 
