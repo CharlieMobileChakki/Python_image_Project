@@ -301,6 +301,7 @@ def _process_single_planned_garment(
 
     val_conf = val_res.get("mask_quality", 0.98)
     b64_data = image_to_base64_data_uri(final_output) if include_base64 else None
+    tax_node = resolve_fashion_taxonomy(cat_key, label=cat_label, description=qwen_prompt)
 
     item_payload = {
         "garment_id": g_id,
@@ -328,6 +329,10 @@ def _process_single_planned_garment(
         "output_png_base64": b64_data,
         "garment_preservation_status": "preserved" if val_res.get("verified", True) else "modified",
         "validation_errors": [] if val_res.get("verified", True) else [val_res.get("count_status", "Check count")],
+        "processing_route": "route_c_human_worn",
+        "geometry_metrics": val_res.get("geometry_metrics"),
+        "taxonomy": tax_node.model_dump(),
+        "fabric_details": tax_node.fabric.model_dump(),
         "trace": {
             "box_2d": plan.get("box_2d"),
             "crop_dimensions": list(item_ref_image.size),

@@ -29,6 +29,8 @@ from app.schemas.outfit_grouping import (
     GroupingStatus,
     OutfitComponent,
     ParentOutfit,
+    WardrobeInventorySummary,
+    calculate_wardrobe_inventory_summary,
     create_parent_outfit_from_items,
 )
 from app.schemas.pipeline_schemas import (
@@ -73,6 +75,8 @@ __all__ = [
     "TryOnSelectedItem",
     "VirtualTryOnResponse",
     "WaistRise",
+    "WardrobeInventorySummary",
+    "calculate_wardrobe_inventory_summary",
     "create_parent_outfit_from_items",
     "resolve_fashion_taxonomy",
 ]

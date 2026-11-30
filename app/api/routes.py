@@ -125,6 +125,13 @@ def _format_garment_items(
             "engine": g.get("engine"),
             "gpu_name": g.get("gpu_name"),
             "views_analyzed": g.get("views_analyzed", 1),
+            "parent_outfit_id": g.get("parent_outfit_id"),
+            "ensemble_role": g.get("ensemble_role"),
+            "is_part_of_ensemble": g.get("is_part_of_ensemble", False),
+            "processing_route": g.get("processing_route"),
+            "geometry_metrics": g.get("geometry_metrics"),
+            "fabric_details": g.get("fabric_details"),
+            "taxonomy": g.get("taxonomy"),
         })
     return formatted
 
@@ -232,6 +239,8 @@ async def generate_garment_endpoint(
         "processing_time_sec": total_time_sec,
         "execution_time_ms": result.get("execution_time_ms", int(total_time_sec * 1000)),
         "mode": result.get("mode", "studio_generation"),
+        "processing_route": result.get("processing_route"),
+        "outfit_group": result.get("outfit_group"),
         "diagnostics": result.get("diagnostics", {}),
         "job_id": result.get("job_id"),
         "success": True,

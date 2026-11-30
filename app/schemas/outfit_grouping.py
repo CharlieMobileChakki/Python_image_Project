@@ -70,6 +70,9 @@ class ParentOutfit(BaseModel):
     complete_outfit_preview: str = Field(..., description="URL to the complete outfit catalog image")
     components: list[OutfitComponent] = Field(default_factory=list, description="Linked individual components")
     component_count: int = Field(default=1, description="Number of constituent components")
+    closet_card_count: int = Field(default=1, description="Primary cards in wardrobe grid (always 1 for the ensemble)")
+    outfit_count: int = Field(default=1, description="Curated multi-piece ensemble count (1)")
+    physical_garment_count: int = Field(default=1, description="Total physical wearable pieces (equal to len(components))")
     grouping_status: GroupingStatus = Field(default=GroupingStatus.CONFIRMED)
     grouping_confidence: float = Field(default=0.98, ge=0.0, le=1.0)
     inventory_count: int = Field(default=1, description="Always 1 to prevent double-counting in wardrobe stats")
@@ -78,6 +81,39 @@ class ParentOutfit(BaseModel):
         description="Shared color palette, embroidery theme, fabric synergy across components"
     )
     styling_suggestions: list[str] = Field(default_factory=list)
+
+
+class WardrobeInventorySummary(BaseModel):
+    """Forensic wardrobe inventory accounting without double-counting."""
+    closet_card_count: int = Field(default=0, description="Total primary cards displayed in wardrobe grid")
+    outfit_count: int = Field(default=0, description="Total curated multi-piece ensembles")
+    standalone_garment_count: int = Field(default=0, description="Independent standalone clothing pieces")
+    total_physical_garment_count: int = Field(default=0, description="Total wearable physical garments available")
+    outfit_containers: list[ParentOutfit] = Field(default_factory=list)
+    standalone_garments: list[OutfitComponent] = Field(default_factory=list)
+
+
+def calculate_wardrobe_inventory_summary(
+    outfits: list[ParentOutfit] | None = None,
+    standalone_items: list[OutfitComponent] | None = None,
+) -> WardrobeInventorySummary:
+    """Calculate accurate closet inventory metrics without double counting."""
+    outfit_list = outfits or []
+    standalone_list = standalone_items or []
+
+    # Closet cards = 1 card per outfit + 1 card per standalone item
+    closet_cards = len(outfit_list) + len(standalone_list)
+    # Total physical pieces = sum of all constituent components in outfits + standalone items
+    total_physical = sum(o.physical_garment_count for o in outfit_list) + len(standalone_list)
+
+    return WardrobeInventorySummary(
+        closet_card_count=closet_cards,
+        outfit_count=len(outfit_list),
+        standalone_garment_count=len(standalone_list),
+        total_physical_garment_count=total_physical,
+        outfit_containers=outfit_list,
+        standalone_garments=standalone_list,
+    )
 
 
 def create_parent_outfit_from_items(
@@ -95,8 +131,9 @@ def create_parent_outfit_from_items(
     labels = [str(g.get("recognized_label", "")).lower() for g in garment_items]
     all_text = " ".join(cats + labels)
 
-    is_salwar_suit = any("kurta" in c or "kurti" in c for c in cats) and any(
-        any(k in c for k in ("pant", "salwar", "churidar", "palazzo")) for c in cats
+    is_salwar_suit = any("kurta" in c or "kurti" in c for c in cats) and (
+        any(any(k in c for k in ("pant", "salwar", "churidar", "palazzo", "trouser", "bottom")) for c in cats)
+        or any("dupatta" in c for c in cats)
     )
     is_saree_set = any("saree" in c for c in cats) and any("blouse" in c for c in cats)
     is_suit_set = any("blazer" in c or "jacket" in c for c in cats) and any("pant" in c or "trouser" in c for c in cats)
@@ -158,6 +195,9 @@ def create_parent_outfit_from_items(
         complete_outfit_preview=preview_url,
         components=components,
         component_count=len(components),
+        closet_card_count=1,
+        outfit_count=1,
+        physical_garment_count=len(components),
         grouping_status=GroupingStatus.CONFIRMED,
         grouping_confidence=0.98,
         inventory_count=1,

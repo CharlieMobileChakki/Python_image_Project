@@ -17,6 +17,17 @@ logger = logging.getLogger(__name__)
 
 ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
 YUNET_ONNX_PATH = ASSETS_DIR / "face_detection_yunet_2023mar.onnx"
+_avatar_face_detector = None
+
+try:
+    if YUNET_ONNX_PATH.exists():
+        import cv2
+        if hasattr(cv2, "FaceDetectorYN_create"):
+            _avatar_face_detector = cv2.FaceDetectorYN_create(
+                str(YUNET_ONNX_PATH), "", (320, 320), 0.50, 0.30, 5000
+            )
+except Exception as _avatar_init_err:
+    logger.debug("YuNet avatar pre-init skipped: %s", _avatar_init_err)
 
 
 def detect_face_bbox_yunet(img_rgb: Image.Image) -> tuple[int, int, int, int] | None:
@@ -25,15 +36,14 @@ def detect_face_bbox_yunet(img_rgb: Image.Image) -> tuple[int, int, int, int] | 
     try:
         import cv2
 
-        if YUNET_ONNX_PATH.exists() and hasattr(cv2, "FaceDetectorYN_create"):
-            detector = cv2.FaceDetectorYN_create(
-                str(YUNET_ONNX_PATH), "", (w, h), 0.50, 0.30, 5000
-            )
+        if _avatar_face_detector is not None:
             bgr = cv2.cvtColor(np.array(img_rgb), cv2.COLOR_RGB2BGR)
-            _, faces = detector.detect(bgr)
+            bgr_320 = cv2.resize(bgr, (320, 320), interpolation=cv2.INTER_LINEAR)
+            _, faces = _avatar_face_detector.detect(bgr_320)
             if faces is not None and len(faces) > 0:
                 best = max(faces, key=lambda f: float(f[2]) * float(f[3]))
-                x, y, fw, fh = (float(v) for v in best[:4])
+                sx, sy = w / 320.0, h / 320.0
+                x, y, fw, fh = float(best[0]) * sx, float(best[1]) * sy, float(best[2]) * sx, float(best[3]) * sy
                 return (
                     max(0, int(x)),
                     max(0, int(y)),

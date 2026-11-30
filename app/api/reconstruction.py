@@ -16,6 +16,11 @@ from app.core.flow_b import (
     generate_garment_via_gpu,
     is_gpu_worker_configured,
 )
+from app.core.image_processing.smart_router import (
+    ProcessingRoute,
+    classify_image_processing_route,
+    process_isolated_catalogue_route,
+)
 
 logger = logging.getLogger(__name__)
 reconstruction_router = APIRouter(tags=["Qwen Studio Generation"])
@@ -51,6 +56,24 @@ def _run_qwen_pipeline_sync(
     seed: Optional[int],
 ) -> tuple[bytes, dict]:
     """Execute ChatGPT Vision -> Remote GPU Qwen -> Direct 1024x1024 White-BG PNG."""
+    # Check if image is already an isolated catalogue garment on clean white background (Route A)
+    route_info = classify_image_processing_route(original_pil, target_garment=target_garment)
+    if route_info.route == ProcessingRoute.ROUTE_A_ISOLATED_CATALOGUE:
+        final_img = process_isolated_catalogue_route(original_pil, target_size=(1024, 1024))
+        buf = io.BytesIO()
+        final_img.save(buf, format="PNG", compress_level=1)
+        meta = {
+            "model": "Direct Pixel Engine (Zero Generative Hallucination)",
+            "gpu_name": "Direct Pixel Engine",
+            "inference_time_sec": "0.01",
+            "seed": "",
+            "prompt_source": "route_a_direct",
+            "category": target_garment if target_garment != "all" else "product",
+            "recognized_label": "Direct Studio Product",
+            "processing_route": ProcessingRoute.ROUTE_A_ISOLATED_CATALOGUE.value,
+        }
+        return buf.getvalue(), meta
+
     plans = analyze_garment_and_build_prompts(
         image_rgb=original_pil,
         target_garment=target_garment,

@@ -16,12 +16,33 @@ from __future__ import annotations
 
 from enum import Enum
 import logging
+import os
+from pathlib import Path
+import threading
 from typing import Any
 import numpy as np
 from PIL import Image, ImageOps
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
+
+# Path to YuNet ONNX model
+_YUNET_PATH = Path(__file__).resolve().parent.parent / "assets" / "face_detection_yunet_2023mar.onnx"
+_detector_lock = threading.Lock()
+_yunet_detector = None
+
+try:
+    if _YUNET_PATH.exists():
+        import cv2
+        _yunet_detector = cv2.FaceDetectorYN.create(str(_YUNET_PATH), "", (320, 320), score_threshold=0.45)
+except Exception as _init_err:
+    logger.warning("Could not pre-initialize YuNet detector: %s", _init_err)
+
+
+def _get_face_detector():
+    """Retrieve singleton FaceDetectorYN on standardized 320x320 input canvas."""
+    global _yunet_detector
+    return _yunet_detector
 
 
 class ProcessingRoute(str, Enum):
@@ -38,10 +59,11 @@ class RouteClassification(BaseModel):
     reason: str
     is_already_isolated: bool = False
     has_human_wearer: bool = False
+    face_detected: bool = False
+    face_confidence: float | None = None
     background_is_clean_white: bool = False
     estimated_item_count: int = 1
-
-
+    scene_type: str = Field(default="isolated_flat_lay", description="human_model, isolated_flat_lay, mannequin, hanger, folded, complex_surface")
 
 
 def is_clean_light_background(image: Image.Image, white_threshold: int = 235, std_max: float = 18.0) -> bool:
@@ -78,32 +100,129 @@ def is_clean_light_background(image: Image.Image, white_threshold: int = 235, st
         return False
 
 
-def detect_human_presence(image: Image.Image) -> bool:
-    """Heuristic check for human skin or human body parts (face, arms, legs)."""
-    try:
-        rgb = image.convert("RGB")
-        w, h = rgb.size
-        # Sample center and upper half for skin tones in YCrCb color space
-        # Skin color in YCrCb: Cr in [133, 173], Cb in [77, 127]
-        import cv2
-        np_img = np.array(rgb)
-        ycrcb = cv2.cvtColor(np_img, cv2.COLOR_RGB2YCrCb)
-        cr = ycrcb[:, :, 1]
-        cb = ycrcb[:, :, 2]
-        skin_mask = (cr >= 133) & (cr <= 173) & (cb >= 77) & (cb <= 127)
+def detect_human_presence_detailed(image: Image.Image) -> tuple[bool, float, dict[str, Any]]:
+    """Robust detection of human models versus flat lays, mannequins, hangers, and skin-toned garments.
 
-        # Upper region skin (face / neck / shoulders)
-        upper_skin = np.sum(skin_mask[:int(h * 0.4), :])
+    1. Face & Head Detection:
+       Uses YuNet ONNX face detection (app/core/assets/face_detection_yunet_2023mar.onnx).
+       If face confidence >= 0.45: human model is definitively confirmed.
+    2. Garment Fabric De-biasing:
+       If the dominant color of the foreground garment matches the YCrCb skin tone range
+       (e.g. beige, camel, tan, peach, cream, brown fabric), suppresses false human triggers.
+    3. Organic Extremity Verification:
+       Skin candidate pixels must differ from the garment body (Delta-E > 18) AND be located
+       at anatomical limb extremities (head/neck at top, wrists at cuffs, ankles at hem).
+    """
+    try:
+        import cv2
+        rgb = np.array(image.convert("RGB"))
+        bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+        h, w = bgr.shape[:2]
+
+        # Step 1: YuNet Face Detection on standardized 320x320 canvas
+        has_face = False
+        face_conf = 0.0
+        detector = _get_face_detector()
+        if detector is not None:
+            try:
+                bgr_320 = cv2.resize(bgr, (320, 320), interpolation=cv2.INTER_LINEAR)
+                _, faces = detector.detect(bgr_320)
+                if faces is not None and len(faces) > 0:
+                    best_conf = float(np.max(faces[:, -1]))
+                    if best_conf >= 0.45:
+                        has_face = True
+                        face_conf = round(best_conf, 3)
+                        return True, face_conf, {
+                            "method": "yunet_face_detector",
+                            "face_detected": True,
+                            "confidence": face_conf,
+                            "reason": f"Human face confirmed via YuNet (confidence {face_conf:.2f})",
+                        }
+            except Exception as face_err:
+                logger.warning("YuNet face detector error: %s", face_err)
+
+        # Step 2: Foreground vs Background Segmentation
+        gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+        fg_mask = (gray < 248) & (gray > 12)
+        fg_count = int(np.sum(fg_mask))
         total_pixels = w * h
 
-        # If upper region has > 3% skin pixels, a human model is likely wearing the clothing
-        if upper_skin > 0.03 * total_pixels:
-            return True
+        if fg_count < 100:
+            return False, 0.0, {
+                "method": "insufficient_foreground",
+                "face_detected": False,
+                "confidence": 0.0,
+                "reason": "Insufficient foreground pixels detected",
+            }
 
-        return False
+        # Step 3: De-bias for beige/tan/camel/peach/brown skin-toned garments
+        lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)
+        fg_lab = lab[fg_mask]
+        garment_mean_lab = np.mean(fg_lab, axis=0)
+
+        ycrcb = cv2.cvtColor(bgr, cv2.COLOR_BGR2YCrCb)
+        cr = ycrcb[:, :, 1]
+        cb = ycrcb[:, :, 2]
+        candidate_skin = (cr >= 133) & (cr <= 173) & (cb >= 77) & (cb <= 127) & fg_mask
+        skin_count = int(np.sum(candidate_skin))
+
+        # If > 55% of the foreground is skin-colored, the garment itself is beige/peach/tan/camel!
+        if skin_count > 0.55 * fg_count:
+            return False, 0.0, {
+                "method": "fabric_debiasing",
+                "face_detected": False,
+                "confidence": 0.0,
+                "reason": "Foreground garment itself is skin-toned (beige/tan/camel/peach fabric)",
+            }
+
+        # Step 4: Verify distinct color and anatomical limb distribution
+        if skin_count > 0.02 * total_pixels:
+            skin_lab = lab[candidate_skin]
+            skin_mean_lab = np.mean(skin_lab, axis=0)
+            color_distance = float(np.linalg.norm(garment_mean_lab - skin_mean_lab))
+
+            # If skin color is nearly identical to the garment body, it is garment cloth, not skin
+            if color_distance < 18.0:
+                return False, 0.0, {
+                    "method": "color_distance_filter",
+                    "face_detected": False,
+                    "confidence": 0.0,
+                    "reason": f"Candidate skin pixels match garment fabric (Delta-E {color_distance:.1f})",
+                }
+
+            # Check if candidate skin is located at anatomical extremities:
+            # Top 18% (neck / head), Bottom 18% (legs / feet), or Lateral 15% (hands / arms)
+            y_indices, x_indices = np.where(candidate_skin)
+            top_skin = np.sum(y_indices < int(h * 0.18))
+            bottom_skin = np.sum(y_indices > int(h * 0.82))
+            lateral_skin = np.sum((x_indices < int(w * 0.15)) | (x_indices > int(w * 0.85)))
+            extremity_skin = top_skin + bottom_skin + lateral_skin
+
+            # Exposed human extremities confirmed
+            if extremity_skin > 0.45 * skin_count and skin_count > 0.025 * total_pixels:
+                return True, 0.88, {
+                    "method": "extremity_landmark_analysis",
+                    "face_detected": False,
+                    "confidence": 0.88,
+                    "reason": f"Human limbs/extremities detected (extremity ratio {extremity_skin/skin_count:.2f})",
+                }
+
+        return False, 0.0, {
+            "method": "heuristic_pass",
+            "face_detected": False,
+            "confidence": 0.0,
+            "reason": "No human face or organic limbs detected; flat lay or catalogue mannequin display",
+        }
+
     except Exception as exc:
-        logger.warning("Human detection fallback: %s", exc)
-        return False
+        logger.warning("Human detection error (%s); falling back to non-human.", exc)
+        return False, 0.0, {"method": "fallback", "face_detected": False, "confidence": 0.0, "reason": str(exc)}
+
+
+def detect_human_presence(image: Image.Image) -> bool:
+    """Backwards-compatible boolean human presence check."""
+    has_human, _, _ = detect_human_presence_detailed(image)
+    return has_human
 
 
 def classify_image_processing_route(
@@ -121,12 +240,13 @@ def classify_image_processing_route(
             is_already_isolated=False,
             has_human_wearer=True,
             estimated_item_count=detected_items_count,
+            scene_type="human_model",
         )
 
-    has_human = detect_human_presence(image)
+    has_human, face_conf, human_meta = detect_human_presence_detailed(image)
     clean_bg = is_clean_light_background(image)
 
-    # Route A: Already isolated catalogue garment (ghost mannequin or flat lay on white studio background)
+    # Route A: Already isolated catalogue garment (flat lay, mannequin, or ghost mannequin on clean white background)
     if clean_bg and not has_human:
         return RouteClassification(
             route=ProcessingRoute.ROUTE_A_ISOLATED_CATALOGUE,
@@ -134,8 +254,11 @@ def classify_image_processing_route(
             reason="Already isolated catalogue garment on clean white background. Preserving original pixels directly.",
             is_already_isolated=True,
             has_human_wearer=False,
+            face_detected=False,
+            face_confidence=None,
             background_is_clean_white=True,
             estimated_item_count=1,
+            scene_type="isolated_flat_lay",
         )
 
     # Route C: Garment worn by a human model
@@ -143,22 +266,28 @@ def classify_image_processing_route(
         return RouteClassification(
             route=ProcessingRoute.ROUTE_C_HUMAN_WORN,
             confidence=0.95,
-            reason="Garment worn by human model. Controlled reference-conditioned ghost mannequin generation required.",
+            reason=f"Garment worn by human model: {human_meta.get('reason', 'human presence confirmed')}.",
             is_already_isolated=False,
             has_human_wearer=True,
+            face_detected=human_meta.get("face_detected", False),
+            face_confidence=face_conf if face_conf > 0 else None,
             background_is_clean_white=clean_bg,
             estimated_item_count=1,
+            scene_type="human_model",
         )
 
-    # Route B: Complex background (laid on bed, floor, table)
+    # Route B: Complex background (garment laid on bed, carpet, floor, table, or hanger)
     return RouteClassification(
         route=ProcessingRoute.ROUTE_B_COMPLEX_BACKGROUND,
         confidence=0.92,
         reason="Garment on complex background surface. Segmentation and direct background removal required.",
         is_already_isolated=False,
         has_human_wearer=False,
+        face_detected=False,
+        face_confidence=None,
         background_is_clean_white=False,
         estimated_item_count=1,
+        scene_type="complex_surface",
     )
 
 
