@@ -8,6 +8,7 @@ Verifies:
 5. Asymmetric features preservation without duplication.
 6. Unified pipeline trace capture and API response structure preservation.
 """
+import re
 import unittest
 from unittest.mock import MagicMock, patch
 from PIL import Image
@@ -121,8 +122,8 @@ class TestStudioGarmentFidelityRegression(unittest.TestCase):
         # Verify studio pose separated from sleeve design
         self.assertIn("AUTHENTIC SLEEVE DECORATIONS (ASYMMETRIC PER-SIDE DESIGN)", prompt)
         self.assertIn("The image-left sleeve (wearer's right arm) features two cream horizontal contrast stripes", prompt)
-        self.assertIn("The image-right sleeve (wearer's left arm) is VISIBLY PLAIN SOLID FABRIC with STRICTLY ZERO STRIPES", prompt)
-        self.assertIn("ABSOLUTELY DO NOT mirror, clone, or duplicate the stripes onto the image-right sleeve", prompt)
+        self.assertIn("The image-right sleeve (wearer's left arm) is VISIBLY PLAIN SOLID FABRIC with STRICTLY ZERO STRIPES OR DECORATIONS", prompt)
+        self.assertIn("ABSOLUTELY DO NOT mirror, clone, or duplicate the decorations or stripes onto the image-right sleeve", prompt)
         self.assertIn("The two sleeves have DIFFERENT designs", prompt)
         self.assertNotIn("across both sleeves", prompt)
 
@@ -217,19 +218,18 @@ class TestStudioGarmentFidelityRegression(unittest.TestCase):
         )
 
         # 1. Ultra-Baggy / Wide-Leg cut & scale proportions preserved
-        self.assertIn("MANDATORY ULTRA-BAGGY / WIDE-LEG FIT & SCALE PROPORTIONS", prompt)
-        self.assertIn("THIGH WIDTH: Massive, voluminous room (~40-45% scale relative to garment width)", prompt)
-        self.assertIn("KNEE WIDTH & DOUBLE-KNEE PANELS: Extra-wide knee room (~38-42% scale)", prompt)
-        self.assertIn("HEM OPENING WIDTH: Cavernous, extra-wide hem openings at the bottom (~38-42% scale)", prompt)
+        self.assertIn("MANDATORY ULTRA-BAGGY / WIDE-LEG FIT PROPORTIONS", prompt)
+        self.assertIn("THIGH ROOM: Substantial, voluminous room through the thigh relative to the waistband", prompt)
         self.assertIn("RELAXING SHOE FOLDS: Allow any bunched accordion folds or stacking breaks caused by the wearer's shoes or stance in the worn photo to RELAX into a clean, smooth, vertically extended wide drape", prompt)
-        self.assertIn("ABSOLUTELY DO NOT narrow, taper, or compress these baggy skater legs into regular straight-leg or relaxed-fit pants", prompt)
+        self.assertIn("ABSOLUTELY DO NOT narrow, taper, or compress these baggy legs into standard slim or tapered pants", prompt)
         self.assertNotIn("STRAIGHT PARALLEL LEGS: Both trouser legs MUST hang completely straight down vertically, perfectly parallel", prompt)
+        self.assertNotIn("~40-45%", prompt)
+        self.assertNotIn("~38-42%", prompt)
 
         # 2. Wash & Fading distribution preserved
         self.assertIn("AUTHENTIC WASH & WEAR DISTRIBUTION", prompt)
-        self.assertIn("prominent faded vintage wash highlights centered over the mid-thighs and down the double-knee panels", prompt)
-        self.assertIn("framed by darker deep indigo denim along the outseams, inseams, waistband, and lower cuffs", prompt)
-        self.assertIn("Do NOT homogenize or flatten into uniform dark raw indigo", prompt)
+        self.assertIn("prominent localized wash highlights concentrated over high-contact wear areas along the mid-thighs and over the knee panels", prompt)
+        self.assertIn("framed by richer baseline dye along the outseams, inseams, waistband, and lower cuffs", prompt)
 
         # 3. Knee Reinforcement Panels
         self.assertIn("REINFORCEMENT PANELS: Reconstruct double-knee reinforcement panels across both knees", prompt)
@@ -237,14 +237,126 @@ class TestStudioGarmentFidelityRegression(unittest.TestCase):
         # 4. Protruding Beige Carpenter Loop on image-right
         self.assertIn("CRITICAL PROTRUDING CARPENTER LOOP FIDELITY", prompt)
         self.assertIn("utility carpenter/hammer loop on the image-right outer side seam", prompt)
-        self.assertIn("contrasting warm tan/beige heavy canvas webbing (NOT blue denim!)", prompt)
-        self.assertIn("projecting prominently outward from the thigh seam into a distinct open arch", prompt)
-        self.assertIn("ABSOLUTELY DO NOT flatten it into a tiny denim tab", prompt)
+        self.assertIn("beige", prompt)
+        self.assertIn("projecting visibly outward from the side seam in a distinct open arch", prompt)
+        self.assertIn("ABSOLUTELY DO NOT flatten it into a tiny flush tab", prompt)
+        self.assertNotIn("1.5 inches", prompt)
 
         # 5. Asymmetry preserved on observed side only
         self.assertIn("STRICT ASYMMETRY PRESERVATION", prompt)
         self.assertIn("single beige carpenter loop on image-right outer side seam only", prompt)
         self.assertIn("ABSOLUTELY DO NOT duplicate, mirror, or clone them onto the opposite side", prompt)
+
+    def test_counterexample_solid_black_baggy_jeans_no_leakage(self):
+        """Counterexample 1: Solid black baggy jeans with no loop, no knee panels and no fading.
+        Must receive NO invented loops, NO knee panels, NO fading, NO indigo reference, and NO fixed percentages."""
+        prompt = _build_final_prompt(
+            garment_description="men's solid black ultra-baggy wide-leg denim jeans in uniform pitch-black cotton twill",
+            category="pants",
+            recognized_label="Solid Black Baggy Jeans",
+            fabric_texture="100% cotton heavy denim twill in solid black",
+            surface_finish="uniform solid black finish with zero sheen",
+            has_logo=False,
+            trouser_fit="ultra-baggy wide-leg",
+            wash_and_finish="solid uniform black dye with no fading",
+            distinctive_details={
+                "loops": [],
+                "reinforcement_panels": [],
+                "pockets": ["standard front and back pockets"],
+                "stitching": "matching tonal black stitching",
+            },
+            asymmetric_features=[],
+        )
+
+        # 1. Fit: Retains authentic baggy fit and relaxing shoe folds, but NO fixed percentages
+        self.assertIn("MANDATORY ULTRA-BAGGY / WIDE-LEG FIT PROPORTIONS", prompt)
+        self.assertIn("RELAXING SHOE FOLDS", prompt)
+        self.assertNotIn("~40-45%", prompt)
+        self.assertNotIn("~38-42%", prompt)
+
+        # 2. NO knee panels invented
+        self.assertNotIn("REINFORCEMENT PANELS", prompt)
+        self.assertNotIn("double-knee", prompt.lower())
+        self.assertNotIn("knee panel", prompt.lower().split("brand marks & pocket tabs")[0])
+
+        # 3. NO carpenter / utility loops invented
+        self.assertNotIn("CRITICAL PROTRUDING CARPENTER LOOP", prompt)
+        self.assertNotIn("carpenter loop", prompt.lower())
+        self.assertNotIn("hammer loop", prompt.lower())
+
+        # 4. Uniform wash with zero fading, and NO indigo leakage
+        self.assertIn("AUTHENTIC UNIFORM DYE & FINISH", prompt)
+        self.assertIn("solid uniform black dye with consistent tone across all panels, seams, and waistband", prompt)
+        self.assertIn("STRICTLY ZERO artificial fading, ZERO stone wash gradients, ZERO distressing, and ZERO whiskering", prompt)
+        self.assertNotIn("indigo", prompt.lower())
+        self.assertNotIn("stonewash", prompt.lower().split("zero stone wash")[0])
+
+        # 5. NO physical inches
+        self.assertNotIn("1.5 inches", prompt)
+        self.assertNotIn("inches", prompt.lower())
+
+    def test_counterexample_straight_fit_carpenter_jeans_image_left_black_loop(self):
+        """Counterexample 2: Straight-fit carpenter jeans with a black loop on image-left.
+        Must retain classic straight-leg cut (NOT forced to baggy), its own black loop on image-left,
+        without defaulting to image-right, beige/tan, or physical inches."""
+        prompt = _build_final_prompt(
+            garment_description="men's straight-fit raw denim carpenter jeans with utility hammer loop on image-left side seam in solid black webbing",
+            category="pants",
+            recognized_label="Straight-Fit Carpenter Jeans with Black Loop",
+            fabric_texture="13oz rigid cotton twill denim",
+            surface_finish="uniform raw denim finish",
+            has_logo=False,
+            trouser_fit="straight-leg",
+            wash_and_finish="uniform solid raw denim with no fading",
+            distinctive_details={
+                "loops": [
+                    {"type": "carpenter loop", "color": "black", "side": "image-left"}
+                ],
+                "reinforcement_panels": [],
+                "pockets": ["utility tool pocket on image-left leg", "front slant pockets"],
+                "stitching": "tonal black stitching",
+            },
+            asymmetric_features=[
+                "black carpenter loop on image-left outer side seam only (strictly do NOT duplicate to image-right)"
+            ],
+        )
+
+        # 1. Cut: MUST be straight-leg, NOT baggy or skater
+        self.assertIn("STRAIGHT-LEG FIT FIDELITY", prompt)
+        self.assertIn("Reconstruct classic straight-leg cut with plumb vertical leg drape and uniform width from knee to hem", prompt)
+        self.assertNotIn("MANDATORY ULTRA-BAGGY", prompt)
+        self.assertNotIn("ROOMY / WIDE-LEG FIT", prompt)
+
+        # 2. Loop: Preserves black loop on image-left (NOT beige, NOT image-right)
+        self.assertIn("CRITICAL PROTRUDING CARPENTER LOOP FIDELITY", prompt)
+        self.assertIn("utility carpenter/hammer loop on the image-left outer side seam", prompt)
+        self.assertIn("black", prompt)
+        self.assertNotIn("image-right outer side seam", prompt)
+        self.assertNotIn("beige", prompt.lower())
+        self.assertFalse(bool(re.search(r"\btan\b", prompt, re.I)))
+        self.assertNotIn("1.5 inches", prompt)
+
+        # 3. Asymmetry: Retains on image-left only, no mirroring
+        self.assertIn("STRICT ASYMMETRY PRESERVATION", prompt)
+        self.assertIn("image-left outer side seam only", prompt)
+        self.assertIn("ABSOLUTELY DO NOT duplicate, mirror, or clone them onto the opposite side", prompt)
+
+    def test_distinguishes_visibly_plain_from_obscured_sleeve(self):
+        """Distinguish visibly plain sleeve (forbid mirroring) from obscured sleeve (maintain matching plain fabric without speculative guessing)."""
+        prompt_obscured = _build_final_prompt(
+            garment_description="jacket with two white stripes on image-left sleeve; image-right sleeve is obscured in photo",
+            category="upper_clothes",
+            distinctive_details={
+                "sleeve_decorations": {
+                    "image_left": "two white stripes",
+                    "image_right": "obscured in reference (turned away from camera)",
+                },
+            },
+        )
+
+        self.assertIn("The image-left sleeve (wearer's right arm) features two white stripes", prompt_obscured)
+        self.assertIn("The image-right sleeve is obscured in the reference photo; maintain solid matching fabric and ABSOLUTELY DO NOT assume, guess, or mirror decorations", prompt_obscured)
+        self.assertNotIn("VISIBLY PLAIN SOLID FABRIC", prompt_obscured)
 
     def test_lower_garment_crop_padding_preserves_outer_loop(self):
         """Lower garment crop padding must be at least 18% / 50px horizontally so outer loops are never clipped."""
