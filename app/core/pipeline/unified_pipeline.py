@@ -109,6 +109,10 @@ def get_optimal_item_reference_crop(
         cat_str = str(category or "").strip().lower()
         is_lower_body = cat_str in ("pants", "skirt", "churidar", "salwar", "palazzo", "sharara", "pyjama", "pajama", "bottoms") or "pant" in cat_str
         is_dupatta_scarf = cat_str in ("dupatta", "scarf", "stole", "shawl", "wrap") or "dupatta" in cat_str
+        is_ethnic_kurta_dress = (
+            cat_str in ("kurta", "kurti", "dress", "tunic", "salwar_suit", "suit", "anarkali", "sherwani", "robe", "gown", "kaftan", "upper_clothes")
+            or any(k in cat_str for k in ("kurta", "kurti", "tunic", "anarkali", "dress", "salwar"))
+        )
 
         # Sanity check for lower-body garments: if box is restricted to upper torso (ymax <= 650) on a full-body image,
         # the box erroneously targeted the torso/kurta. Fall back to lower-body heuristic crop.
@@ -151,10 +155,27 @@ def get_optimal_item_reference_crop(
             sy = h if is_norm_1 else (h / 1000.0)
             left, top, right, bottom = int(xmin * sx), int(ymin * sy), int(xmax * sx), int(ymax * sy)
             box_w, box_h = right - left, bottom - top
+
+            norm_ymax = ymax if is_norm_1 else (ymax / 1000.0)
+            if is_ethnic_kurta_dress and norm_ymax <= 0.70 and h > w * 1.1:
+                logger.info(
+                    "Extending crop bottom for ethnic garment '%s' (norm_ymax=%.2f) to protect hem border.",
+                    cat_str,
+                    norm_ymax,
+                )
+                bottom = max(bottom, int(h * 0.84))
+                box_h = bottom - top
+
             if box_w >= 30 and box_h >= 30 and (box_w < w * 0.95 or box_h < h * 0.95):
-                pad_x = max(int(box_w * 0.18), 50) if is_lower_body else int(box_w * 0.10)
-                pad_y = int(box_h * 0.10)
-                cropped = image.crop((max(0, left - pad_x), max(0, top - pad_y), min(w, right + pad_x), min(h, bottom + pad_y)))
+                pad_x = max(int(box_w * 0.18), 50) if (is_lower_body or is_ethnic_kurta_dress) else int(box_w * 0.10)
+                pad_y_top = max(int(box_h * 0.10), 30)
+                pad_y_bottom = max(int(box_h * 0.16), 50) if is_ethnic_kurta_dress else int(box_h * 0.10)
+                cropped = image.crop((
+                    max(0, left - pad_x),
+                    max(0, top - pad_y_top),
+                    min(w, right + pad_x),
+                    min(h, bottom + pad_y_bottom),
+                ))
                 return _fit_square_white_canvas(cropped, category, target_square)
 
         if abs(w - h) > 20 or max(w, h) < 1000:
@@ -219,14 +240,33 @@ def _process_single_planned_garment(
         plan.get("asymmetric_features"),
     )
 
-    gpu_steps = 26 if is_jewelry else 8
-    gpu_guidance = 2.5 if is_jewelry else 1.0
+    cat_str_item = str(cat_key or "").strip().lower()
+    has_embroidery = (
+        bool(plan.get("has_embroidery"))
+        or bool(plan.get("embroidery_details"))
+        or bool(plan.get("pattern_and_embroidery"))
+        or any(k in qwen_prompt.lower() for k in ("embroid", "border", "motif", "zari", "threadwork", "booti"))
+        or any(k in cat_str_item for k in ("kurta", "kurti", "tunic", "anarkali", "suit", "dress"))
+    )
+
+    if is_jewelry:
+        gpu_steps = 26
+        gpu_guidance = 2.5
+    elif has_embroidery:
+        gpu_steps = 16
+        gpu_guidance = 1.6
+    else:
+        gpu_steps = 10
+        gpu_guidance = 1.2
+
     apparel_size = max(512, int(os.getenv("QWEN_APPAREL_SIZE", "1024")))
+    negative_prompt_val = plan.get("negative_constraints")
 
     t_gpu_start = time.perf_counter()
     generated_raw, gpu_meta = generate_garment_via_gpu(
         reference_image=item_ref_image,
         prompt=qwen_prompt,
+        negative_prompt=negative_prompt_val,
         steps=gpu_steps,
         guidance_scale=gpu_guidance,
         width=1024 if is_jewelry else apparel_size,
@@ -239,7 +279,7 @@ def _process_single_planned_garment(
         out_filename = f"{job_id}_{g_id}_jewelry_{cat_key}.png"
         final_output = _save_jewelry_output(item_ref_image, generated_raw, out_filename)
         stand = _JEWELRY_STAND_MAP.get(cat_key, "beige_velvet_brass_neck_bust")
-        val_res = validate_product_output(item_ref_image, final_output, expected_count=expected_cnt)
+        val_res = validate_product_output(item_ref_image, final_output, expected_count=expected_cnt, plan=plan)
     else:
         direct_rgb = generated_raw.convert("RGB")
         if direct_rgb.size != (1024, 1024):
@@ -248,7 +288,7 @@ def _process_single_planned_garment(
         out_filename = f"{job_id}_{g_id}.png"
         final_output.save(OUTPUT_DIR / out_filename, format="PNG", compress_level=1)
         stand = None
-        val_res = validate_product_output(item_ref_image, final_output, expected_count=1)
+        val_res = validate_product_output(item_ref_image, final_output, expected_count=1, plan=plan)
     postprocess_ms = round((time.perf_counter() - t_post_start) * 1000, 2)
 
     val_conf = val_res.get("mask_quality", 0.98)
@@ -289,6 +329,12 @@ def _process_single_planned_garment(
             "wash_and_finish": plan.get("wash_and_finish"),
             "distinctive_details": plan.get("distinctive_details"),
             "asymmetric_features": plan.get("asymmetric_features"),
+            "gender_category": plan.get("gender_category"),
+            "neckline": plan.get("neckline"),
+            "sleeve_construction": plan.get("sleeve_construction"),
+            "silhouette": plan.get("silhouette"),
+            "embroidery_details": plan.get("embroidery_details"),
+            "negative_constraints": negative_prompt_val,
             "prompt": qwen_prompt,
         },
     }

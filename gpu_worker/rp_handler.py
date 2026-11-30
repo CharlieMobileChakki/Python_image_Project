@@ -95,6 +95,7 @@ def handler(job: dict[str, Any]) -> dict[str, Any]:
         width = int(raw_w) if raw_w else None
         height = int(raw_h) if raw_h else None
 
+        negative_prompt = job_input.get("negative_prompt")
         png_bytes, _, metadata = run_inference_sync(
             ref_img=ref_img,
             prompt=prompt,
@@ -103,6 +104,7 @@ def handler(job: dict[str, Any]) -> dict[str, Any]:
             seed=seed,
             width=width,
             height=height,
+            negative_prompt=negative_prompt,
         )
         return {
             "image_base64": base64.b64encode(png_bytes).decode("ascii"),

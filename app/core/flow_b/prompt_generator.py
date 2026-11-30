@@ -118,6 +118,27 @@ ETHNIC_BOTTOM_STUDIO_RULES = (
     "Pure solid white background (#FFFFFF), completely free of any person, model, face, hair, neck, skin, arms, hands, legs, bed, mattress, bedsheet, blanket, carpet, floor, furniture, or shadows."
 )
 
+ETHNIC_KURTA_STUDIO_RULES = (
+    "Pristine e-commerce 3D ghost-mannequin catalog presentation (Myntra / FabIndia / Ajio Fashion hero shot): "
+    "EXCLUSIVELY THE STANDALONE ETHNIC KURTA / KURTI / ANARKALI / TUNIC: "
+    "CRITICAL COLLARLESS FLAT NECKLINE & FRONT SLIT FIDELITY: "
+    "Reconstruct the authentic flat, collarless neckline directly from the reference photo. "
+    "ABSOLUTELY DO NOT add, invent, or generate any mandarin stand collar, band collar, chinese collar, folded collar, or suit lapels! "
+    "If a vertical front slit / throat notch is visible, reconstruct the clean narrow vertical slit opening down the front yoke framed by authentic embroidery. "
+    "CRITICAL EMBROIDERY & MOTIF PRESERVATION (ALL ZONES): "
+    "1. NECKLINE & YOKE EMBROIDERY: Faithfully preserve the exact floral threadwork/zari embroidery framing the neckline and front slit at its authentic density, motif shapes, and colors. "
+    "2. ALL-OVER BODY FLORAL MOTIFS: Faithfully replicate all small floral motifs, embroidered bootis, and sprigs scattered across the chest and torso. ABSOLUTELY DO NOT erase or replace them with plain fabric! "
+    "3. HEAVY BOTTOM BORDER EMBROIDERY: Reconstruct the authentic heavy decorative embroidery border along the entire bottom hemline. ABSOLUTELY DO NOT strip or remove the bottom border! "
+    "4. SIDE SLITS & EDGES: Reconstruct authentic side slits with any matching embroidery or piped trim along the chaak/daaman. "
+    "5. SLEEVES & CUFFS: Reconstruct authentic sleeve length and exact floral cuff border embroidery. "
+    "MANDATORY FEMININE SILHOUETTE LOCK: Preserve authentic female tailored proportions, natural waist contour, graceful A-line or flared drape, and feminine side slits. ABSOLUTELY DO NOT boxify into a generic straight men's cut! "
+    "MANDATORY POSE STRAIGHTENING: Centered upright, perfectly straight 0-degree direct frontal shot facing the camera straight-on, level horizontal shoulders, both sleeves hanging straight down along both sides at symmetrical matching angles, and level bottom hemline. "
+    "MANDATORY FABRIC TEXTURE & WEAVE LOCK: Reconstruct authentic microscopic textile weave (cotton silk, raw silk, georgette, chiffon, rayon, or linen) directly matching the reference photo. "
+    "CRITICAL ISOLATION: ABSOLUTELY DO NOT GENERATE ANY PANTS, TROUSERS, CHURIDAR, DUPATTA, LEGS, OR HUMAN BODY! "
+    "The bottom half below the kurta hem MUST BE 100% empty, clean, pure solid white (#FFFFFF). "
+    "Pure solid white background (#FFFFFF), completely free of any person, model, face, hair, neck, skin, arms, hands, legs, bed, mattress, bedsheet, blanket, carpet, floor, furniture, or shadows."
+)
+
 COMMON_STUDIO_RULES = UPPER_STUDIO_RULES
 
 SYSTEM_VISION_PROMPT = """You are a master e-commerce fashion catalog director and senior textile analyst creating image-editing prompts for high-end 3D ghost-mannequin catalog photography (Myntra, Ajio, Meesho, Zara, Amazon Fashion).
@@ -362,6 +383,38 @@ CRITICAL RULES:
    - ORIENTATION RECTIFICATION:
      * Regardless of whether the photo is rotated horizontally (90 degrees sideways), diagonally, or upside down, the output MUST be strictly upright facing forward (0-degree vertical alignment, neckline at top, hemline at bottom).
 
+13. GENDER CLASSIFICATION BY STRUCTURE (NOT WEARER APPEARANCE):
+   - Analyze actual garment construction:
+     * "female": Fitted bust darts/waist taper, flared/A-line silhouette, feminine necklines (round with keyhole/front slit, sweetheart, scoop, boat), decorative hem borders, side slits, kurtis, anarkalis.
+     * "male": Broad shoulder construction, straight boxy cut, button-down collars, traditional male kurtas, suiting.
+     * "unisex": Straight t-shirts, hoodies, straight jeans, relaxed outerwear.
+     * "unknown": When structural gender cannot be confirmed.
+   - STRICT RULE: NEVER convert a female garment into a masculine straight boxy cut or vice-versa!
+
+14. FORENSIC NECKLINE, COLLAR & OPENING AUDIT (ZERO INVENTED MANDARIN COLLARS):
+   - Accurately determine whether the neckline has an elevated/standing collar (has_collar: true) or is completely FLAT AND COLLARLESS (has_collar: false).
+   - If the garment is a typical Indian kurti, anarkali, female tunic, or dress with a round neck and front slit:
+     * Set has_collar: false, collar_style: null, shape: "round_neck_with_slit", slit_opening: "front_vertical_slit".
+     * ABSOLUTELY DO NOT label it as a "mandarin collar" or "stand collar"! A mandarin collar has a raised vertical collar band circling the neck. A collarless neck slit is a flat round neckline with a vertical incision down the center front.
+
+15. FORENSIC MULTI-ZONE EMBROIDERY, MOTIFS & BORDER ARCHITECTURE:
+   - Carefully audit all 5 embroidery zones:
+     1. neckline_yoke: Threadwork/zari framing the round neck and front slit.
+     2. body_motifs: Count, size, and pattern of small repeated floral motifs / bootis across the chest and torso.
+     3. bottom_border: Heavy border embroidery at the hemline (height, dense floral/vine designs, thread colors).
+     4. side_slits: Embroidered borders or piped trim along side slits (chaak/daaman).
+     5. sleeves_cuffs: Embroidery motifs along sleeves and cuff border bands.
+   - Record embroidery technique (threadwork, zari, resham, sequins), thread colors, and density.
+   - Reconstruct all visible floral motifs; NEVER replace embroidered fabric with plain solid fabric!
+
+16. MULTI-PIECE OUTFIT ENSEMBLE COHESION (KURTA + TROUSERS + DUPATTA):
+   - For an Indian ethnic suit (Kurta set, Salwar suit, Anarkali suit):
+     Output all 3 components as separate entries in "garments":
+     - Item 1: "upper_clothes" or "dress" for the Kurta/Kurti (with tight upper body + torso box [ymin=100..200, ymax=750..820]).
+     - Item 2: "pants" for the matching Trousers / Salwar / Churidar (with tight lower leg box [ymin=650..750, ymax=980..1000]).
+     - Item 3: "dupatta" for the matching Dupatta / Scarf (with tight draped fabric box [ymin=150..200, ymax=850..950]).
+     Set is_part_of_ensemble: true and ensemble_role.
+
 12. Allowed category values:
    - For Apparel: "upper_clothes", "pants", "dress", "skirt", "saree", "lehenga", "dupatta", "churidar", "salwar", "palazzo"
    - For Neckwear / Accessories: "tie", "scarf", "stole", "shawl"
@@ -448,7 +501,51 @@ def _build_final_prompt(
     wash_and_finish: str | None = None,
     distinctive_details: dict[str, Any] | list[Any] | None = None,
     asymmetric_features: list[str] | str | None = None,
+    gender_category: str | None = None,
+    silhouette: str | None = None,
+    neckline_shape: str | None = None,
+    has_collar: bool | None = None,
+    slit_opening: str | None = None,
+    pattern_and_embroidery: dict[str, Any] | None = None,
+    colour_palette: dict[str, Any] | None = None,
+    side_slits: str | None = None,
+    sleeve_length: str | None = None,
+    cuff_design: str | None = None,
+    garment_length: str | None = None,
+    negative_constraints: str | None = None,
+    **kwargs: Any,
 ) -> str:
+    # Unpack nested schema dicts if supplied
+    if "neckline" in kwargs and isinstance(kwargs["neckline"], dict):
+        neck_dict = kwargs["neckline"]
+        if not neckline_shape:
+            neckline_shape = neck_dict.get("shape")
+        if has_collar is None and "has_collar" in neck_dict:
+            has_collar = neck_dict.get("has_collar")
+        if not slit_opening:
+            if neck_dict.get("has_front_slit"):
+                slit_opening = neck_dict.get("slit_length") or "vertical front slit"
+            elif neck_dict.get("slit_opening"):
+                slit_opening = neck_dict.get("slit_opening")
+
+    if "sleeve_construction" in kwargs and isinstance(kwargs["sleeve_construction"], dict):
+        sc_dict = kwargs["sleeve_construction"]
+        if not sleeve_length:
+            sleeve_length = sc_dict.get("length")
+        if not cuff_design:
+            cuff_design = sc_dict.get("cuff_design")
+
+    if "silhouette" in kwargs and isinstance(kwargs["silhouette"], dict):
+        sil_dict = kwargs["silhouette"]
+        if not silhouette:
+            silhouette = sil_dict.get("body_cut") or sil_dict.get("silhouette_type")
+        if not side_slits:
+            side_slits = sil_dict.get("side_slits")
+        if not garment_length:
+            garment_length = sil_dict.get("length") or sil_dict.get("garment_length")
+
+    if not gender_category and "gender_category" in kwargs and kwargs["gender_category"]:
+        gender_category = kwargs["gender_category"]
     """Put category-specific 3D ghost-mannequin isolation, e-commerce pose straightening, and fabric lock FIRST."""
     cat = (category or "").strip().lower()
 
@@ -807,11 +904,30 @@ def _build_final_prompt(
 
     is_outerwear = is_blazer_suit or is_work_jacket
 
-    is_pullover = not is_outerwear and any(
+    is_pullover = not is_outerwear and not is_ethnic_or_non_blazer and any(
         k in full_text
         for k in (
             "t-shirt", "tshirt", "t shirt", "tee", "jersey", "polo", "hoodie", "sweatshirt",
-            "pullover", "football", "soccer", "cricket", "basketball", "athletic", "track top"
+            "football", "soccer", "cricket", "basketball", "athletic", "track top"
+        )
+    )
+
+    is_ethnic_kurta = not is_outerwear and not is_dupatta_or_scarf and (
+        any(
+            k in full_text
+            for k in (
+                "kurta", "kurti", "anarkali", "kameez", "tunic", "salwar suit",
+                "punjabi suit", "churidar suit", "ethnic suit", "suit set"
+            )
+        )
+        or (
+            cat in ("upper_clothes", "dress", "kurta", "kurti")
+            and (
+                (pattern_and_embroidery and pattern_and_embroidery.get("has_embroidery"))
+                or any(k in full_text for k in ("embroidery", "embroidered", "threadwork", "zari", "booti", "bootis", "motifs", "floral"))
+                or (gender_category or "").lower() == "female"
+            )
+            and not any(k in full_text for k in ("jacket", "blazer", "t-shirt", "jersey", "hoodie", "sweatshirt", "polo", "button-down shirt", "dress shirt"))
         )
     )
 
@@ -894,7 +1010,7 @@ def _build_final_prompt(
             f"{TIE_STUDIO_RULES}"
         )
 
-    if cat == "upper_clothes":
+    if cat in ("upper_clothes", "kurta", "kurti", "tunic", "shirt", "top", "dress", "anarkali", "suit", "jacket", "coat", "blazer", "salwar_suit", "kameez"):
         if is_blazer_suit:
             wants_styled_ensemble = bool(
                 re.search(r'\bwith\s+([a-z\s]+)?(tie|bowtie|necktie)\b', label_clean.lower())
@@ -990,6 +1106,76 @@ def _build_final_prompt(
                     "DO NOT add suit lapels, pocket squares, or open chest apertures."
                 )
             studio_rules_to_use = WORK_JACKET_STUDIO_RULES
+        elif is_ethnic_kurta:
+            isolation_header = (
+                "Generate an empty 3D ghost-mannequin e-commerce studio catalog product photograph (Myntra / FabIndia / Ajio Fashion hero shot) showing EXCLUSIVELY the standalone "
+                "upper-body shirt / top / kurta floating upright in a direct 0-degree straight front-facing view on a pure solid white background (#FFFFFF). "
+                "The bottom half below the kurta hem MUST BE 100% EMPTY, clean pure solid white. "
+                "CRITICAL ISOLATION RULE: COMPLETELY EXCLUDE, REMOVE, AND DO NOT GENERATE any pants, trousers, churidar, salwar, dupatta, belt, or human body! "
+                "No human body, NO head, NO face, NO hair, NO neck, NO skin, NO arms, NO hands, NO legs, NO feet. "
+            )
+
+            # Neckline & collarless front slit fidelity
+            has_collar_flag = has_collar if has_collar is not None else (
+                "collar" in (collar_style or "").lower()
+                and not any(k in (collar_style or "").lower() for k in ("none", "collarless", "flat", "round", "slit"))
+            )
+            neck_shape_str = (neckline_shape or "").lower()
+            slit_str = (slit_opening or "").lower()
+
+            if not has_collar_flag:
+                neck_closure_item = (
+                    "3. CRITICAL FLAT COLLARLESS NECKLINE FIDELITY (STRICTLY ZERO MANDARIN / ZERO STAND COLLAR): "
+                    "The garment has an authentic flat, collarless neckline directly matching the reference photo! "
+                    "ABSOLUTELY DO NOT generate, paint, or add any mandarin stand collar, band collar, chinese collar, folded shirt collar, or suit lapels! "
+                    "The neckline MUST lie completely flat against the hollow chest contour. "
+                )
+                if "slit" in neck_shape_str or "slit" in slit_str or "slit" in full_text or "keyhole" in neck_shape_str or "notch" in full_text:
+                    neck_closure_item += (
+                        "AUTHENTIC FRONT SLIT OPENING: Reconstruct the clean, narrow vertical front slit opening extending downwards from the center of the round neckline down the front yoke, framed cleanly by embroidery. The slit is unfastened and clean with ZERO added buttons, ZERO zipper, and ZERO collar stand!"
+                    )
+                else:
+                    neck_closure_item += "Reconstruct the clean curved collarless round neckline opening directly matching reference."
+            else:
+                c_name = collar_style or "authentic collar"
+                neck_closure_item = f"3. Reconstruct the {c_name} directly from reference."
+
+            # Multi-zone Embroidery
+            emb_parts = []
+            pe_dict = pattern_and_embroidery if isinstance(pattern_and_embroidery, dict) else {}
+            pe_regions = pe_dict.get("regions", {}) if isinstance(pe_dict.get("regions"), dict) else {}
+            has_emb = pe_dict.get("has_embroidery") if "has_embroidery" in pe_dict else any(
+                k in full_text for k in ("embroidery", "embroidered", "threadwork", "zari", "booti", "bootis", "motifs", "floral")
+            )
+            if has_emb:
+                emb_colors = pe_dict.get("embroidery_colors") or []
+                c_str = f" in thread colors ({', '.join(emb_colors)})" if emb_colors else ""
+
+                yoke_e = pe_regions.get("neckline_yoke") or "dense floral threadwork framing the round neckline and front slit"
+                emb_parts.append(f"1. NECKLINE & YOKE EMBROIDERY: Faithfully preserve the {yoke_e}{c_str} at its exact density, placement, and floral motif shapes.")
+
+                body_m = pe_regions.get("body_motifs") or "small scattered floral motifs / embroidered bootis and floral sprigs across front torso and chest"
+                emb_parts.append(f"2. ALL-OVER BODY FLORAL MOTIFS: Reconstruct all {body_m}. ABSOLUTELY DO NOT erase, drop, or replace these small floral motifs with plain unadorned fabric! Maintain their authentic spacing and orientation.")
+
+                bottom_b = pe_regions.get("bottom_border") or (pe_dict.get("border_thickness") or "heavy decorative floral vine embroidery border along the entire bottom hemline")
+                emb_parts.append(f"3. HEAVY BOTTOM BORDER EMBROIDERY: Reconstruct the authentic {bottom_b}. Replicate the exact border height, dense floral/vine patterns, and threadwork colors directly matching reference photo. ABSOLUTELY DO NOT remove, crop, or strip this bottom border embroidery!")
+
+                slits_e = pe_regions.get("side_slits") or "matching embroidered border trim or piping along the side slit openings (chaak) and side hem edges"
+                emb_parts.append(f"4. SIDE SLIT (CHAAK) EMBROIDERY: Reconstruct authentic side slits with {slits_e}.")
+
+                sleeves_e = pe_regions.get("sleeves_cuffs") or (cuff_design or "matching floral embroidery bands and cuff border detailing at the sleeve openings")
+                emb_parts.append(f"5. SLEEVE & CUFF EMBROIDERY: Reconstruct authentic sleeve length and {sleeves_e}.")
+
+                closure_item = (
+                    f"{neck_closure_item} "
+                    "CRITICAL MULTI-ZONE EMBROIDERY PRESERVATION MANDATE (SAME-TO-SAME REPLICATION): "
+                    + " ".join(emb_parts)
+                    + " ABSOLUTELY DO NOT simplify complex floral embroidery into plain fabric, and DO NOT alter the original motif arrangements!"
+                )
+            else:
+                closure_item = neck_closure_item
+
+            studio_rules_to_use = ETHNIC_KURTA_STUDIO_RULES
         else:
             isolation_header = (
                 "Generate an empty 3D ghost-mannequin e-commerce studio catalog product photograph (Zara / Myntra / Amazon fashion hero shot) showing EXCLUSIVELY the standalone "
@@ -1034,6 +1220,27 @@ def _build_final_prompt(
             )
         )
 
+        # Silhouette styling
+        gender_val = (gender_category or "").lower()
+        if gender_val == "female" or is_ethnic_kurta:
+            sil_clause = (
+                "AUTHENTIC FEMININE SILHOUETTE LOCK: Reconstruct the authentic female garment silhouette: gentle natural waist shaping, graceful A-line or straight kurti drape, authentic side slit architecture, and feminine proportions. "
+                "ABSOLUTELY DO NOT convert or boxify this garment into a generic, straight, oversized male kurta or men's shirt! "
+            )
+        elif gender_val == "male":
+            sil_clause = "AUTHENTIC MALE SILHOUETTE LOCK: Reconstruct authentic male shoulder width and straight tailored lines. "
+        else:
+            sil_clause = ""
+
+        # Negative constraints
+        neg_clause = (
+            "STRICT NEGATIVE CONSTRAINTS (MANDATORY EXCLUSIONS): "
+            "mandarin collar, stand collar, band collar, chinese collar, folded shirt collar, suit lapels, "
+            "missing embroidery, removed bottom border, altered neckline, changed sleeve cuffs, simplified plain fabric, "
+            "missing floral motifs, altered colors, western business suit, wrong gender silhouette, "
+            "masculine boxy cut, added logos, distorted patterns, human skin, human face, mannequin body."
+        )
+
         garment_lock = (
             "STRICT AUTHENTICITY & DESIGN CLONING (DRESS WAHI REHNA CHAHIYE): "
             "While straightening into the e-commerce studio pose, you MUST preserve the EXACT garment design, silhouette, cut, and fabric texture from the reference photo without altering it! "
@@ -1041,6 +1248,7 @@ def _build_final_prompt(
             f"{logo_clause}"
             f"{tailoring_clause}"
             f"{distinctive_clause}"
+            f"{sil_clause}"
             "Faithfully replicate the identical real-world dye color, hue, lightness, textile weave, pattern motifs, collar shape, buttons, placket, and stitching directly from the reference photo. "
             "STRICT COLOR FIDELITY: Retain the authentic real-world colors of all fabric panels, contrast trims, collar borders, and stripes directly from the photo without any artificial hue shift or color substitution."
         )
@@ -1049,6 +1257,7 @@ def _build_final_prompt(
             f"{pose_rectification} "
             f"{garment_lock} "
             f"{surface_rejection} "
+            f"{neg_clause} "
             f"Exact standalone upper garment to isolate and faithfully reconstruct from reference photo: {desc_clean}. "
             f"{studio_rules_to_use}"
         )
@@ -1473,7 +1682,7 @@ def analyze_garment_and_build_prompts(
     payload: dict[str, Any] = {
         "model": model_name,
         "temperature": 0.1,
-        "max_tokens": 1000,
+        "max_tokens": 2500,
         "response_format": {"type": "json_object"},
         "messages": [
             {"role": "system", "content": SYSTEM_VISION_PROMPT},
@@ -1547,6 +1756,44 @@ def analyze_garment_and_build_prompts(
             distinctive_details = item.get("distinctive_details")
             asymmetric_features = item.get("asymmetric_features")
 
+            # Extract structured forensic garment attributes
+            gender_category = str(item.get("gender_category", "")).strip().lower() or None
+            neckline_data = item.get("neckline") if isinstance(item.get("neckline"), dict) else {}
+            neckline_shape = str(neckline_data.get("shape", "") or item.get("neckline_shape", "")).strip().lower() or None
+            has_collar = neckline_data.get("has_collar") if "has_collar" in neckline_data else item.get("has_collar")
+            slit_opening = str(neckline_data.get("slit_opening", "") or item.get("slit_opening", "")).strip().lower() or None
+            if not collar_style and neckline_data.get("collar_style"):
+                collar_style = str(neckline_data["collar_style"]).strip() or None
+
+            pattern_and_embroidery = item.get("pattern_and_embroidery") if isinstance(item.get("pattern_and_embroidery"), dict) else None
+            colour_palette = item.get("colour_palette") if isinstance(item.get("colour_palette"), dict) else None
+
+            silhouette_data = item.get("silhouette") if isinstance(item.get("silhouette"), dict) else {}
+            silhouette_type = str(silhouette_data.get("silhouette_type", "") or item.get("silhouette", "")).strip().lower() or None
+            if not gender_category and silhouette_data.get("gender_category"):
+                gender_category = str(silhouette_data["gender_category"]).strip().lower() or None
+            side_slits = str(silhouette_data.get("side_slits", "") or item.get("side_slits", "")).strip().lower() or None
+            garment_length = str(silhouette_data.get("garment_length", "") or item.get("garment_length", "")).strip().lower() or None
+
+            sleeves_data = item.get("sleeves") if isinstance(item.get("sleeves"), dict) else {}
+            sleeve_length = str(sleeves_data.get("length", "") or item.get("sleeve_length", "")).strip() or None
+            cuff_design = str(sleeves_data.get("cuff_design", "") or item.get("cuff_design", "")).strip() or None
+
+            is_part_of_ensemble = bool(item.get("is_part_of_ensemble", False))
+            ensemble_role = str(item.get("ensemble_role", "")).strip() or None
+            matching_set_id = str(item.get("matching_set_id", "")).strip() or None
+            visible_regions = item.get("visible_regions") if isinstance(item.get("visible_regions"), list) else []
+            occluded_regions = item.get("occluded_regions") if isinstance(item.get("occluded_regions"), list) else []
+            unknown_attributes = item.get("unknown_attributes") if isinstance(item.get("unknown_attributes"), list) else []
+
+            # Negative constraints assembled dynamically
+            negative_constraints = str(item.get("negative_constraints", "")).strip() or (
+                "mandarin collar, stand collar, band collar, chinese collar, folded shirt collar, suit lapels, "
+                "missing embroidery, removed bottom border, altered neckline, changed sleeve cuffs, simplified plain fabric, "
+                "missing floral motifs, altered colors, western business suit, wrong gender silhouette, "
+                "masculine boxy cut, added logos, distorted patterns, human skin, human face, mannequin body"
+            )
+
             # Incidental jewelry filter: when apparel is present, drop minor/incidental jewelry (<85% prominence)
             if cat in JEWELRY_CATS and has_apparel and target_norm not in JEWELRY_CATS:
                 prominence = int(item.get("prominence_score") or item.get("clarity_percentage") or 0)
@@ -1569,6 +1816,43 @@ def analyze_garment_and_build_prompts(
                 continue
             if target_norm != "all" and cat != target_norm:
                 continue
+            final_prompt_str = _build_final_prompt(
+                garment_description=desc,
+                category=cat,
+                metal_type=metal,
+                gemstone_type=gemstone,
+                recognized_label=label,
+                item_count=item_cnt,
+                piece_descriptor=piece_desc,
+                form_factor=form_fact,
+                fabric_texture=fabric_tex,
+                surface_finish=surf_finish,
+                has_logo=has_logo_val,
+                logo_and_graphics=logo_gfx,
+                collar_style=collar_style,
+                closure_state=closure_state,
+                closure_type=closure_type,
+                button_arrangement=button_arrangement,
+                hem_style=hem_style,
+                outerwear_type=outerwear_type,
+                trouser_fit=trouser_fit,
+                wash_and_finish=wash_and_finish,
+                distinctive_details=distinctive_details,
+                asymmetric_features=asymmetric_features,
+                gender_category=gender_category,
+                silhouette=silhouette_type,
+                neckline_shape=neckline_shape,
+                has_collar=has_collar,
+                slit_opening=slit_opening,
+                pattern_and_embroidery=pattern_and_embroidery,
+                colour_palette=colour_palette,
+                side_slits=side_slits,
+                sleeve_length=sleeve_length,
+                cuff_design=cuff_design,
+                garment_length=garment_length,
+                negative_constraints=negative_constraints,
+            )
+
             results.append(
                 {
                     "category": cat,
@@ -1594,30 +1878,25 @@ def analyze_garment_and_build_prompts(
                     "wash_and_finish": wash_and_finish,
                     "distinctive_details": distinctive_details,
                     "asymmetric_features": asymmetric_features,
-                    "prompt": _build_final_prompt(
-                        garment_description=desc,
-                        category=cat,
-                        metal_type=metal,
-                        gemstone_type=gemstone,
-                        recognized_label=label,
-                        item_count=item_cnt,
-                        piece_descriptor=piece_desc,
-                        form_factor=form_fact,
-                        fabric_texture=fabric_tex,
-                        surface_finish=surf_finish,
-                        has_logo=has_logo_val,
-                        logo_and_graphics=logo_gfx,
-                        collar_style=collar_style,
-                        closure_state=closure_state,
-                        closure_type=closure_type,
-                        button_arrangement=button_arrangement,
-                        hem_style=hem_style,
-                        outerwear_type=outerwear_type,
-                        trouser_fit=trouser_fit,
-                        wash_and_finish=wash_and_finish,
-                        distinctive_details=distinctive_details,
-                        asymmetric_features=asymmetric_features,
-                    ),
+                    "gender_category": gender_category,
+                    "neckline_shape": neckline_shape,
+                    "has_collar": has_collar,
+                    "slit_opening": slit_opening,
+                    "pattern_and_embroidery": pattern_and_embroidery,
+                    "colour_palette": colour_palette,
+                    "silhouette": silhouette_type,
+                    "side_slits": side_slits,
+                    "sleeve_length": sleeve_length,
+                    "cuff_design": cuff_design,
+                    "garment_length": garment_length,
+                    "is_part_of_ensemble": is_part_of_ensemble,
+                    "ensemble_role": ensemble_role,
+                    "matching_set_id": matching_set_id,
+                    "visible_regions": visible_regions,
+                    "occluded_regions": occluded_regions,
+                    "unknown_attributes": unknown_attributes,
+                    "negative_constraints": negative_constraints,
+                    "prompt": final_prompt_str,
                     "prompt_source": f"openai:{model_name}",
                 }
             )

@@ -318,6 +318,7 @@ def run_inference_sync(
     seed: Optional[int] = None,
     width: Optional[int] = None,
     height: Optional[int] = None,
+    negative_prompt: Optional[str] = None,
 ) -> tuple[bytes, dict[str, str], dict[str, Any]]:
     """Run direct Qwen-Image-2.1-Turbo single or multi-image generation and encode RGB PNG bytes."""
     pipe = load_qwen21_pipeline()
@@ -375,6 +376,8 @@ def run_inference_sync(
             pipe_kwargs["true_cfg_scale"] = float(guidance_scale)
         elif "guidance_scale" in call_params and guidance_scale and guidance_scale > 0:
             pipe_kwargs["guidance_scale"] = float(guidance_scale)
+        if "negative_prompt" in call_params and negative_prompt:
+            pipe_kwargs["negative_prompt"] = str(negative_prompt)
 
         t_pipe = time.perf_counter()
         try:

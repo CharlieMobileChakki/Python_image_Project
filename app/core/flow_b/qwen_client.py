@@ -481,6 +481,7 @@ def _call_http_worker_generate(
 def generate_garment_via_gpu(
     reference_image: Image.Image | list[Image.Image] | None = None,
     prompt: str = "",
+    negative_prompt: str | None = None,
     steps: int = 12,
     guidance_scale: float = 1.4,
     seed: int | None = None,
@@ -531,6 +532,8 @@ def generate_garment_via_gpu(
                     "steps": int(steps),
                     "guidance_scale": float(guidance_scale),
                 }
+                if negative_prompt:
+                    payload["negative_prompt"] = str(negative_prompt)
                 if is_multi:
                     payload["images_base64"] = [
                         base64.b64encode(raw).decode("ascii") for raw in img_bytes_list
@@ -563,6 +566,8 @@ def generate_garment_via_gpu(
                 "steps": str(steps),
                 "guidance_scale": str(guidance_scale),
             }
+            if negative_prompt:
+                form_data["negative_prompt"] = str(negative_prompt)
             if seed is not None:
                 form_data["seed"] = str(seed)
             if width and width > 0:

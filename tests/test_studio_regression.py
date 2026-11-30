@@ -512,5 +512,243 @@ class TestStudioGarmentFidelityRegression(unittest.TestCase):
         self.assertEqual(crop.size, (1400, 1400))
 
 
+    def test_ethnic_female_kurti_exact_neckline_collarless_with_slit(self):
+        """Regression Test 1: Round neckline with front vertical slit must NOT become a Mandarin collar."""
+        prompt = _build_final_prompt(
+            garment_description="Women's black straight kurti tunic with collarless round neckline, vertical front keyhole slit, gold and peach floral thread embroidery on neckline, scattered small floral bootis on torso, heavy floral embroidered bottom border, and embroidered 3/4 sleeves",
+            category="kurta",
+            recognized_label="Black Embroidered Kurti",
+            fabric_texture="matte cotton silk blend with raised metallic threadwork embroidery",
+            surface_finish="uniform matte black with vibrant embroidery sheen",
+            has_logo=False,
+            collar_style="collarless round neck with front slit",
+            closure_state="pullover",
+            outerwear_type="none",
+            gender_category="female",
+            neckline={
+                "shape": "round",
+                "has_collar": False,
+                "has_front_slit": True,
+                "slit_length": "approx 3-4 inches",
+                "depth": "modest scoop",
+            },
+            sleeve_construction={
+                "length": "three_quarter",
+                "cuff_design": "embroidered border at cuff",
+            },
+            silhouette={
+                "body_cut": "straight kurti with gentle feminine waist contour",
+                "length": "below_knee",
+                "side_slits": "high side slits with border embroidery",
+            },
+            pattern_and_embroidery={
+                "has_embroidery": True,
+                "embroidery_style": "zari floral threadwork",
+                "regions": {
+                    "neckline_yoke": "dense floral vine surrounding round neck and framing front slit",
+                    "body_motifs": "evenly spaced small floral bootis across front torso",
+                    "bottom_border": "wide multi-tier floral vine border along hemline",
+                    "side_slits": "slender embroidery along side vents",
+                    "sleeves_cuffs": "cuff border embroidery and matching arm motifs",
+                },
+            },
+        )
+
+        # 1. Collarless flat round neck with front slit lock
+        self.assertIn("CRITICAL COLLARLESS FLAT NECKLINE & FRONT SLIT FIDELITY", prompt)
+        self.assertIn("Reconstruct the authentic flat, collarless neckline directly from the reference photo", prompt)
+        self.assertIn("reconstruct the clean narrow vertical slit opening down the front yoke framed by authentic embroidery", prompt)
+        self.assertIn("ABSOLUTELY DO NOT add, invent, or generate any mandarin stand collar", prompt)
+
+        # 2. Strict negative constraints
+        self.assertIn("STRICT NEGATIVE CONSTRAINTS", prompt)
+        self.assertIn("mandarin collar", prompt)
+        self.assertIn("stand collar", prompt)
+        self.assertIn("band collar", prompt)
+
+    def test_ethnic_kurti_multi_zone_embroidery_preservation(self):
+        """Regression Test 2: All 5 embroidery zones must be explicitly locked and preserved."""
+        prompt = _build_final_prompt(
+            garment_description="Black embroidered kurti tunic with 5 distinct embroidery zones: dense neckline floral yoke, small scattered floral bootis across body, wide bottom hem border, side slit borders, and sleeve cuffs",
+            category="kurta",
+            recognized_label="Black Multi-Zone Embroidered Kurti",
+            fabric_texture="matte black crepe with gold thread embroidery",
+            surface_finish="matte with metallic sheen embroidery",
+            has_logo=False,
+            collar_style="collarless round neck with front slit",
+            closure_state="pullover",
+            outerwear_type="none",
+            gender_category="female",
+            neckline={
+                "shape": "round",
+                "has_collar": False,
+                "has_front_slit": True,
+            },
+            pattern_and_embroidery={
+                "has_embroidery": True,
+                "embroidery_style": "traditional floral threadwork",
+                "regions": {
+                    "neckline_yoke": "dense floral vine yoke surrounding collarless neckline and slit",
+                    "body_motifs": "scattered small floral bootis across front panel",
+                    "bottom_border": "heavy 3-4 inch multi-tier floral border along bottom hem",
+                    "side_slits": "embroidered piping along side slit edges",
+                    "sleeves_cuffs": "cuff border embroidery",
+                },
+            },
+        )
+
+        # Multi-Zone Embroidery Mandate
+        self.assertIn("CRITICAL MULTI-ZONE EMBROIDERY PRESERVATION MANDATE", prompt)
+        self.assertIn("1. NECKLINE & YOKE EMBROIDERY:", prompt)
+        self.assertIn("2. ALL-OVER BODY FLORAL MOTIFS: Reconstruct all", prompt)
+        self.assertIn("3. HEAVY BOTTOM BORDER EMBROIDERY: Reconstruct the authentic", prompt)
+        self.assertIn("4. SIDE SLIT (CHAAK) EMBROIDERY:", prompt)
+        self.assertIn("5. SLEEVE & CUFF EMBROIDERY:", prompt)
+        self.assertIn("ABSOLUTELY DO NOT simplify complex floral embroidery into plain fabric", prompt)
+        self.assertIn("DO NOT alter the original motif arrangements", prompt)
+
+        # Negative constraints in prompt
+        self.assertIn("missing embroidery", prompt)
+        self.assertIn("removed bottom border", prompt)
+        self.assertIn("missing floral motifs", prompt)
+        self.assertIn("simplified plain fabric", prompt)
+
+    def test_female_silhouette_anti_masculine_boxy_conversion(self):
+        """Regression Test 3: Female kurti silhouette must retain feminine waist contour and NOT become boxy masculine."""
+        prompt = _build_final_prompt(
+            garment_description="Women's black embroidered straight kurti with tailored feminine silhouette, subtle waist contour, and side slits",
+            category="kurta",
+            recognized_label="Women's Black Embroidered Kurti",
+            fabric_texture="cotton silk",
+            surface_finish="matte",
+            has_logo=False,
+            collar_style="collarless round neck with front slit",
+            gender_category="female",
+            silhouette={
+                "body_cut": "tailored feminine straight fit with subtle waist curve",
+                "length": "below_knee",
+                "side_slits": "high side slits",
+            },
+        )
+
+        self.assertIn("MANDATORY FEMININE SILHOUETTE LOCK", prompt)
+        self.assertIn("Preserve authentic female tailored proportions, natural waist contour", prompt)
+        self.assertIn("ABSOLUTELY DO NOT boxify into a generic straight men's cut!", prompt)
+        self.assertIn("masculine boxy cut", prompt)
+
+    def test_reference_crop_extends_for_long_kurta_bottom_border(self):
+        """Regression Test 4: Long kurti reference crop must automatically extend downward to protect bottom hem border."""
+        from app.core.pipeline.unified_pipeline import get_optimal_item_reference_crop
+
+        full_img = Image.new("RGB", (682, 1024), (20, 20, 20))
+        # Vision model detected upper box ending at ymax=600 (0.58 of height)
+        crop = get_optimal_item_reference_crop(
+            image=full_img,
+            category="kurta",
+            box_2d=[100, 150, 600, 550],
+            total_items=3,
+        )
+        self.assertEqual(crop.size, (1400, 1400))
+
+    def test_garment_analysis_schema_validation(self):
+        """Regression Test 5: GarmentAnalysisSchema validates multi-zone ethnic outfit attributes."""
+        from app.schemas.garment_analysis import (
+            GarmentAnalysisSchema,
+            ColourPalette,
+            NecklineConstruction,
+            SleeveConstruction,
+            SilhouetteConstruction,
+            PatternAndEmbroideryDetails,
+            EmbroideryRegions,
+        )
+
+        raw_data = {
+            "source_image_id": "media_1796021019776_d6a2274d",
+            "garment_id": "garment_001",
+            "category": "upper_clothes",
+            "subcategory": "kurta_kurti",
+            "recognized_label": "Women's Black Embroidered Kurti",
+            "classification_confidence": 0.98,
+            "gender_category": "female",
+            "garment_description": "Women's black straight kurti tunic with collarless round neckline, vertical front slit, and gold embroidery",
+            "colour_palette": ColourPalette(
+                primary_color="solid black",
+                accent_colors=["antique gold", "soft peach"],
+                color_distribution="pitch black base body with metallic gold embroidery accents",
+            ),
+            "neckline": NecklineConstruction(
+                shape="round_neck_with_slit",
+                has_collar=False,
+                slit_opening="front_vertical_slit",
+                collar_style="collarless",
+                closure_type="pullover",
+            ),
+            "sleeves": SleeveConstruction(
+                length="three_quarter",
+                cuff_design="embroidered gold border at cuff",
+            ),
+            "silhouette": SilhouetteConstruction(
+                gender_category="female",
+                silhouette_type="straight",
+                waist_fitting="subtle_waist_taper",
+                garment_length="knee_length",
+                side_slits="high_side_slits",
+            ),
+            "pattern_and_embroidery": PatternAndEmbroideryDetails(
+                has_embroidery=True,
+                embroidery_technique="zari",
+                embroidery_colors=["gold", "peach", "green"],
+                regions=EmbroideryRegions(
+                    neckline_yoke="dense floral vine framing round neck and front slit",
+                    body_motifs="scattered floral bootis across front torso",
+                    bottom_border="wide multi-tier floral vine along hemline",
+                    side_slits="slender embroidery along side vents",
+                    sleeves_cuffs="cuff border embroidery",
+                ),
+            ),
+            "negative_constraints": "NO Mandarin collar, NO stand collar, NO band collar, NO embroidery removal, NO omitted bottom border, NO conversion to masculine straight boxy cut",
+        }
+
+        validated = GarmentAnalysisSchema(**raw_data)
+        self.assertEqual(validated.category, "upper_clothes")
+        self.assertEqual(validated.subcategory, "kurta_kurti")
+        self.assertEqual(validated.gender_category, "female")
+        self.assertFalse(validated.neckline.has_collar)
+        self.assertEqual(validated.neckline.slit_opening, "front_vertical_slit")
+        self.assertTrue(validated.pattern_and_embroidery.has_embroidery)
+        self.assertIn("hemline", validated.pattern_and_embroidery.regions.bottom_border)
+
+    def test_validate_product_output_detects_border_and_color(self):
+        """Regression Test 6: Automated validation measures regional Delta-E, border score, and quality tier."""
+        from app.core.image_processing.studio_composer import validate_product_output
+        import numpy as np
+
+        # Create mock source and output images with black body and bottom pattern
+        src_arr = np.ones((600, 600, 3), dtype=np.uint8) * 20
+        # Add high-frequency bottom border
+        src_arr[500:580, 100:500] = np.random.randint(150, 255, (80, 400, 3), dtype=np.uint8)
+        src_img = Image.fromarray(src_arr)
+
+        out_arr = np.ones((600, 600, 3), dtype=np.uint8) * 20
+        # Output has matching bottom border
+        out_arr[500:580, 100:500] = np.random.randint(150, 255, (80, 400, 3), dtype=np.uint8)
+        out_img = Image.fromarray(out_arr)
+
+        plan = {
+            "collar_style": "collarless round neck with front slit",
+            "neckline": "round",
+            "has_embroidery": True,
+        }
+
+        res = validate_product_output(src_img, out_img, expected_count=1, plan=plan)
+        self.assertTrue(res["verified"])
+        self.assertIn("regional_delta_e", res)
+        self.assertIn("border_preservation_score", res)
+        self.assertIn("neckline_verified", res)
+        self.assertTrue(res["neckline_verified"])
+        self.assertGreaterEqual(res["border_preservation_score"], 0.70)
+        self.assertIn(res["quality_tier"], ("gold", "silver"))
+
+
 if __name__ == "__main__":
     unittest.main()

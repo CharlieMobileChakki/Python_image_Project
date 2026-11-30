@@ -100,6 +100,7 @@ def _background_job_runner(
     seed: Optional[int],
     width: Optional[int] = None,
     height: Optional[int] = None,
+    negative_prompt: Optional[str] = None,
 ) -> None:
     with _jobs_lock:
         if job_id in _jobs:
@@ -114,6 +115,7 @@ def _background_job_runner(
             seed=seed,
             width=width,
             height=height,
+            negative_prompt=negative_prompt,
         )
         with _jobs_lock:
             if job_id in _jobs:
@@ -156,6 +158,7 @@ async def submit_job(
     image: Optional[UploadFile] = File(None),
     images: Optional[list[UploadFile]] = File(None),
     prompt: str = Form(...),
+    negative_prompt: Optional[str] = Form(None),
     steps: int = Form(12),
     guidance_scale: float = Form(1.4),
     seed: Optional[int] = Form(None),
@@ -181,7 +184,7 @@ async def submit_job(
 
     thread = threading.Thread(
         target=_background_job_runner,
-        args=(job_id, ref_img, prompt, steps, guidance_scale, seed, width, height),
+        args=(job_id, ref_img, prompt, steps, guidance_scale, seed, width, height, negative_prompt),
         daemon=True,
     )
     thread.start()
@@ -226,6 +229,7 @@ async def generate_garment(
     image: Optional[UploadFile] = File(None, description="Primary reference image."),
     images: Optional[list[UploadFile]] = File(None, description="Multiple reference images (up to 10) for multi-image generation."),
     prompt: str = Form(..., description="Detailed studio generation prompt from ChatGPT Vision."),
+    negative_prompt: Optional[str] = Form(None, description="Strict negative constraints to prevent unwanted collar/embroidery changes."),
     steps: int = Form(12),
     guidance_scale: float = Form(1.4),
     seed: Optional[int] = Form(None),
@@ -248,6 +252,7 @@ async def generate_garment(
             seed=seed,
             width=width,
             height=height,
+            negative_prompt=negative_prompt,
         )
     except Exception as exc:
         logger.exception("Qwen-Image-2.1-Turbo inference error: %s", exc)
