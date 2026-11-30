@@ -914,6 +914,132 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
         self.assertNotIn("clearly visible at the open neck", prompt)
         self.assertIn("Vibrant Red Silk Necktie", prompt)
 
+    def test_female_avatar_biometrics_and_tall_proportions(self):
+        """Verify female avatars get tall, statuesque fashion biometrics and strict anti-dwarf constraints."""
+        from app.core.flow_b.tryon_stylist import build_qwen_tryon_prompt
+
+        garment = {
+            "garment_index": 0,
+            "role": "top",
+            "title": "Maroon Cable-Knit Bow Sweater",
+            "colors": "deep maroon",
+            "fabric_texture": "fine cable-knit wool",
+            "surface_finish": "soft matte",
+            "has_logo": False,
+            "logo_and_graphics": "",
+            "patterns_and_design": "ribbed neckline and cuffs with front bow motif",
+        }
+        prompt, _ = build_qwen_tryon_prompt(
+            avatar_summary="Young Indian woman with long dark wavy hair and fair complexion",
+            selected_garments=[garment],
+            selected_accessories=[],
+            avatar_gender="female",
+            occasion="smart_casual",
+        )
+
+        self.assertIn("STATUESQUE FEMALE FASHION BIOMETRICS & HEIGHT PROPORTIONS (TALL, SLENDER, ELONGATED)", prompt)
+        self.assertIn("HEAD-TO-BODY RATIO (1:7.5 to 1:8)", prompt)
+        self.assertIn("LONG ELEGANT LEGS", prompt)
+        self.assertIn("55-60%", prompt)
+        self.assertIn("STRICT SQUAT / DWARF FIGURE BAN", prompt)
+        self.assertIn("ABSOLUTELY DO NOT compress, shorten, dwarf, or shrink the model's stature", prompt)
+        self.assertIn("adult female high-fashion model with tall, slender, statuesque proportions", prompt)
+
+    def test_indian_ethnic_suit_three_piece_ensemble_with_dupatta(self):
+        """Verify Indian ethnic suit: Kurta + Salwar/Palazzo + Dupatta/Odhni 3-piece pairing and prompt lock."""
+        from app.core.flow_b.tryon_stylist import (
+            _generate_diverse_garment_pairs,
+            _infer_garment_role,
+            _normalize_role,
+            build_qwen_tryon_prompt,
+        )
+
+        # 1. Verify role inference for dupatta/odhni
+        self.assertEqual(_infer_garment_role({"filename": "purple_floral_dupatta.jpg"}, 0, 3), "drape")
+        self.assertEqual(_infer_garment_role({"filename": "embroidered_odhni.png"}, 0, 3), "drape")
+        self.assertEqual(_infer_garment_role({"filename": "zari_chunni.jpg"}, 0, 3), "drape")
+        self.assertEqual(_normalize_role("dupatta", "top"), "drape")
+        self.assertEqual(_normalize_role("odhni", "top"), "drape")
+
+        # 2. Verify 3-piece combination pairing
+        catalog = [
+            {"garment_index": 0, "role": "drape", "title": "Floral Printed Purple Dupatta with Silver Border"},
+            {"garment_index": 1, "role": "top", "title": "Purple Anarkali Kurta with Gold Embroidery"},
+            {"garment_index": 2, "role": "bottom", "title": "Purple Relaxed Ethnic Salwar / Palazzo Pants"},
+        ]
+        combos = _generate_diverse_garment_pairs(catalog, max_combinations=2)
+        self.assertGreaterEqual(len(combos), 1)
+        # Look 1 must include ALL 3 items: Kurta, Dupatta, Salwar!
+        self.assertEqual(combos[0], [1, 0, 2])
+
+        # 3. Verify Qwen prompt includes strict ethnic suit, kurta length, fluid bottom, and dupatta draping directives
+        prompt, total_refs = build_qwen_tryon_prompt(
+            avatar_summary="Young Indian woman with warm complexion and graceful smile",
+            selected_garments=[catalog[1], catalog[0], catalog[2]],
+            selected_accessories=[],
+            avatar_gender="female",
+            occasion="festive",
+        )
+        self.assertEqual(total_refs, 4)  # <image1> avatar, <image2> kurta, <image3> dupatta, <image4> salwar
+        self.assertIn("MANDATORY DUPATTA / ODHNI / CHUNNI DRAPING LOCK", prompt)
+        self.assertIn("cascading naturally over the forearm/elbow", prompt)
+        self.assertIn("ABSOLUTELY 100% PRESERVE AND RENDER THE DUPATTA", prompt)
+        self.assertIn("AUTHENTIC INDIAN ETHNIC KURTA CUT & LENGTH", prompt)
+        self.assertIn("extending DOWN PAST THE HIPS TO THE KNEES/CALVES", prompt)
+        self.assertIn("STRICT PROHIBITION: ABSOLUTELY DO NOT shorten the kurta into a cropped t-shirt", prompt)
+        self.assertIn("AUTHENTIC ETHNIC BOTTOM SILHOUETTE (SALWAR / CHURIDAR / PALAZZO / STRAIGHT PANTS)", prompt)
+        self.assertIn("ABSOLUTELY NEVER render modern casual jogger sweatpants, tight elastic rib-knit ankle cuffs", prompt)
+        self.assertIn("Drape the authentic Floral Printed Purple Dupatta with Silver Border from <image3> gracefully across the model's shoulder and cascading down over the arm and side", prompt)
+
+    def test_female_ethnic_pose_avoids_awkward_hand_in_waistband(self):
+        """Verify traditional ethnic wear uses graceful fabric-guiding arm pose instead of forced pockets/waistband."""
+        from app.core.flow_b.tryon_stylist import build_qwen_tryon_prompt
+
+        kurta = {
+            "garment_index": 0,
+            "role": "top",
+            "title": "Black Embroidered Knee-Length Kurta",
+            "colors": "jet black with beige embroidery",
+            "fabric_texture": "fine silk cotton",
+            "surface_finish": "matte",
+            "has_logo": False,
+            "patterns_and_design": "mandarin slit neckline with yoke embroidery and side slits",
+        }
+        dupatta = {
+            "garment_index": 1,
+            "role": "drape",
+            "title": "Black Sheer Embroidered Dupatta",
+            "colors": "black and gold",
+            "fabric_texture": "sheer georgette",
+            "surface_finish": "delicate shimmer",
+            "has_logo": False,
+            "patterns_and_design": "embroidered border with floral motifs",
+        }
+        palazzo = {
+            "garment_index": 2,
+            "role": "bottom",
+            "title": "Black Wide-Leg Palazzo Pants",
+            "colors": "solid jet black",
+            "fabric_texture": "fluid rayon crepe",
+            "surface_finish": "matte",
+            "has_logo": False,
+            "patterns_and_design": "wide straight leg extending fluidly to ankles",
+        }
+
+        prompt, _ = build_qwen_tryon_prompt(
+            avatar_summary="Indian woman with poised expression",
+            selected_garments=[kurta, dupatta, palazzo],
+            selected_accessories=[],
+            avatar_gender="female",
+            occasion="traditional",
+        )
+
+        self.assertIn("Poised, statuesque traditional ethnic fashion stance", prompt)
+        self.assertIn("naturally displaying the draped dupatta flowing down the side of the arm and body", prompt)
+        self.assertIn("one hand resting delicately near the waist or softly guiding the drape", prompt)
+        # For ethnic wear, the rigid mandate "At least one hand MUST be in a pocket or hooked at the waistband" must NOT appear
+        self.assertNotIn("At least one hand MUST be in a pocket or hooked at the waistband", prompt)
+
 
 if __name__ == "__main__":
     unittest.main()

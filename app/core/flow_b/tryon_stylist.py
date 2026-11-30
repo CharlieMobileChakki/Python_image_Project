@@ -56,24 +56,27 @@ Return STRICTLY valid JSON:
 GARMENT_ANALYSIS_SYSTEM_PROMPT = """You are a master e-commerce textile, fabric texture, and apparel forensic inspector performing a deep pixel-by-pixel inspection of ONE standalone garment image.
 
 Classify:
-- `role`: "top" | "bottom" | "full_outfit" | "outerwear" | "neckwear" (honor caller `role_hint` if valid unless clearly contradicted; neckties, bowties, ties, and cravats must be classified as "neckwear").
-- `target_gender`: "men" | "women" | "unisex" (e.g., sarees, lehengas, female kurtis/crop-tops/gowns -> "women"; standard t-shirts, jeans, chinos, hoodies -> "unisex" unless tailored distinctively for "men" or "women").
+- `role`: "top" | "bottom" | "full_outfit" | "outerwear" | "neckwear" | "drape" (honor caller `role_hint` if valid unless clearly contradicted; neckties, bowties, ties, and cravats must be classified as "neckwear"; dupattas, chunnis, odhnis, stoles, shawls, and flowing scarves must be classified as "drape"; kurtas, kurtis, tunics, shirts, blouses -> "top"; salwars, churidars, palazzos, pants, skirts, jeans -> "bottom").
+- `target_gender`: "men" | "women" | "unisex" (e.g., sarees, lehengas, female kurtis/crop-tops/gowns, dupattas -> "women"; standard t-shirts, jeans, chinos, hoodies -> "unisex" unless tailored distinctively for "men" or "women").
 
 Inspect EVERY visual pixel with extreme precision:
-1. `title`: Specific product title (e.g., "Optic White Crimson-Trimmed Athletic Football Jersey T-Shirt", "Beige Slim-Fit Cotton Chinos", "Stonewashed Indigo Raw Denim Jeans").
+1. `title`: Specific product title (e.g., "Optic White Crimson-Trimmed Athletic Football Jersey T-Shirt", "Beige Slim-Fit Cotton Chinos", "Purple Embroidered Calf-Length Silk Kurta", "Floral Printed Sheer Georgette Dupatta with Zari Border", "Purple Relaxed Ethnic Salwar / Palazzo Pants").
 2. `colors`: Exact dye hues, trim colors, contrast stitching colors, and undertones.
 3. `fabric_texture`: Microscopic textile weave and tactile structure:
    * Denim: specify exact twill structure (e.g., heavy diagonal 3x1 twill), authentic slub yarn grain, stonewashed fading/whiskering, or rigid raw indigo.
    * Cotton / T-Shirts / Polos: specify exact knit (e.g., fine 100% combed cotton single jersey knit, piqué textured honeycomb knit, waffle knit, 2x2 rib knit, smooth poplin).
    * Shirts / Tailored: specify weave (e.g., fine broadcloth poplin, oxford basketweave, twill weave, linen slubs).
-   * Ethnic / Formal / Silk: specify drape & luster (e.g., lustrous mulberry silk with liquid drape, sheer georgette, fluid satin, crepe).
-4. `surface_finish`: "matte", "subtle natural sheen", "stonewashed / faded", "brushed soft fleece", "high-gloss lustrous satin", "distressed / raw".
+   * Ethnic / Formal / Silk / Drape: specify drape & luster (e.g., lustrous mulberry silk with liquid drape, sheer transparent georgette/chiffon, fluid satin, crepe, net with scalloped embroidered borders).
+4. `surface_finish`: "matte", "subtle natural sheen", "stonewashed / faded", "brushed soft fleece", "high-gloss lustrous satin", "distressed / raw", "sheer translucent with metallic shimmer".
 5. `has_logo`: boolean (true ONLY if there is an explicit visible brand mark, chest crest, emblem, embroidered logo, patch, or graphic print; false if the garment is plain, solid, unbranded, or blank).
 6. `logo_and_graphics`:
    * If `has_logo` is true: Describe the EXACT placement (e.g., "left chest: gold embroidered club crest with crown, right chest: dark navy Adidas 3-bar logo"), exact shapes, symbols, text, and colors.
    * If `has_logo` is false: Write "STRICTLY NONE: 100% plain, unbranded solid fabric with zero chest logos, zero crests, zero patches, and zero text".
 7. `stitching_and_hardware`: Seams, topstitching (e.g., "contrast golden-tan heavy topstitching along seams and pockets", "tonal single-needle clean stitching"), buttons (shank metal buttons, resin buttons), zippers, rivets, and cuffs.
-8. `patterns_and_design`: Exhaustive pixel-level description covering silhouette/fit, exact neckline or collar construction (e.g., crew-neck round collar vs V-neck vs classic button-down collar, buttoned or strictly pullover/buttonless), sleeve length & cuffs, chest/side graphics, prints, embroidery, weave/knit texture, pockets, waistband/hem.
+8. `patterns_and_design`: Exhaustive pixel-level description covering silhouette/fit:
+   * For Tops & Kurtas: exact cut and length (e.g., traditional knee-length or calf-length tunic with side chaak slits vs cropped shirt), neckline (round keyhole, mandarin collar, V-split with button placket), embroidery motifs (yoke embroidery, gota patti, zari work, threadwork), sleeve length and cuff trim.
+   * For Bottoms: exact silhouette (e.g., fluid wide-leg palazzo, relaxed straight ethnic trousers, traditional salwar gathers, or tailored chinos/jeans; strictly note if loose fluid hem vs tight tapered).
+   * For Drapes (Dupattas / Odhnis / Scarves): rectangular or flowing dimensions, sheer ground weave, border width, zari/metallic lace or floral printed motifs, and end tassels.
 
 Return STRICTLY valid JSON:
 {
@@ -92,11 +95,11 @@ Return STRICTLY valid JSON:
 ACCESSORY_ANALYSIS_SYSTEM_PROMPT = """You are a luxury accessories catalog director performing a deep pixel-by-pixel inspection of ONE standalone fashion accessory.
 
 Identify carefully:
-- `accessory_type`: e.g., "wristwatch", "sneakers", "leather_shoes", "sunglasses", "necklace", "earrings", "jhumkas", "bangles", "kada", "ring", "belt", "handbag", "bracelet", "cap", "heels", "anklet".
+- `accessory_type`: e.g., "wristwatch", "sneakers", "leather_shoes", "sunglasses", "necklace", "earrings", "jhumkas", "bangles", "kada", "ring", "belt", "handbag", "bracelet", "cap", "heels", "anklet", "dupatta", "stole", "shawl", "scarf".
 - `target_gender`: "men" | "women" | "unisex":
-  * Women-only items: jhumkas, dangling/stud women's earrings, bridal necklaces, chokers, mangalsutra, kundan/pearl haar, bridal/ladies bangle stacks, payal/anklets, women's heels/stiletto sandals, ladies clutch purses -> "women".
+  * Women-only items: jhumkas, dangling/stud women's earrings, bridal necklaces, chokers, mangalsutra, kundan/pearl haar, bridal/ladies bangle stacks, payal/anklets, women's heels/stiletto sandals, ladies clutch purses, dupattas, chunnis -> "women".
   * Men's or unisex items: wristwatches, sneakers, loafers/dress shoes, sunglasses, belts, caps, backpacks -> "unisex" (or "men" if distinctly men's oxford/mens kada/necktie).
-- `body_placement`: exact natural wearing position (e.g., "left wrist", "worn on both feet", "on face/eyes", "around neck against collarbone", "both earlobes", "around wrist", "around waist", "on ring finger").
+- `body_placement`: exact natural wearing position (e.g., "left wrist", "worn on both feet", "on face/eyes", "around neck against collarbone", "both earlobes", "around wrist", "around waist", "on ring finger", "draped gracefully over the shoulder and cascading down over the arm and side").
 - `title`: Specific concise title.
 - `design_details`: Exhaustive visual details (case finish, dial color/markers, strap texture/color; shoe upper material, toe box, side stripes/logos, midsole/outsole shape; metal karat luster, stones, lens tint).
 
@@ -113,12 +116,15 @@ COMBO_CURATION_SYSTEM_PROMPT = """You are a celebrity fashion stylist curating c
 
 Rules:
 - Create up to `max_combinations` distinct, well-coordinated looks matching `avatar_gender`.
+- CRITICAL INDIAN ETHNIC 3-PIECE ENSEMBLE RULE (KURTA + SALWAR/PALAZZO + DUPATTA/ODHNI):
+  When the catalog contains a Kurta (top), Salwar/Pants (bottom), and a Dupatta/Odhni/Scarf (drape), you MUST curate them together in a single complete 3-piece look: [kurta_index, bottom_index, dupatta_index]!
+  Never drop the dupatta or separate it from the ethnic suit look!
 - CRITICAL MULTI-LAYER RULE (OUTERWEAR + INNER SHIRT + NECKWEAR):
   When the catalog contains both an Outerwear item (blazer, suit jacket, coat, jacket, cardigan) AND an Inner Top (shirt, dress shirt, t-shirt, polo, sweater), prioritize layering them together in a single look!
   If a Neckwear item (necktie, bowtie, tie) is also in the catalog, you MUST include it with the collared dress shirt and suit jacket ensemble!
   Select BOTH outerwear and inner top indices, plus the neckwear index `[outerwear_index, inner_top_index, neckwear_index]` (plus bottom index if available) so the model wears the outer jacket over the inner shirt with the necktie tied neatly around the shirt collar. Outerwear must NEVER be worn without an inner shirt!
 - Pair complementary tops with bottoms (and include full_outfit entries). Order upper/full garments before bottoms.
-- If a look has ONLY upper garments (no bottom, not full_outfit), dynamically include `"complement_bottom"` describing well-matched solid jet-black/dark trousers or black denim suited to the top's style and gender.
+- If a look has ONLY upper garments (no bottom, not full_outfit), dynamically include `"complement_bottom"` describing well-matched solid jet-black/dark trousers or fluid ethnic palazzo/salwar suited to the top's style and gender.
 - If a look has ONLY lower garments/pants/jeans (no top, not full_outfit), you MUST dynamically include `"complement_top"` describing a clean, modest, solid neutral upper shirt or fitted crew-neck T-shirt suited to `avatar_gender` so the torso is NEVER shirtless.
 - Incorporate ALL provided compatible accessories in every look (only pick between competing items of the same body slot).
 - Reference ONLY valid 0-based `garment_index` and `accessory_index` integers from the catalog.
@@ -142,36 +148,50 @@ _OUTERWEAR_HINTS = (
     "blazer", "jacket", "coat", "cardigan", "suit jacket", "tuxedo",
     "shrug", "bomber", "windbreaker", "overcoat", "nehru jacket", "waistcoat",
 )
-_TOP_HINTS = (
-    "shirt", "tshirt", "t-shirt", "tee", "jersey", "top", "kurta",
-    "hoodie", "polo", "sweater", "blouse",
+_DRAPE_HINTS = (
+    "dupatta", "chunni", "odhni", "stole", "shawl", "scarf", "wrap", "chadar", "pallu",
 )
-_BOTTOM_HINTS = ("pant", "pants", "jean", "jeans", "trouser", "chino", "cargo", "short", "skirt", "joggers", "palazzo")
+_ETHNIC_TOP_HINTS = (
+    "kurta", "kurti", "kameez", "anarkali", "sherwani", "choli", "angrakha",
+)
+_ETHNIC_BOTTOM_HINTS = (
+    "salwar", "churidar", "palazzo", "sharara", "gharara", "dhoti", "pyjama", "pajama",
+)
+_TOP_HINTS = (
+    "shirt", "tshirt", "t-shirt", "tee", "jersey", "top", "kurta", "kurti",
+    "hoodie", "polo", "sweater", "blouse", "kameez", "anarkali",
+)
+_BOTTOM_HINTS = (
+    "pant", "pants", "jean", "jeans", "trouser", "chino", "cargo", "short", "skirt",
+    "joggers", "palazzo", "salwar", "churidar", "sharara", "gharara",
+)
 _OUTFIT_HINTS = ("dress", "gown", "saree", "lehenga", "jumpsuit", "suit")
 _NECKWEAR_HINTS = ("necktie", "bowtie", "bow tie", "cravat", "ascot", "silk tie", "neck tie")
 _WOMEN_ITEM_HINTS = (
     "jhumka", "jhumkas", "earring", "earrings", "mangalsutra", "necklace", "choker", "haar",
     "bangle", "bangles", "payal", "anklet", "stiletto", "heels", "clutch", "saree", "lehenga",
-    "blouse", "gown", "kurti", "salwar", "dupatta", "skirt", "nose ring", "maang tikka",
+    "blouse", "gown", "kurti", "salwar", "dupatta", "chunni", "odhni", "skirt", "nose ring", "maang tikka",
 )
 _MEN_ITEM_HINTS = ("necktie", "bowtie", "bow tie", "mens kada", "cufflink")
-_ROLE_SORT_ORDER = {"outerwear": 0, "top": 1, "neckwear": 2, "bottom": 3, "full_outfit": 4}
+_ROLE_SORT_ORDER = {"outerwear": 0, "top": 1, "neckwear": 2, "drape": 3, "bottom": 4, "full_outfit": 5}
 
 
 def _infer_garment_role(item: dict[str, Any], idx: int, total: int) -> str:
     """Infer garment role from explicit upload hint, filename keywords, or upload order."""
     hint = str(item.get("role_hint") or "auto").strip().lower()
-    if hint in ("top", "bottom", "full_outfit", "outerwear", "neckwear"):
+    if hint in ("top", "bottom", "full_outfit", "outerwear", "neckwear", "drape"):
         return hint
     fname = str(item.get("filename") or "").lower()
     fname_clean = re.sub(r'[^a-zA-Z0-9]+', ' ', fname)
+    if any(k in fname for k in _DRAPE_HINTS) or bool(re.search(r'\b(dupatta|chunni|odhni|stole|shawl|scarf|wrap|chadar)\b', fname_clean)):
+        return "drape"
     if any(k in fname for k in _NECKWEAR_HINTS) or bool(re.search(r'\b(tie|necktie|bowtie|neckwear|cravat|ascot)\b', fname_clean)):
         return "neckwear"
     if any(k in fname for k in _OUTERWEAR_HINTS):
         return "outerwear"
-    if any(k in fname for k in _TOP_HINTS):
+    if any(k in fname for k in _ETHNIC_TOP_HINTS) or any(k in fname for k in _TOP_HINTS):
         return "top"
-    if any(k in fname for k in _BOTTOM_HINTS):
+    if any(k in fname for k in _ETHNIC_BOTTOM_HINTS) or any(k in fname for k in _BOTTOM_HINTS):
         return "bottom"
     if any(k in fname for k in _OUTFIT_HINTS):
         return "full_outfit"
@@ -182,13 +202,15 @@ def _infer_garment_role(item: dict[str, Any], idx: int, total: int) -> str:
 
 def _normalize_role(raw_role: str | None, fallback: str) -> str:
     val = (raw_role or "").strip().lower()
+    if val in ("drape", "dupatta", "chunni", "odhni", "stole", "shawl", "scarf", "wrap", "chadar"):
+        return "drape"
     if val in ("neckwear", "tie", "necktie", "bowtie", "cravat"):
         return "neckwear"
     if val in ("outerwear", "jacket", "coat", "blazer", "cardigan", "suit_jacket", "overcoat", "shrug"):
         return "outerwear"
-    if val in ("top", "upper", "upper_clothes", "shirt", "t-shirt", "tshirt", "jersey", "polo"):
+    if val in ("top", "upper", "upper_clothes", "shirt", "t-shirt", "tshirt", "jersey", "polo", "kurta", "kurti"):
         return "top"
-    if val in ("bottom", "pants", "trousers", "lower", "skirt", "jeans", "chinos"):
+    if val in ("bottom", "pants", "trousers", "lower", "skirt", "jeans", "chinos", "salwar", "churidar", "palazzo"):
         return "bottom"
     if val in ("full_outfit", "dress", "outfit", "one_piece", "saree", "lehenga"):
         return "full_outfit"
@@ -231,15 +253,17 @@ def _is_item_gender_compatible(target_gender: str, avatar_gender: str) -> bool:
 
 def _default_body_placement(accessory_type: str, filename: str = "") -> str:
     text = f"{accessory_type} {filename}".lower()
+    if any(k in text for k in ("dupatta", "chunni", "odhni", "stole", "shawl")):
+        return "draped gracefully over the shoulder and cascading down over the arm and side"
     if any(k in text for k in ("watch", "smartwatch", "bangle", "kada", "bracelet", "cuff")):
         return "fitted cleanly around wrist"
-    if any(k in text for k in ("shoe", "sneaker", "boot", "heel", "loafer", "sandal", "footwear")):
+    if any(k in text for k in ("shoe", "sneaker", "boot", "heel", "loafer", "sandal", "footwear", "jutti", "jooti")):
         return "worn on both feet"
     if any(k in text for k in ("glass", "sunglass", "shades", "eyewear", "spectacle")):
         return "seated naturally on nose bridge and face over eyes"
     if any(k in text for k in ("necklace", "chain", "pendant", "choker", "haar", "mangalsutra", "tie", "scarf")):
         return "draped naturally around neck against collarbone"
-    if any(k in text for k in ("earring", "jhumka", "stud")):
+    if any(k in text for k in ("earring", "jhumka", "jhumkas", "stud")):
         return "worn symmetrically on both earlobes"
     if "ring" in text:
         return "fitted cleanly on ring finger"
@@ -270,16 +294,42 @@ def _validate_face_box_2d(raw_box: Any) -> list[int] | None:
 
 
 def _generate_diverse_garment_pairs(garment_catalog: list[dict[str, Any]], max_combinations: int) -> list[list[int]]:
-    """Pair tops with bottoms, layer outerwear with inner tops and neckwear, and include full outfits."""
+    """Pair tops with bottoms, layer outerwear with inner tops and neckwear, incorporate ethnic drapes, and include full outfits."""
     outerwears = [g["garment_index"] for g in garment_catalog if g["role"] == "outerwear"]
     inner_tops = [g["garment_index"] for g in garment_catalog if g["role"] == "top"]
     bottoms = [g["garment_index"] for g in garment_catalog if g["role"] == "bottom"]
     fulls = [g["garment_index"] for g in garment_catalog if g["role"] == "full_outfit"]
     neckwears = [g["garment_index"] for g in garment_catalog if g["role"] == "neckwear"]
+    drapes = [g["garment_index"] for g in garment_catalog if g["role"] == "drape"]
 
     candidates: list[list[int]] = []
 
-    # 1. Layered ensembles: Outerwear + Inner Top (+ Neckwear if available) (+ Bottom if available)
+    # 1. Complete Indian Ethnic 3-Piece Ensembles: Inner Top (Kurta) + Drape (Dupatta) + Bottom (Salwar/Palazzo)
+    if inner_tops and bottoms and drapes:
+        for it in inner_tops:
+            for dr in drapes:
+                for b in bottoms:
+                    combo = [it, dr, b]
+                    if combo not in candidates:
+                        candidates.append(combo)
+        if outerwears:
+            for ow in outerwears:
+                for it in inner_tops:
+                    for dr in drapes:
+                        for b in bottoms:
+                            combo = [ow, it, dr, b]
+                            if combo not in candidates:
+                                candidates.append(combo)
+
+    # 2. Full Outfit + Drape (e.g., Lehenga / Anarkali Gown / Saree + Dupatta)
+    if fulls and drapes:
+        for f in fulls:
+            for dr in drapes:
+                combo = [f, dr]
+                if combo not in candidates:
+                    candidates.append(combo)
+
+    # 3. Layered Western ensembles: Outerwear + Inner Top (+ Neckwear if available) (+ Bottom if available)
     if outerwears and inner_tops:
         if bottoms:
             for ow in outerwears:
@@ -294,7 +344,7 @@ def _generate_diverse_garment_pairs(garment_catalog: list[dict[str, Any]], max_c
                 if combo not in candidates:
                     candidates.append(combo)
 
-    # 2. Inner Top + Neckwear (+ Bottom if available)
+    # 4. Inner Top + Neckwear (+ Bottom if available)
     if inner_tops and neckwears and not outerwears:
         for it in inner_tops:
             for nw in neckwears:
@@ -302,7 +352,23 @@ def _generate_diverse_garment_pairs(garment_catalog: list[dict[str, Any]], max_c
                 if combo not in candidates:
                     candidates.append(combo)
 
-    # 3. Outerwear + Bottoms (when no inner top uploaded, or alternative look)
+    # 5. Inner Top + Drape (when no bottom uploaded, or paired look)
+    if inner_tops and drapes and not bottoms:
+        for it in inner_tops:
+            for dr in drapes:
+                combo = [it, dr]
+                if combo not in candidates:
+                    candidates.append(combo)
+
+    # 6. Drape + Bottom (when no top uploaded)
+    if drapes and bottoms and not inner_tops:
+        for dr in drapes:
+            for b in bottoms:
+                combo = [dr, b]
+                if combo not in candidates:
+                    candidates.append(combo)
+
+    # 7. Outerwear + Bottoms (when no inner top uploaded, or alternative look)
     if outerwears and bottoms:
         for ow in outerwears:
             for b in bottoms:
@@ -310,7 +376,7 @@ def _generate_diverse_garment_pairs(garment_catalog: list[dict[str, Any]], max_c
                 if pair not in candidates:
                     candidates.append(pair)
 
-    # 4. Standard Tops + Bottoms
+    # 8. Standard Tops + Bottoms
     if inner_tops and bottoms:
         diag_count = min(len(inner_tops), len(bottoms))
         for i in range(diag_count):
@@ -322,13 +388,15 @@ def _generate_diverse_garment_pairs(garment_catalog: list[dict[str, Any]], max_c
             if pair not in candidates:
                 candidates.append(pair)
 
-    # 5. Standalone singles if not already represented
-    if inner_tops and not bottoms and not outerwears:
+    # 9. Standalone singles if not already represented
+    if inner_tops and not bottoms and not outerwears and not drapes:
         candidates.extend([[t] for t in inner_tops])
     elif outerwears and not inner_tops and not bottoms:
         candidates.extend([[ow] for ow in outerwears])
-    elif bottoms and not inner_tops and not outerwears:
+    elif bottoms and not inner_tops and not outerwears and not drapes:
         candidates.extend([[b] for b in bottoms])
+    elif drapes and not inner_tops and not bottoms and not fulls:
+        candidates.extend([[dr] for dr in drapes])
 
     for f_idx in fulls:
         if [f_idx] not in candidates:
@@ -346,16 +414,21 @@ def _build_fallback_garment_item(g: dict[str, Any], idx: int, total: int) -> dic
     is_neckwear = role == "neckwear" or any(k in stem.lower() for k in ("necktie", "bowtie", "bow tie", "tie", "cravat"))
     if is_neckwear:
         role = "neckwear"
+    is_drape = role == "drape" or any(k in stem.lower() for k in _DRAPE_HINTS)
+    if is_drape:
+        role = "drape"
     is_denim = any(k in stem.lower() for k in ("jean", "denim"))
     is_jersey = any(k in stem.lower() for k in ("jersey", "sport", "athletic"))
     has_logo = is_jersey or any(k in stem.lower() for k in ("logo", "crest", "graphic", "print"))
 
     tex = (
-        "smooth woven silk satin with subtle luster"
+        "sheer flowing georgette or lightweight silk with delicate drape and embroidered border trim"
+        if is_drape
+        else ("smooth woven silk satin with subtle luster"
         if is_neckwear
         else ("heavy diagonal twill denim with authentic slub weave"
         if is_denim
-        else ("breathable athletic jersey knit with micro-mesh texture" if is_jersey else "fine woven textile fabric"))
+        else ("breathable athletic jersey knit with micro-mesh texture" if is_jersey else "fine woven textile fabric")))
     )
     return {
         "garment_index": idx,
@@ -401,7 +474,12 @@ def _dynamic_missing_garment(
     occ = (occasion or "smart_casual").lower()
 
     if role_needed == "bottom":
-        if any(k in ctx for k in ("kurta", "sherwani", "ethnic", "nehru", "festive")):
+        if any(k in ctx for k in ("kurta", "kurti", "sherwani", "ethnic", "nehru", "festive", "dupatta", "chunni", "odhni", "anarkali")):
+            if avatar_gender == "female":
+                return (
+                    "Tailored Solid Fluid Ethnic Palazzo / Straight Pants",
+                    "clean solid fluid straight-leg ethnic trousers or wide-leg palazzo pants tailored neatly to the ankles with graceful drape and zero logos or prints",
+                )
             return (
                 "Tailored Solid Jet-Black Ethnic Straight Trousers",
                 "crisp solid jet-black straight-leg ethnic trousers tailored neatly to the ankles, zero logos or prints",
@@ -417,9 +495,15 @@ def _dynamic_missing_garment(
         )
 
     # role_needed == "top": NEVER leave torso shirtless when user uploads only pants/jeans!
+    is_ethnic = any(k in ctx for k in ("kurta", "kurti", "salwar", "churidar", "palazzo", "dupatta", "chunni", "odhni", "ethnic"))
     is_denim_or_casual = any(k in ctx for k in ("jean", "denim", "cargo", "jogger", "short")) or occ in ("casual", "streetwear")
     is_black_bottom = any(k in ctx for k in ("black", "charcoal", "dark grey"))
     if avatar_gender == "female":
+        if is_ethnic:
+            return (
+                "Modest Solid Tailored Ethnic Kurta / Tunic",
+                "clean solid elegant knee-length ethnic kurta with modest round neckline and long sleeves draped gracefully over the waist",
+            )
         if is_denim_or_casual:
             top_color = "crisp optic white" if is_black_bottom else "clean soft ivory white"
             return (
@@ -431,6 +515,11 @@ def _dynamic_missing_garment(
             "crisp solid ivory-white tailored modest full-coverage shirt tucked neatly into the waistband so visual focus stays on the uploaded bottom garment",
         )
 
+    if is_ethnic:
+        return (
+            "Modest Solid Tailored Ethnic Kurta",
+            "crisp solid clean ethnic cotton kurta extending to the knees with mandarin collar, zero logos or prints",
+        )
     if is_denim_or_casual:
         top_color = "clean solid crisp optic white" if is_black_bottom else "clean solid soft off-white"
         return (
@@ -639,7 +728,9 @@ def _analyze_garment_single(
         role_raw = parsed.get("role")
         title_clean = re.sub(r'[^a-zA-Z0-9]+', ' ', title.lower())
         patterns_clean = re.sub(r'[^a-zA-Z0-9]+', ' ', patterns.lower())
-        if bool(re.search(r'\b(tie|necktie|bowtie|neckwear|cravat|ascot)\b', title_clean)) or bool(re.search(r'\b(tie|necktie|bowtie|neckwear|cravat|ascot)\b', patterns_clean)):
+        if bool(re.search(r'\b(dupatta|chunni|odhni|stole|shawl|chadar|scarf|wrap)\b', title_clean)) or bool(re.search(r'\b(dupatta|chunni|odhni|stole|shawl|chadar)\b', patterns_clean)):
+            resolved_role = "drape"
+        elif bool(re.search(r'\b(tie|necktie|bowtie|neckwear|cravat|ascot)\b', title_clean)) or bool(re.search(r'\b(tie|necktie|bowtie|neckwear|cravat|ascot)\b', patterns_clean)):
             resolved_role = "neckwear"
         else:
             resolved_role = _normalize_role(role_raw, fallback["role"])
@@ -923,10 +1014,10 @@ def analyze_wardrobe_and_plan_tryon(
 
 def _describe_model_gender(avatar_gender: str) -> str:
     if avatar_gender == "male":
-        return "an adult male fashion model with natural masculine shoulders, flat tailored chest fit, and confident masculine stance"
+        return "an adult male fashion model with natural masculine shoulders, tall athletic build, flat tailored chest fit, and confident masculine stance"
     if avatar_gender == "female":
-        return "an adult female fashion model with graceful feminine silhouette tailoring and natural poised stance"
-    return "an adult fashion model standing in clean upright fashion lookbook stance"
+        return "an adult female high-fashion model with tall, slender, statuesque proportions, graceful feminine silhouette tailoring, and poised natural stance"
+    return "an adult fashion model standing with tall slender proportions in clean upright fashion lookbook stance"
 
 
 def _determine_dynamic_pose(
@@ -942,9 +1033,9 @@ def _determine_dynamic_pose(
 
     has_watch = any("watch" in f"{a.get('accessory_type', '')} {a.get('title', '')}".lower() for a in selected_accessories)
     is_traditional = any(
-        any(k in f"{g.get('title', '')} {g.get('patterns_and_design', '')}".lower() for k in ("kurta", "sherwani", "saree", "lehenga", "ethnic", "nehru"))
+        any(k in f"{g.get('title', '')} {g.get('patterns_and_design', '')}".lower() for k in ("kurta", "kurti", "anarkali", "salwar", "churidar", "palazzo", "sherwani", "saree", "lehenga", "ethnic", "nehru", "dupatta", "chunni", "odhni"))
         for g in selected_garments
-    ) or occ in ("festive", "party")
+    ) or any("dupatta" in f"{a.get('accessory_type', '')} {a.get('title', '')}".lower() for a in selected_accessories) or occ in ("festive", "party")
     is_formal = any(
         any(k in f"{g.get('title', '')} {g.get('patterns_and_design', '')}".lower() for k in ("suit", "blazer", "formal", "tuxedo", "oxford"))
         for g in selected_garments
@@ -957,6 +1048,17 @@ def _determine_dynamic_pose(
     )
 
     if pref in ("relaxed_casual", "casual") or (pref == "auto" and not is_traditional and not is_formal):
+        if avatar_gender == "female":
+            return (
+                "Tall, confident, relaxed high-fashion editorial stance matching modern streetwear lookbooks: "
+                "upright statuesque posture with body weight comfortably shifted onto one leg (contrapposto), "
+                "subtle 10-15 degree three-quarter angle creating natural depth and elongated silhouette. "
+                "Dynamic asymmetrical arm posture: one hand casually resting deep in the pocket or lightly hooked at the waistband, "
+                "the other arm hanging naturally at the side with a soft bend at the elbow and relaxed fingers. "
+                "Level relaxed shoulders, poised chin, direct confident eye contact with camera. "
+                "STRICT POSTURE BAN: ABSOLUTELY NEVER place both arms straight down parallel to the body or stand like a stiff soldier."
+                + watch_clause
+            )
         return (
             "Natural relaxed contrapposto human stance with body weight comfortably shifted onto one leg, "
             "subtle 10-15 degree three-quarter angle to the camera creating natural depth and relaxed silhouette. "
@@ -980,10 +1082,12 @@ def _determine_dynamic_pose(
     if pref in ("traditional_graceful", "festive", "traditional") or (pref == "auto" and is_traditional):
         if avatar_gender == "female":
             return (
-                "Poised, graceful traditional ethnic stance: body turned at an elegant 15-20 degree three-quarter angle with contrapposto weight shift, "
-                "one hand gently resting near the waist or softly guiding the garment fabric to highlight its natural pleats and drape, "
-                "the other arm relaxed at the side with delicate natural hand pose and soft curved elbow. Poised, warm, expressive facial expression. "
-                "STRICT POSTURE BAN: ABSOLUTELY NEVER place both arms straight down parallel to the body."
+                "Poised, statuesque traditional ethnic fashion stance: tall upright posture with natural contrapposto weight shift, "
+                "body angled at an elegant 10-15 degree three-quarter angle. "
+                "One hand gracefully positioned near the waist/side slit or gently resting against the garment, "
+                "while the other arm is relaxed with a gentle organic curve at the elbow, naturally displaying the draped dupatta flowing down the side of the arm and body. "
+                "Poised chin, elongated neck, confident warm expression looking directly at the camera. "
+                "STRICT POSTURE BAN: ABSOLUTELY NEVER place both arms straight down parallel to the body or stand like a stiff soldier."
                 + watch_clause
             )
         return (
@@ -1079,16 +1183,19 @@ def build_qwen_tryon_prompt(
     pose_preference: str = "auto",
 ) -> tuple[str, int]:
     """Build crisp, identity-anchored `<image1>`, `<image2>`, ... multi-image Qwen-2.1 prompt."""
-    # Identify outerwear (blazer/jacket/coat) and inner tops for multi-layer architecture
+    # Identify outerwear (blazer/jacket/coat), inner tops, drapes (dupatta/chunni/shawl), and neckwear
     outerwear_entries: list[tuple[str, dict[str, Any]]] = []
     inner_top_entries: list[tuple[str, dict[str, Any]]] = []
     neckwear_entries: list[tuple[str, dict[str, Any]]] = []
+    drape_entries: list[tuple[str, dict[str, Any]]] = []
 
     for idx_offset, g in enumerate(selected_garments):
         tag = f"<image{2 + idx_offset}>"
         r = g.get("role", "")
         t = f"{g.get('title', '')} {g.get('patterns_and_design', '')}".lower()
-        if r == "neckwear" or any(k in t for k in ("necktie", "bowtie", "bow tie", "tie")):
+        if r == "drape" or any(k in t for k in _DRAPE_HINTS):
+            drape_entries.append((tag, g))
+        elif r == "neckwear" or any(k in t for k in ("necktie", "bowtie", "bow tie", "tie")):
             neckwear_entries.append((tag, g))
         elif r == "outerwear" or any(k in t for k in _OUTERWEAR_HINTS):
             outerwear_entries.append((tag, g))
@@ -1098,11 +1205,19 @@ def build_qwen_tryon_prompt(
     for idx_offset, a in enumerate(selected_accessories):
         acc_tag = f"<image{2 + len(selected_garments) + idx_offset}>"
         at = f"{a.get('title', '')} {a.get('accessory_type', '')} {a.get('design_details', '')}".lower()
-        if any(k in at for k in ("necktie", "bowtie", "bow tie", "tie")) and not any(k in at for k in ("shoe", "boot", "pant", "bottom")):
+        if any(k in at for k in _DRAPE_HINTS):
+            drape_entries.append((acc_tag, a))
+        elif any(k in at for k in ("necktie", "bowtie", "bow tie", "tie")) and not any(k in at for k in ("shoe", "boot", "pant", "bottom")):
             neckwear_entries.append((acc_tag, a))
 
     has_tie = bool(neckwear_entries)
     tie_tag, tie_g = neckwear_entries[0] if has_tie else (None, None)
+
+    has_dupatta = bool(drape_entries)
+    is_traditional = any(
+        any(k in f"{g.get('title', '')} {g.get('patterns_and_design', '')}".lower() for k in ("kurta", "kurti", "anarkali", "salwar", "churidar", "palazzo", "sherwani", "saree", "lehenga", "ethnic", "nehru", "dupatta", "chunni", "odhni"))
+        for g in selected_garments
+    ) or has_dupatta or occasion in ("festive", "party")
 
     layering_directive = ""
     if outerwear_entries and inner_top_entries:
@@ -1159,6 +1274,35 @@ def build_qwen_tryon_prompt(
                 f"neatly visible at the collar and chest. The jacket must be worn over this clean inner top, never bare skin. "
             )
 
+    ethnic_styling_directive = ""
+    if is_traditional:
+        ethnic_parts: list[str] = []
+        if has_dupatta:
+            dup_tag, dup_g = drape_entries[0]
+            dup_title = dup_g.get("title", "Dupatta / Odhni")
+            dup_colors = dup_g.get("colors") or "authentic"
+            ethnic_parts.append(
+                f"MANDATORY DUPATTA / ODHNI / CHUNNI DRAPING LOCK: "
+                f"The model MUST wear the authentic {dup_tag} ({dup_title}) as an integral part of the complete 3-piece ethnic outfit! "
+                f"Draping specification: Elegantly draped over one shoulder (pinned neatly or cascading naturally over the forearm/elbow) "
+                f"with its authentic sheer texture, intricate embroidered borders, gold/silver zari trim, and {dup_colors} colors cascading gracefully down the side of the torso down to knee/calf level. "
+                f"ABSOLUTELY 100% PRESERVE AND RENDER THE DUPATTA: DO NOT omit, drop, discard, or forget the dupatta! The model must be dressed in the full, complete ensemble."
+            )
+        if any(any(k in f"{g.get('title', '')} {g.get('patterns_and_design', '')}".lower() for k in ("kurta", "kurti", "anarkali", "kameez", "tunic")) for g in selected_garments):
+            ethnic_parts.append(
+                "AUTHENTIC INDIAN ETHNIC KURTA CUT & LENGTH: "
+                "The Kurta/Tunic is an authentic traditional knee-length or calf-length tunic extending DOWN PAST THE HIPS TO THE KNEES/CALVES "
+                "with authentic side slits (chaak) or flared A-line drape, tailored gracefully over the trousers. "
+                "STRICT PROHIBITION: ABSOLUTELY DO NOT shorten the kurta into a cropped t-shirt, casual pajama top, loungewear tunic, or hip-length blouse! It must maintain its full traditional length down to the knees."
+            )
+        if any(g.get("role") == "bottom" or any(k in f"{g.get('title', '')} {g.get('patterns_and_design', '')}".lower() for k in ("salwar", "churidar", "palazzo", "pant", "trouser")) for g in selected_garments):
+            ethnic_parts.append(
+                "AUTHENTIC ETHNIC BOTTOM SILHOUETTE (SALWAR / CHURIDAR / PALAZZO / STRAIGHT PANTS): "
+                "The lower garment must be tailored as authentic fluid ethnic bottom wear — relaxed straight-leg ethnic trousers, fluid wide-leg palazzo pants, or soft salwar gathers extending smoothly and cleanly to the ankles. "
+                "STRICT PROHIBITION: ABSOLUTELY NEVER render modern casual jogger sweatpants, tight elastic rib-knit ankle cuffs, gym track pants, or bunched pajama loungewear! The fabric at the hem must hang straight, fluid, and loose around the ankles/heels."
+            )
+        ethnic_styling_directive = " ".join(ethnic_parts)
+
     garment_clauses: list[str] = []
     next_tag_idx = 2
     for g in selected_garments:
@@ -1202,17 +1346,29 @@ def build_qwen_tryon_prompt(
         elif has_tie and tag == tie_tag:
             extra_layer_note = f" (MANDATORY: Tie this necktie neatly around the shirt collar with knot centered at the throat and blade draped plumb vertically down the placket)."
 
-        if g.get("role") == "neckwear" or any(k in g.get("title", "").lower() for k in ("necktie", "bowtie", "bow tie", "tie")):
+        g_colors = g.get("colors") or "authentic original colors"
+        g_patterns = g.get("patterns_and_design") or "authentic silhouette and cut"
+        g_title = g.get("title") or f"Garment ({g.get('role', 'apparel')})"
+        g_role = g.get("role", "apparel")
+
+        if g_role == "drape" or any(k in g_title.lower() for k in _DRAPE_HINTS):
             garment_clauses.append(
-                f"Style the authentic {g['title']} from {tag} around the model's shirt collar: "
-                f"colors {g['colors']}; tailored knot at the throat and straight vertical blade drape down the front placket. "
+                f"Drape the authentic {g_title} from {tag} gracefully across the model's shoulder and cascading down over the arm and side: "
+                f"colors {g_colors}; silhouette & drape: {g_patterns}. "
+                f"EXACT FABRIC TEXTURE LOCK: Faithfully reproduce the authentic physical textile weave of {tag} — {tex}{finish_str}{stitch_str}. "
+                f"Render authentic fluid folds, sheer luster, and embroidered border trims. Do NOT omit or drop this drape. {logo_instruction}{extra_layer_note}"
+            )
+        elif g_role == "neckwear" or any(k in g_title.lower() for k in ("necktie", "bowtie", "bow tie", "tie")):
+            garment_clauses.append(
+                f"Style the authentic {g_title} from {tag} around the model's shirt collar: "
+                f"colors {g_colors}; tailored knot at the throat and straight vertical blade drape down the front placket. "
                 f"EXACT FABRIC TEXTURE LOCK: Faithfully reproduce the authentic textile weave of {tag} — {tex}{finish_str}{stitch_str}. "
                 f"{logo_instruction}{extra_layer_note}"
             )
         else:
             garment_clauses.append(
-                f"Dress the model's {g['role']} EXCLUSIVELY in the EXACT {g['title']} shown in {tag}: "
-                f"colors {g['colors']}; silhouette & cut: {g['patterns_and_design']}. "
+                f"Dress the model's {g_role} EXCLUSIVELY in the EXACT {g_title} shown in {tag}: "
+                f"colors {g_colors}; silhouette & cut: {g_patterns}. "
                 f"EXACT FABRIC TEXTURE LOCK: Faithfully reproduce the authentic physical textile weave of {tag} — {tex}{finish_str}{stitch_str}. "
                 f"Render realistic fabric tension, natural folds, and authentic micro-texture on the material. "
                 f"{logo_instruction}{extra_layer_note}"
@@ -1225,7 +1381,11 @@ def build_qwen_tryon_prompt(
         tag = f"<image{next_tag_idx}>"
         next_tag_idx += 1
         at = f"{a.get('title', '')} {a.get('accessory_type', '')}".lower()
-        if any(k in at for k in ("necktie", "bowtie", "bow tie", "tie")) and not any(k in at for k in ("shoe", "boot", "pant", "bottom")):
+        if any(k in at for k in _DRAPE_HINTS):
+            accessory_clauses.append(
+                f"Drape the authentic {a['title']} from {tag} gracefully across the shoulder and cascading down over the arm and side: {a['design_details']}"
+            )
+        elif any(k in at for k in ("necktie", "bowtie", "bow tie", "tie")) and not any(k in at for k in ("shoe", "boot", "pant", "bottom")):
             accessory_clauses.append(
                 f"Tie the authentic {a['title']} from {tag} neatly around the collared dress shirt at the throat with an elegant knot and vertical blade drape down the front placket: {a['design_details']}"
             )
@@ -1241,7 +1401,7 @@ def build_qwen_tryon_prompt(
         and any(g["role"] == "bottom" for g in selected_garments)
     )
     has_shoes = any(
-        any(k in f"{a.get('accessory_type', '')} {a.get('body_placement', '')}".lower() for k in ("shoe", "sneaker", "boot", "heel", "loafer", "sandal", "feet"))
+        any(k in f"{a.get('accessory_type', '')} {a.get('body_placement', '')}".lower() for k in ("shoe", "sneaker", "boot", "heel", "loafer", "sandal", "feet", "jutti", "jooti"))
         for a in selected_accessories
     )
 
@@ -1293,6 +1453,37 @@ def build_qwen_tryon_prompt(
             "EYEWEAR: No eyeglasses worn on the eyes in <image1>; do not add unprompted spectacles or sunglasses."
         )
 
+    # Statuesque biometrics & height proportion directives
+    if avatar_gender == "female":
+        biometric_proportions_directive = (
+            "MANDATORY STATUESQUE FEMALE FASHION BIOMETRICS & HEIGHT PROPORTIONS (TALL, SLENDER, ELONGATED): "
+            "The full-length model MUST be rendered with tall, slender, statuesque fashion editorial proportions: "
+            "1. HEAD-TO-BODY RATIO (1:7.5 to 1:8): The model's head size must be naturally proportional to her tall stature (small, refined, elegant head equaling 1/7.5 to 1/8 of total vertical body height). "
+            "2. LONG ELEGANT LEGS: Long, slender, graceful legs constituting roughly 55-60% of total vertical body height with high natural waistline, elongated calves, and slender ankles (aesthetic model height ~5'8\" to 5'10\" / 175 cm). "
+            "3. UPRIGHT POISED POSTURE: Upright spinal alignment, graceful elongated neck, level poised shoulders, and a slender, elegant feminine silhouette. "
+            "STRICT SQUAT / DWARF FIGURE BAN: ABSOLUTELY DO NOT compress, shorten, dwarf, or shrink the model's stature! "
+            "NEVER generate a short, stubby, or dwarfed figure with compressed legs or compressed torso! The model must stand tall, slender, and statuesque."
+        )
+        if is_traditional:
+            posture_hand_mandate = "CRITICAL POSTURE MANDATE (NATURAL LIVING HUMAN): The model must look like a real, living, breathing human being captured by a world-class fashion photographer — completely avoid stiff mannequin postures, rigid toy doll aesthetics, standing at attention like a soldier, or symmetrical arms glued to the sides. Dynamic asymmetric arm placement: one hand resting delicately near the waist or softly guiding the drape, the other arm relaxed displaying the garment/dupatta silhouette."
+        else:
+            posture_hand_mandate = "CRITICAL POSTURE MANDATE (NATURAL LIVING HUMAN): The model must look like a real, living, breathing human being captured by a world-class fashion photographer — completely avoid stiff mannequin postures, rigid toy doll aesthetics, standing at attention like a soldier, or symmetrical arms glued to the sides. Dynamic asymmetric arm placement: at least one hand resting naturally in a pocket, hooked near the waistband, or gently resting at the hip with a clear organic bend at the elbow."
+    elif avatar_gender == "male":
+        biometric_proportions_directive = (
+            "MANDATORY TALL ATHLETIC MALE FASHION BIOMETRICS & PROPORTIONS: "
+            "The model MUST be rendered with tall, athletic fashion model proportions (head-to-body ratio 1:7.5 to 1:8), "
+            "natural broad shoulders, athletic torso, long legs, and confident upright stature. "
+            "STRICT SQUAT / DWARF FIGURE BAN: ABSOLUTELY DO NOT compress or dwarf the model's vertical height."
+        )
+        posture_hand_mandate = "CRITICAL POSTURE MANDATE (ZERO MANNEQUIN / ZERO SOLDIER): The model must look like a real, living, breathing human being captured by a world-class fashion photographer — completely avoid stiff mannequin postures, rigid toy doll aesthetics, standing at attention like a soldier, or symmetrical arms glued to the sides. At least one hand MUST be in a pocket or hooked at the waistband with a clear bend at the elbow."
+    else:
+        biometric_proportions_directive = (
+            "MANDATORY STATUESQUE FASHION LOOKBOOK PROPORTIONS: "
+            "The model MUST be rendered with tall, slender, natural fashion model proportions (head-to-body ratio 1:7.5 to 1:8) "
+            "with long legs and upright poise, never compressed or dwarfed."
+        )
+        posture_hand_mandate = "CRITICAL POSTURE MANDATE (ZERO MANNEQUIN / ZERO SOLDIER): The model must look like a real, living, breathing human being captured by a world-class fashion photographer — completely avoid stiff mannequin postures, rigid toy doll aesthetics, standing at attention like a soldier, or symmetrical arms glued to the sides. Dynamic asymmetric arm placement with natural relaxed bends at the elbows."
+
     style_label, photo_direction = _determine_photography_style(photography_style, occasion)
     dynamic_pose_desc = _determine_dynamic_pose(
         avatar_gender, occasion, selected_garments, selected_accessories, pose_preference
@@ -1329,13 +1520,15 @@ def build_qwen_tryon_prompt(
         (
             f"PROFESSIONAL FASHION MODEL & NATURAL HUMAN POSTURE: "
             f"Full-length fashion photography of {model_gender_phrase}. "
+            f"{biometric_proportions_directive} "
             f"{dynamic_pose_desc} "
             "The model fills roughly 86-90% of the vertical frame height from top of hair near upper edge down to shoes on the studio floor. "
-            "CRITICAL POSTURE MANDATE (ZERO MANNEQUIN / ZERO SOLDIER): The model must look like a real, living, breathing human being captured by a world-class fashion photographer — completely avoid stiff mannequin postures, rigid toy doll aesthetics, standing at attention like a soldier, or symmetrical arms glued to the sides. At least one hand MUST be in a pocket or hooked at the waistband with a clear bend at the elbow."
+            f"{posture_hand_mandate}"
         ),
         (
             f"COMPLETE GARMENT DRESSING:{anti_old_shirt} "
             + (f"{layering_directive} " if layering_directive else "")
+            + (f"{ethnic_styling_directive} " if ethnic_styling_directive else "")
             + " ".join(garment_clauses)
             + (" " + " ".join(complement_clauses) if complement_clauses else "")
             + (" " + tuck_note if tuck_note else "")

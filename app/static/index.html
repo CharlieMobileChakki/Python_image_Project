@@ -1285,10 +1285,11 @@
               <select class="tryon-role-select" onchange="setTryonGarmentRole(${idx}, this.value)">
                 <option value="auto" ${entry.role === 'auto' ? 'selected' : ''}>Role: Auto</option>
                 <option value="outerwear" ${entry.role === 'outerwear' ? 'selected' : ''}>Coat / Jacket</option>
-                <option value="top" ${entry.role === 'top' ? 'selected' : ''}>Top / Shirt</option>
+                <option value="top" ${entry.role === 'top' ? 'selected' : ''}>Top / Shirt / Kurta</option>
                 <option value="neckwear" ${entry.role === 'neckwear' ? 'selected' : ''}>Tie / Neckwear</option>
-                <option value="bottom" ${entry.role === 'bottom' ? 'selected' : ''}>Bottom / Pant</option>
-                <option value="outfit" ${entry.role === 'outfit' ? 'selected' : ''}>Full Outfit</option>
+                <option value="drape" ${entry.role === 'drape' ? 'selected' : ''}>Dupatta / Drape / Scarf</option>
+                <option value="bottom" ${entry.role === 'bottom' ? 'selected' : ''}>Bottom / Pant / Salwar</option>
+                <option value="outfit" ${entry.role === 'outfit' ? 'selected' : ''}>Full Outfit / Suit</option>
               </select>
             ` : `<span style="font-size:11px; color:var(--text-secondary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(entry.file.name)}</span>`}
           </div>
@@ -1349,6 +1350,7 @@
           else if (g.role === 'bottom') fd.append('bottoms', g.file);
           else if (g.role === 'outerwear') fd.append('outerwears', g.file);
           else if (g.role === 'neckwear') fd.append('neckwears', g.file);
+          else if (g.role === 'drape') fd.append('drapes', g.file);
           else fd.append('garments', g.file);
         });
         tryonState.accessories.forEach(a => fd.append('accessories', a.file));
