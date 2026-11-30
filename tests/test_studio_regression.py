@@ -254,6 +254,51 @@ class TestStudioGarmentFidelityRegression(unittest.TestCase):
         self.assertIn("loops", trace["distinctive_details"])
         self.assertEqual(trace["prompt"], "Test prompt for carpenter jeans")
 
+    def test_ethnic_anarkali_kurta_no_blazer(self):
+        """Anarkali suit / kurta must NOT route to tailored suit blazer or hollow aperture."""
+        prompt = _build_final_prompt(
+            garment_description="Purple Anarkali Kurta with silver floral threadwork embroidery at neckline and sleeve cuffs matching anarkali suit",
+            category="upper_clothes",
+            recognized_label="Purple Anarkali Kurta with Embroidery",
+            fabric_texture="smooth silk blend with intricate zari embroidery",
+            surface_finish="subtle matte silk sheen",
+            has_logo=False,
+            collar_style="round neck with keyhole notch",
+            closure_state="pullover",
+            outerwear_type="none",
+        )
+        self.assertNotIn("CRITICAL HOLLOW APERTURE MANDATE", prompt)
+        self.assertNotIn("STRICT COAT/JACKET TAILORING FIDELITY", prompt)
+        self.assertIn("EXCLUSIVELY the standalone upper-body shirt / top / kurta", prompt)
+
+    def test_ethnic_dupatta_isolation(self):
+        """Dupatta / scarf must route to dedicated dupatta rules with strict isolation."""
+        prompt = _build_final_prompt(
+            garment_description="Purple Dupatta with silver floral embroidery and wide zari borders matching anarkali suit",
+            category="dupatta",
+            recognized_label="Purple Dupatta with Silver Border",
+            fabric_texture="delicate georgette silk with metallic silver zari borders",
+            surface_finish="fine sheer drape with metallic shimmer",
+            has_logo=False,
+        )
+        self.assertIn("EXCLUSIVELY the standalone traditional dupatta / scarf / stole", prompt)
+        self.assertIn("CRITICAL ISOLATION RULE (ABSOLUTELY ZERO KURTA", prompt)
+        self.assertNotIn("CRITICAL HOLLOW APERTURE MANDATE", prompt)
+
+    def test_lower_garment_crop_sanity_guard(self):
+        """If box_2d is erroneously in the upper chest for pants, crop guard routes to lower body."""
+        from app.core.pipeline.unified_pipeline import get_optimal_item_reference_crop
+
+        full_img = Image.new("RGB", (800, 1200), (200, 200, 200))
+        # Pass erroneous upper-body box [100, 200, 600, 800]
+        crop = get_optimal_item_reference_crop(
+            image=full_img,
+            category="pants",
+            box_2d=[100, 200, 600, 800],
+            total_items=3,
+        )
+        self.assertEqual(crop.size, (1400, 1400))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -106,6 +106,44 @@ def get_optimal_item_reference_crop(
 
             return _fit_square_white_canvas(image.crop((crop_l, crop_t, crop_r, crop_b)), category, target_square)
 
+        cat_str = str(category or "").strip().lower()
+        is_lower_body = cat_str in ("pants", "skirt", "churidar", "salwar", "bottoms") or "pant" in cat_str
+        is_dupatta_scarf = cat_str in ("dupatta", "scarf", "stole", "shawl", "wrap") or "dupatta" in cat_str
+
+        # Sanity check for lower-body garments: if box is restricted to upper torso (ymax <= 650) on a full-body image,
+        # the box erroneously targeted the torso/kurta. Fall back to lower-body heuristic crop.
+        if is_lower_body and box_2d and isinstance(box_2d, (list, tuple)) and len(box_2d) == 4:
+            ymin_val, _, ymax_val, _ = [float(v) for v in box_2d]
+            norm_ymax = ymax_val if any(v > 1.0 for v in (ymin_val, ymax_val)) else (ymax_val * 1000.0)
+            if norm_ymax <= 650 and h > w * 1.1:
+                logger.warning(
+                    "Detected upper-body box for lower-body garment '%s' (ymax=%.1f). Using lower-body crop heuristic.",
+                    cat_str,
+                    norm_ymax,
+                )
+                crop_t = int(h * 0.52)
+                crop_b = min(h, int(h * 0.99))
+                crop_l = max(0, int(w * 0.15))
+                crop_r = min(w, int(w * 0.85))
+                return _fit_square_white_canvas(image.crop((crop_l, crop_t, crop_r, crop_b)), cat_str, target_square)
+
+        # Sanity check for dupatta/scarf: if box is missing or identical to center torso box, crop draped side
+        if is_dupatta_scarf and box_2d and isinstance(box_2d, (list, tuple)) and len(box_2d) == 4:
+            ymin_val, xmin_val, ymax_val, xmax_val = [float(v) for v in box_2d]
+            norm_xmin = xmin_val if any(v > 1.0 for v in (ymin_val, xmin_val, ymax_val, xmax_val)) else (xmin_val * 1000.0)
+            norm_xmax = xmax_val if any(v > 1.0 for v in (ymin_val, xmin_val, ymax_val, xmax_val)) else (xmax_val * 1000.0)
+            norm_ymax = ymax_val if any(v > 1.0 for v in (ymin_val, xmin_val, ymax_val, xmax_val)) else (ymax_val * 1000.0)
+            if norm_xmin >= 200 and norm_xmax <= 800 and norm_ymax <= 650 and h > w * 1.1:
+                logger.warning(
+                    "Detected center chest box for dupatta '%s'. Using draped side crop heuristic.",
+                    cat_str,
+                )
+                crop_t = int(h * 0.15)
+                crop_b = min(h, int(h * 0.92))
+                crop_l = max(0, int(w * 0.05))
+                crop_r = min(w, int(w * 0.65))
+                return _fit_square_white_canvas(image.crop((crop_l, crop_t, crop_r, crop_b)), cat_str, target_square)
+
         if box_2d and isinstance(box_2d, (list, tuple)) and len(box_2d) == 4:
             ymin, xmin, ymax, xmax = [float(v) for v in box_2d]
             is_norm_1 = all(0.0 <= v <= 1.0 for v in (ymin, xmin, ymax, xmax))

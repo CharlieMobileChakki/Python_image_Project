@@ -96,6 +96,15 @@ FULL_OUTFIT_STUDIO_RULES = (
     "Pure solid white background (#FFFFFF), completely free of any person, model, face, hair, neck, skin, arms, hands, legs, bed, mattress, bedsheet, blanket, carpet, floor, furniture, or shadows."
 )
 
+DUPATTA_STUDIO_RULES = (
+    "Pristine e-commerce 3D catalog presentation (Myntra / FabIndia / Ajio Fashion hero shot): "
+    "Standalone traditional Indian dupatta / scarf / stole / shawl displayed in an elegant vertical flowing cascade on an invisible mount. "
+    "MANDATORY FABRIC TEXTURE & WEAVE LOCK: Reconstruct authentic microscopic textile weave (whether delicate sheer georgette with fine grainy crepe twist, lustrous silk with liquid sheen, fluid chiffon, crisp organza, or soft woven cotton). "
+    "MANDATORY BORDER & EMBROIDERY LOCK: Faithfully preserve authentic zari borders, metallic gold/silver thread embroidery, floral lace trims, and pallu motifs genuinely visible on the reference photo at their exact placement, scale, and colors without alteration. "
+    "MANDATORY ISOLATION: 100% standalone scarf/dupatta only. ABSOLUTELY ZERO kurta, ZERO dress, ZERO shirt, ZERO pants, and ZERO human body. "
+    "Pure solid white background (#FFFFFF), completely free of any person, model, face, hair, neck, skin, arms, hands, legs, furniture, or background shadows."
+)
+
 COMMON_STUDIO_RULES = UPPER_STUDIO_RULES
 
 SYSTEM_VISION_PROMPT = """You are a master e-commerce fashion catalog director and senior textile analyst creating image-editing prompts for high-end 3D ghost-mannequin catalog photography (Myntra, Ajio, Meesho, Zara, Amazon Fashion).
@@ -291,9 +300,17 @@ CRITICAL RULES:
        Both pieces belong to the set and must be recognized and generated!
 
 8. MANDATORY BOUNDING BOX LOCALIZATION (box_2d) FOR MACRO ZOOM & CROPPING:
-   - For every detected piece (especially earrings in a jewelry set, rings, bangles, or necklaces), provide:
+   - For every detected piece, provide its own precise bounding box:
      "box_2d": [ymin, xmin, ymax, xmax] normalized on a 0-1000 scale.
-   - For earrings in a necklace set, box_2d MUST tightly enclose BOTH EARRINGS TOGETHER side-by-side (the entire matching pair spanning the upper-central region between the necklace strands). Do NOT box only one earring!
+   - CRITICAL MULTI-PIECE DISCRIMINATION:
+     * When an image shows an outfit with multiple garments (e.g. Kurta + Churidar/Pants + Dupatta, or Jacket + Trousers, or Shirt + Jeans, or Suit + Tie):
+       Each piece MUST have its OWN UNIQUE, TIGHT bounding box enclosing THAT SPECIFIC ITEM!
+       ABSOLUTELY DO NOT duplicate or copy the same box across different items!
+     * For Upper Garments (shirts, tops, kurtas, jackets): box the torso, arms, and upper body [e.g. ymin=100..200, ymax=600..750].
+     * For Lower Garments (pants, jeans, churidar, salwar, trousers, shorts, skirts): box the LOWER BODY / LEGS [e.g. ymin=550..700, ymax=950..1000]! NEVER put the upper torso box for pants!
+     * For Dupatta / Scarf / Stole / Shawl: box the region where the draped scarf/dupatta fabric is visible (e.g. draped down the side, shoulder, or front [ymin=150..200, xmin=50..200, ymax=850..950, xmax=550..800])!
+     * For Necktie: box tightly around the necktie [ymin=180..250, xmin=420..460, ymax=600..700, xmax=540..580].
+     * For Jewelry: tightly enclose the specific jewelry item (for earrings in a necklace set, enclose both earrings together).
 
 9. DYNAMIC PRECIOUS METAL ALLOY & FORENSIC GEMSTONE COLOR AUDIT:
    - Identify the EXACT metal alloy from the reference photo: "22K Warm Yellow Gold", "18K Rose Gold", "Rhodium-Plated Silver", "Platinum", "Antique Matte Temple Gold", etc.
@@ -318,8 +335,8 @@ CRITICAL RULES:
      * Regardless of whether the photo is rotated horizontally (90 degrees sideways), diagonally, or upside down, the output MUST be strictly upright facing forward (0-degree vertical alignment, neckline at top, hemline at bottom).
 
 12. Allowed category values:
-   - For Apparel: "upper_clothes", "pants", "dress", "skirt", "saree", "lehenga"
-   - For Neckwear / Accessories: "tie"
+   - For Apparel: "upper_clothes", "pants", "dress", "skirt", "saree", "lehenga", "dupatta"
+   - For Neckwear / Accessories: "tie", "scarf", "stole", "shawl"
    - For Jewelry: "necklace", "ring", "earrings", "bangles"
 
 Return strictly valid JSON format:
@@ -591,19 +608,43 @@ def _build_final_prompt(
 
     distinctive_clause = f"DISTINCTIVE DETAILS: {' '.join(distinctive_clauses)} " if distinctive_clauses else ""
 
-    # Outerwear & Jacket Classification: separate tailored blazers from work jackets / casual jackets
-    is_work_jacket_type = (outerwear_type or "").strip().lower() in ("work_jacket", "chore_coat", "bomber", "casual_jacket") or any(
+    # Exclude Indian ethnic wear and non-blazers from being mistaken for tailored business blazers
+    is_ethnic_or_non_blazer = any(
         k in full_text
-        for k in ("work jacket", "chore coat", "denim jacket", "bomber", "utility jacket", "field jacket", "canvas jacket", "pointed collar jacket")
+        for k in (
+            "anarkali", "salwar", "churidar", "kurta", "kurti", "lehenga", "dupatta",
+            "saree", "sari", "sherwani", "punjabi suit", "suit set", "ethnic suit",
+            "swimsuit", "bodysuit", "tracksuit", "jumpsuit"
+        )
     )
-    is_blazer_type = (outerwear_type or "").strip().lower() == "blazer_suit" or any(
-        k in full_text
-        for k in ("blazer", "suit jacket", "tuxedo", "dinner jacket", "suit")
+
+    is_dupatta_or_scarf = (
+        cat in ("dupatta", "scarf", "stole", "shawl", "wrap")
+        or any(k in label_clean.lower() for k in ("dupatta", "scarf", "stole", "chunni", "odhni"))
+        or (
+            any(k in full_text for k in ("dupatta", "scarf", "stole", "chunni", "odhni"))
+            and not any(k in full_text for k in ("jacket", "blazer", "coat", "suit jacket"))
+        )
+        or (
+            "shawl" in full_text and not any(k in full_text for k in ("shawl lapel", "shawl collar", "jacket", "blazer", "coat"))
+        )
+    )
+
+    # Outerwear & Jacket Classification: separate tailored blazers from work jackets / casual jackets
+    is_work_jacket_type = not is_ethnic_or_non_blazer and not is_dupatta_or_scarf and (
+        (outerwear_type or "").strip().lower() in ("work_jacket", "chore_coat", "bomber", "casual_jacket") or any(
+            k in full_text
+            for k in ("work jacket", "chore coat", "denim jacket", "bomber", "utility jacket", "field jacket", "canvas jacket", "pointed collar jacket")
+        )
+    )
+    is_blazer_type = not is_ethnic_or_non_blazer and not is_dupatta_or_scarf and (
+        (outerwear_type or "").strip().lower() == "blazer_suit"
+        or any(k in full_text for k in ("blazer", "suit jacket", "tuxedo", "dinner jacket", "tailored suit", "formal suit jacket"))
+        or (bool(re.search(r'\b(suit)\b', full_text)) and not is_ethnic_or_non_blazer)
     )
     is_explicit_shirt_or_top = (
-        any(k in label_clean.lower() for k in ("shirt", "top", "kurta", "blouse"))
-        or "top, shirt" in full_text
-        or "upper-body garment (top" in full_text
+        any(k in label_clean.lower() for k in ("shirt", "top", "kurta", "kurti", "blouse", "anarkali", "tunic", "kameez"))
+        or any(k in full_text for k in ("top, shirt", "upper-body garment (top", "kurta", "kurti", "anarkali", "blouse"))
     )
 
     if is_work_jacket_type and not is_explicit_shirt_or_top:
@@ -612,7 +653,7 @@ def _build_final_prompt(
     elif is_blazer_type and not is_work_jacket_type and not is_explicit_shirt_or_top:
         is_blazer_suit = True
         is_work_jacket = False
-    elif not is_explicit_shirt_or_top and any(
+    elif not is_explicit_shirt_or_top and not is_ethnic_or_non_blazer and not is_dupatta_or_scarf and any(
         k in full_text
         for k in ("jacket", "coat", "cardigan", "overcoat", "shrug", "waistcoat", "nehru jacket")
     ):
@@ -631,6 +672,40 @@ def _build_final_prompt(
             "pullover", "football", "soccer", "cricket", "basketball", "athletic", "track top"
         )
     )
+
+    if is_dupatta_or_scarf:
+        isolation_header = (
+            "Generate an empty 3D e-commerce studio catalog product photograph (Myntra / FabIndia / Zara fashion hero shot) showing EXCLUSIVELY the standalone "
+            "traditional dupatta / scarf / stole / shawl floating upright in an elegant vertical cascade display on a pure solid white background (#FFFFFF). "
+            "CRITICAL ISOLATION RULE (ABSOLUTELY ZERO KURTA / ZERO SHIRT / ZERO PANTS / ZERO BODY / ZERO SLEEVES): "
+            "Reconstruct ONLY the standalone dupatta / scarf itself! "
+            "ABSOLUTELY DO NOT generate, paint, or add any kurta, dress, anarkali, top, shirt, collar, sleeves, pants, torso, or human/mannequin body! "
+            "The output must show ONLY the elegant standalone dupatta / scarf displayed in its complete graceful textile dimensions, featuring its authentic embroidered borders, zari work, decorative motifs, and fluid fabric drape on pure solid white (#FFFFFF). "
+            "No human body, NO head, NO face, NO hair, NO neck, NO skin, NO arms, NO hands, NO legs, NO feet, NO kurta, NO shirt, NO pants."
+        )
+        pose_rectification = (
+            "MANDATORY E-COMMERCE POSE STRAIGHTENING: "
+            "1. Centered upright, graceful symmetrical vertical cascade presentation facing the camera straight-on. "
+            "2. Reconstruct authentic textile dimensions: wide flowing fabric width, clean finished side borders, ornate decorative end panels / pallu borders, and fluid vertical folds. "
+            "3. Floating standalone on pure white background (#FFFFFF) with zero person, zero kurta, and zero mannequin body."
+        )
+        garment_lock = (
+            "STRICT AUTHENTICITY & DESIGN CLONING: "
+            "While isolating the dupatta/scarf, you MUST preserve the EXACT fabric, weave, embroidery, and zari work from the reference photo without altering it! "
+            f"{fabric_clause}"
+            f"{logo_clause}"
+            f"{distinctive_clause}"
+            "Faithfully replicate the identical real-world dye color, hue, lightness, textile weave (sheer georgette, silk, chiffon, organza, or cotton), silver/gold zari borders, floral embroidery motifs, and edge finishes directly from the reference photo. "
+            "STRICT COLOR FIDELITY: Retain the authentic real-world color directly from the photo without any artificial hue shift."
+        )
+        return (
+            f"{isolation_header} "
+            f"{pose_rectification} "
+            f"{garment_lock} "
+            f"{surface_rejection} "
+            f"Exact standalone dupatta / scarf to isolate and faithfully reconstruct from reference photo: {desc_clean}. "
+            f"{DUPATTA_STUDIO_RULES}"
+        )
 
     is_necktie = not is_outerwear and not is_pullover and (
         cat in ("tie", "necktie", "bowtie")
@@ -1129,8 +1204,13 @@ def analyze_garment_and_build_prompts(
             "     - Entry 1: category 'upper_clothes', recognized_label: 'Formal Black Suit Jacket' (or 'Studio Blazer'). "
             "     - Entry 2: category 'upper_clothes', recognized_label: 'White Dress Shirt'. "
             "     - Entry 3: category 'tie', recognized_label: 'Red Silk Necktie' (or 'Red Tie'). "
+            "   CRITICAL ETHNIC SUIT / ENSEMBLE EXTRACTION MANDATE: For Indian ethnic suits or 2/3-piece sets (e.g. Anarkali Suit, Salwar Kameez, Kurta Set with Dupatta): "
+            "   extract each distinct piece separately with its OWN PRECISE bounding box: "
+            "     - Entry 1: Kurta / Anarkali (category 'upper_clothes' or 'dress'), box_2d tightly around the kurta/torso [e.g. ymin=100..200, ymax=700..800]. "
+            "     - Entry 2: Churidar / Salwar / Pants (category 'pants'), box_2d tightly around the visible lower legs and hem [e.g. ymin=650..750, ymax=950..1000]! "
+            "     - Entry 3: Dupatta / Scarf (category 'dupatta'), box_2d tightly around the draped dupatta fabric [e.g. ymin=150..200, ymax=850..950]! "
             "   STRICTLY IGNORE and DO NOT extract any casual/incidental jewelry (such as small rings on fingers, ear studs, thin bracelets, wrist threads) worn by the model. "
-            "   Allowed categories: 'dress', 'upper_clothes', 'pants', 'saree', 'lehenga', 'skirt', 'tie'. "
+            "   Allowed categories: 'dress', 'upper_clothes', 'pants', 'saree', 'lehenga', 'skirt', 'tie', 'dupatta'. "
             "2. STANDALONE JEWELRY SHOWCASE: ONLY if the photo is a dedicated macro jewelry showcase (NOT a casual accessory on a clothed person): "
             "   - If a dedicated jewelry set (e.g. Necklace AND matching Earrings on display): return multiple entries (necklace, earrings, ring). "
             "   - If single jewelry item: categorize strictly as 'necklace', 'earrings', 'ring', or 'bangles' with high-precision gemologist deconstruction. "
@@ -1186,7 +1266,7 @@ def analyze_garment_and_build_prompts(
         target_norm = (target_garment or "all").strip().lower()
         results: list[dict[str, Any]] = []
 
-        APPAREL_CATS = {"dress", "upper_clothes", "pants", "skirt", "saree", "lehenga", "tie"}
+        APPAREL_CATS = {"dress", "upper_clothes", "pants", "skirt", "saree", "lehenga", "tie", "dupatta", "scarf", "stole", "shawl"}
         JEWELRY_CATS = {"necklace", "ring", "earrings", "bangles"}
         has_apparel = any(str(it.get("category", "")).strip().lower() in APPAREL_CATS for it in items)
 
@@ -1483,10 +1563,14 @@ Return strictly valid JSON:
 }"""
 
 
-def is_jewelry_domain(text: str | None) -> bool:
+def is_jewelry_domain(text: Any) -> bool:
     """Check whether a given label, category, or query refers to jewelry rather than garments."""
     if not text:
         return False
+    if isinstance(text, list):
+        return any(is_jewelry_domain(item) for item in text)
+    if not isinstance(text, str):
+        text = str(text)
     t = text.strip().lower()
     jewelry_keywords = {
         "jewelry", "jewellery", "gold", "silver", "diamond", "necklace", "ring",
