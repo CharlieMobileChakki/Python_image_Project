@@ -210,9 +210,25 @@ def validate_product_output(
             if neck_crests and neck_center:
                 avg_crest = float(np.mean(neck_crests))
                 avg_center = float(np.mean(neck_center))
-                # Only evaluate dip if shoulders have headspace above them (not flush with top edge)
-                # An invented Mandarin stand collar projects upward sharply (>28px above shoulder-neck crests)
-                if avg_crest > 5.0 and avg_center < avg_crest - 28.0:
+                out_dip = avg_center - avg_crest
+
+                # Check source reference image dip
+                top_src_fg = src_fg_mask[:int(h_src * 0.40), :]
+                src_col_tops = {}
+                for col_x in range(int(w_src * 0.25), int(w_src * 0.75)):
+                    y_idxs = np.where(top_src_fg[:, col_x] > 0)[0]
+                    if len(y_idxs) > 0:
+                        src_col_tops[col_x] = y_idxs[0]
+                src_left = [src_col_tops[x] for x in range(int(w_src * 0.35), int(w_src * 0.42)) if x in src_col_tops]
+                src_right = [src_col_tops[x] for x in range(int(w_src * 0.58), int(w_src * 0.65)) if x in src_col_tops]
+                src_crests = (src_left + src_right)
+                src_center = [src_col_tops[x] for x in range(int(w_src * 0.46), int(w_src * 0.54)) if x in src_col_tops]
+                src_dip = (float(np.mean(src_center)) - float(np.mean(src_crests))) if (src_crests and src_center) else 0.0
+
+                # Detect invented Mandarin collar:
+                # 1. Source reference had a downward dip (src_dip > 15px), but output inverted into upward collar (out_dip < -5px)
+                # 2. Or output center projects drastically upwards (> 25px above shoulder crests)
+                if (src_dip > 15.0 and out_dip < -5.0) or (avg_crest > 5.0 and out_dip < -25.0):
                     neckline_verified = False
                     neckline_fidelity = 0.20
 
