@@ -75,7 +75,7 @@ LOWER_STUDIO_RULES = (
     "Pristine e-commerce 3D ghost-mannequin catalog presentation (Zara / Myntra / Amazon Fashion hero shot): "
     "Empty hollow 3D open waistband aperture at top, and empty open bottom ankle leg cuffs showing the hollow interior with zero human body inside. "
     "MANDATORY FABRIC TEXTURE & WEAVE LOCK: Reconstruct the authentic microscopic textile weave: whether heavy diagonal 3x1 twill denim with authentic slub yarns and natural wash fading, smooth cotton twill chino, crisp linen slub weave, or tailored wool blend suiting, preserve the exact real-world textile texture, tactile hand, and drape without plastic smoothing. "
-    "Seamlessly reconstruct the authentic fabric weave, textile texture, waistband, front fly button/zipper, pockets, and full trouser leg length. "
+    "Seamlessly reconstruct the authentic fabric weave, textile texture, waistband and authentic front closure (retaining front fly button/zipper on jeans/chinos or clean waistband on smooth pants), pockets, and full trouser leg length. "
     "MANDATORY POSE STRAIGHTENING: Centered upright, perfectly straight 0-degree direct frontal shot facing the camera straight-on, horizontally level waistband across the top, symmetrical plumb vertical leg drape preserving the authentic cut and proportions (whether roomy wide-leg, relaxed, straight, or tapered), both ankle leg cuffs aligned at the exact same horizontal baseline height. "
     "BRAND MARKS & POCKET TABS: Reconstruct authentic pocket tabs, rivet details, utility loops, reinforcement knee panels, and brand patches only if genuinely visible on the garment. If plain, STRICTLY ZERO added patches, logos, or graphics. "
     "CRITICAL ISOLATION: ABSOLUTELY DO NOT GENERATE ANY SHIRT, TOP, T-SHIRT, JACKET, COLLAR, SHOULDERS, SLEEVES, CHEST, TORSO, OR UPPER BODY! "
@@ -103,6 +103,19 @@ DUPATTA_STUDIO_RULES = (
     "MANDATORY BORDER & EMBROIDERY LOCK: Faithfully preserve authentic zari borders, metallic gold/silver thread embroidery, floral lace trims, and pallu motifs genuinely visible on the reference photo at their exact placement, scale, and colors without alteration. "
     "MANDATORY ISOLATION: 100% standalone scarf/dupatta only. ABSOLUTELY ZERO kurta, ZERO dress, ZERO shirt, ZERO pants, and ZERO human body. "
     "Pure solid white background (#FFFFFF), completely free of any person, model, face, hair, neck, skin, arms, hands, legs, furniture, or background shadows."
+)
+
+ETHNIC_BOTTOM_STUDIO_RULES = (
+    "Pristine e-commerce 3D ghost-mannequin catalog presentation (Myntra / FabIndia / Ajio Fashion hero shot): "
+    "Standalone traditional Indian ethnic bottom wear (churidar / salwar / palazzo / ethnic cigarette pants) on an invisible 3D ghost mannequin. "
+    "Empty hollow 3D open waistband aperture at top, and empty open bottom ankle leg cuffs showing the hollow interior with zero human body inside. "
+    "MANDATORY ETHNIC WAISTBAND FIDELITY: Smooth, clean ethnic waistband (concealed elastic or internal drawstring). "
+    "ABSOLUTELY ZERO belt loops, ZERO waist belt, ZERO front fly button, ZERO metal zipper fly, and ZERO sharp pressed formal suiting crease lines down the legs! "
+    "Reconstruct the authentic microscopic textile weave and fluid ethnic drape (smooth cotton silk, fluid crepe, raw silk, or georgette) directly matching the suit fabric. "
+    "MANDATORY POSE STRAIGHTENING: Centered upright, perfectly straight 0-degree direct frontal shot facing the camera straight-on, horizontally level waistband across the top, symmetrical plumb vertical leg drape, both ankle leg cuffs aligned at the exact same horizontal baseline height. "
+    "CRITICAL ISOLATION: ABSOLUTELY DO NOT GENERATE ANY KURTA, ANARKALI, TOP, DUPATTA, SHIRT, COLLAR, SHOULDERS, SLEEVES, CHEST, TORSO, OR UPPER BODY! "
+    "The top half of the canvas MUST BE 100% empty, clean, pure solid white (#FFFFFF). Generate EXCLUSIVELY the standalone ethnic pants floating by themselves with NO upper garment attached! "
+    "Pure solid white background (#FFFFFF), completely free of any person, model, face, hair, neck, skin, arms, hands, legs, bed, mattress, bedsheet, blanket, carpet, floor, furniture, or shadows."
 )
 
 COMMON_STUDIO_RULES = UPPER_STUDIO_RULES
@@ -176,6 +189,11 @@ CRITICAL RULES:
       * FORENSIC WASH, FADING & WEAR PATTERNS (ANTI-UNIFORMITY BIAS):
         - If jeans have vintage stone washing, localized thigh/knee fading, whisker creases, or distressed wear highlights: YOU MUST FAITHFULLY DESCRIBE IT. Never flatten faded jeans into uniform solid dark indigo!
         - Only if the pants are genuinely uniform solid dark raw indigo, khaki chino, or solid black with zero fading should you specify uniform dye.
+      * ETHNIC BOTTOM WEAR AUDIT (SALWAR / CHURIDAR / PALAZZO / ETHNIC PANTS):
+        - When analyzing an Indian ethnic outfit (Salwar Kameez, Anarkali suit, Kurta set):
+          * Identify the bottom wear accurately as "churidar", "salwar", "palazzo", or "ethnic pants".
+          * Explicitly declare: "traditional Indian ethnic bottom wear with clean elasticated/drawstring waistband, STRICTLY ZERO belt loops, ZERO front fly button, and ZERO zipper placket".
+          * Detail the authentic cut: whether churidar with soft gathers at the ankles, wide-leg palazzo, or clean straight-cut cigarette pants.
       * DISTINCTIVE UTILITY DETAILS & ASYMMETRIC FEATURES:
         - Carefully inspect for: carpenter / hammer loops (record exact color, type, and image-relative side: e.g. 'single beige carpenter loop on image-right outer side seam'), double-knee reinforcement panels on both knees, utility pockets, contrast triple-needle topstitching, and pocket rivet details.
         - ASYMMETRIC FEATURES RULE: Preserve asymmetric features strictly on the observed side. Never duplicate or mirror them to the other side! Keep unobserved features unknown.
@@ -335,7 +353,7 @@ CRITICAL RULES:
      * Regardless of whether the photo is rotated horizontally (90 degrees sideways), diagonally, or upside down, the output MUST be strictly upright facing forward (0-degree vertical alignment, neckline at top, hemline at bottom).
 
 12. Allowed category values:
-   - For Apparel: "upper_clothes", "pants", "dress", "skirt", "saree", "lehenga", "dupatta"
+   - For Apparel: "upper_clothes", "pants", "dress", "skirt", "saree", "lehenga", "dupatta", "churidar", "salwar", "palazzo"
    - For Neckwear / Accessories: "tie", "scarf", "stole", "shawl"
    - For Jewelry: "necklace", "ring", "earrings", "bangles"
 
@@ -910,7 +928,67 @@ def _build_final_prompt(
             f"{studio_rules_to_use}"
         )
 
-    elif cat in ("pants", "skirt"):
+    elif cat in ("pants", "skirt", "churidar", "salwar", "palazzo", "sharara", "pyjama", "pajama"):
+        is_ethnic_bottom = (
+            cat in ("salwar", "churidar", "palazzo", "sharara", "pyjama", "pajama")
+            or any(k in label_clean.lower() for k in ("churidar", "salwar", "palazzo", "sharara", "pyjama", "pajama", "ethnic pant", "anarkali pant", "suit pant", "kurta pant", "dhoti"))
+            or any(k in full_text for k in ("churidar", "salwar", "palazzo", "sharara", "pyjama", "pajama", "ethnic pant", "anarkali pant", "kurti pant", "kurta pant", "dhoti", "anarkali suit", "salwar suit", "punjabi suit"))
+        )
+
+        if is_ethnic_bottom:
+            is_churidar = "churidar" in full_text or "churidar" in label_clean.lower()
+            is_salwar = "salwar" in full_text or "salwar" in label_clean.lower()
+            is_palazzo = "palazzo" in full_text or "palazzo" in label_clean.lower() or "sharara" in full_text
+
+            if is_churidar:
+                ethnic_cut_desc = "traditional Indian churidar pants (tapered slim cut along calves with authentic soft ankle gathers / churis at the bottom cuffs)"
+            elif is_salwar:
+                ethnic_cut_desc = "traditional Indian salwar (generous pleated ethnic volume through hips and thighs with tapered ankle cuffs)"
+            elif is_palazzo:
+                ethnic_cut_desc = "traditional Indian palazzo / flared ethnic pants with wide fluid drape"
+            else:
+                ethnic_cut_desc = "traditional Indian ethnic suit pants / straight-cut cigarette pants with clean fluid drape"
+
+            isolation_header = (
+                "Generate an empty 3D ghost-mannequin e-commerce studio catalog product photograph (Myntra / FabIndia / Ajio Fashion hero shot) showing EXCLUSIVELY the standalone "
+                f"{ethnic_cut_desc} floating upright in a direct 0-degree straight front-facing view on a pure solid white background (#FFFFFF). "
+                "The top half of the image MUST BE 100% EMPTY, clean pure solid white. "
+                "CRITICAL ETHNIC WAISTBAND & CONSTRUCTION (ABSOLUTELY ZERO WESTERN FORMAL SUIT TROUSER STYLING): "
+                "This is traditional Indian ethnic bottom wear! "
+                "The waistband is a clean, smooth ethnic waistband (concealed elasticated waistband or internal drawstring/nada). "
+                "ABSOLUTELY DO NOT generate, paint, or add any belt loops, NO waist belt, NO front fly button, NO metal shank button, NO zipper fly placket, and NO pressed vertical suiting creases! "
+                "This is NOT a pair of Western formal office trousers or business suit pants! "
+                "Reconstruct clean, authentic Indian ethnic tailoring: seamless smooth front waist, authentic fluid fabric drape, and clean hem finish. "
+                "CRITICAL ISOLATION RULE: ABSOLUTELY DO NOT GENERATE ANY KURTA, ANARKALI, TOP, DUPATTA, SHIRT, SLEEVES, CHEST, TORSO, OR UPPER BODY! "
+                "Generate EXCLUSIVELY the standalone ethnic pants by themselves with NO upper body garment attached! "
+                "No human body, NO head, NO face, NO hair, NO neck, NO skin, NO arms, NO hands, NO legs, NO feet."
+            )
+
+            pose_rectification = (
+                "MANDATORY E-COMMERCE POSE STRAIGHTENING: "
+                "1. Symmetrical upright presentation: Both pant legs hang straight and symmetrically down along the vertical plumb axis with horizontally level waistband across the top (open 3D hollow waistband aperture) and both ankle cuffs aligned at the exact same horizontal baseline height. "
+                f"2. {ethnic_cut_desc}: Smooth natural 3D depth on an invisible 3D ghost mannequin. "
+                "3. Clean smooth fabric drape: Zero western ironed suit creases, zero belt loops, zero front button fly. "
+                "4. Empty hollow 3D waistband aperture at top and open bottom ankle leg cuffs showing hollow interior with zero human body inside."
+            )
+
+            garment_lock = (
+                "STRICT AUTHENTICITY & DESIGN CLONING (DRESS WAHI REHNA CHAHIYE): "
+                "While straightening the pose into the e-commerce studio display, you MUST preserve the EXACT ethnic bottom wear from the reference photo! "
+                f"{fabric_clause}"
+                f"{logo_clause}"
+                f"{distinctive_clause}"
+                "Faithfully replicate the identical real-world dye color, hue, lightness, smooth fabric weave (silk, cotton, crepe, or rayon), clean seamless front, and authentic ethnic silhouette directly from the reference photo without changing the garment into Western formal trousers."
+            )
+
+            return (
+                f"{isolation_header} "
+                f"{pose_rectification} "
+                f"{garment_lock} "
+                f"{surface_rejection} "
+                f"Exact standalone ethnic bottom wear to isolate and faithfully reconstruct from reference photo: {desc_clean}. "
+                f"{ETHNIC_BOTTOM_STUDIO_RULES}"
+            )
         isolation_header = (
             "Generate an empty 3D ghost-mannequin e-commerce studio catalog product photograph (Zara / Myntra / Amazon fashion hero shot) showing EXCLUSIVELY the standalone "
             "lower-body pants / trousers / chinos / jeans / shorts / skirt floating upright in a direct 0-degree straight front-facing view on a pure solid white background (#FFFFFF). "
@@ -982,7 +1060,7 @@ def _build_final_prompt(
             f"{fabric_clause}"
             f"{logo_clause}"
             f"{distinctive_clause}"
-            "Faithfully replicate the identical real-world dye color, hue, lightness, smooth fabric weave, textile texture, seams, front fly, button closure, belt loops, and pockets directly from the reference photo without changing the garment."
+            "Faithfully replicate the identical real-world dye color, hue, lightness, smooth fabric weave, textile texture, seams, authentic waistband, front closure (retaining belt loops and front button/fly on jeans/chinos), and pockets directly from the reference photo without changing the garment."
         )
         return (
             f"{isolation_header} "
@@ -1266,7 +1344,7 @@ def analyze_garment_and_build_prompts(
         target_norm = (target_garment or "all").strip().lower()
         results: list[dict[str, Any]] = []
 
-        APPAREL_CATS = {"dress", "upper_clothes", "pants", "skirt", "saree", "lehenga", "tie", "dupatta", "scarf", "stole", "shawl"}
+        APPAREL_CATS = {"dress", "upper_clothes", "pants", "skirt", "saree", "lehenga", "tie", "dupatta", "scarf", "stole", "shawl", "churidar", "salwar", "palazzo"}
         JEWELRY_CATS = {"necklace", "ring", "earrings", "bangles"}
         has_apparel = any(str(it.get("category", "")).strip().lower() in APPAREL_CATS for it in items)
 

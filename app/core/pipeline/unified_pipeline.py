@@ -107,7 +107,7 @@ def get_optimal_item_reference_crop(
             return _fit_square_white_canvas(image.crop((crop_l, crop_t, crop_r, crop_b)), category, target_square)
 
         cat_str = str(category or "").strip().lower()
-        is_lower_body = cat_str in ("pants", "skirt", "churidar", "salwar", "bottoms") or "pant" in cat_str
+        is_lower_body = cat_str in ("pants", "skirt", "churidar", "salwar", "palazzo", "sharara", "pyjama", "pajama", "bottoms") or "pant" in cat_str
         is_dupatta_scarf = cat_str in ("dupatta", "scarf", "stole", "shawl", "wrap") or "dupatta" in cat_str
 
         # Sanity check for lower-body garments: if box is restricted to upper torso (ymax <= 650) on a full-body image,

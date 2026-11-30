@@ -285,6 +285,25 @@ class TestStudioGarmentFidelityRegression(unittest.TestCase):
         self.assertIn("CRITICAL ISOLATION RULE (ABSOLUTELY ZERO KURTA", prompt)
         self.assertNotIn("CRITICAL HOLLOW APERTURE MANDATE", prompt)
 
+    def test_ethnic_churidar_pants_bans_belt_loops_and_button_fly(self):
+        """Ethnic churidar / salwar must explicitly ban belt loops, front button fly, and office suit pressed creases."""
+        prompt = _build_final_prompt(
+            garment_description="Purple Churidar Pants matching the purple anarkali suit, clean tapered legs",
+            category="pants",
+            recognized_label="Purple Churidar Pants",
+            fabric_texture="smooth cotton silk blend",
+            surface_finish="solid matte finish",
+            has_logo=False,
+            trouser_fit="tapered churidar",
+            wash_and_finish="solid matte dye",
+        )
+        self.assertIn("traditional Indian churidar", prompt)
+        self.assertIn("ABSOLUTELY DO NOT generate, paint, or add any belt loops", prompt)
+        self.assertIn("NO front fly button", prompt)
+        self.assertIn("NO metal shank button, NO zipper fly placket", prompt)
+        self.assertIn("NO pressed vertical suiting creases", prompt)
+        self.assertIn("This is NOT a pair of Western formal office trousers", prompt)
+
     def test_lower_garment_crop_sanity_guard(self):
         """If box_2d is erroneously in the upper chest for pants, crop guard routes to lower body."""
         from app.core.pipeline.unified_pipeline import get_optimal_item_reference_crop
