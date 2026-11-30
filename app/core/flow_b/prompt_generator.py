@@ -1065,7 +1065,7 @@ def _build_final_prompt(
         if any(k in neck_shape for k in ("off_shoulder", "off-shoulder", "off shoulder", "bardot", "cold shoulder")):
             neck_item = (
                 "AUTHENTIC OFF-SHOULDER BODICE ARCHITECTURE: "
-                "Reconstruct the authentic wide, off-the-shoulder neckline framing the collarbones with structured bodice contours! "
+                "Reconstruct the authentic wide, off-the-shoulder neckline with clean empty hollow 3D ghost-mannequin interior and structured bodice contours! ABSOLUTELY ZERO human neck, ZERO skin, and ZERO mannequin body! "
                 "ABSOLUTELY DO NOT add a high neck, mandarin collar, shirt collar, or round t-shirt collar! "
             )
         elif any(k in neck_shape for k in ("sweetheart", "strapless")):

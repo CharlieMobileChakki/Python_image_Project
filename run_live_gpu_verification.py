@@ -17,23 +17,23 @@ def create_sports_jersey_ref() -> Image.Image:
     img = Image.new("RGB", (1024, 1024), (255, 255, 255))
     draw = ImageDraw.Draw(img)
 
-    # Torso (White body)
-    draw.polygon([(360, 260), (664, 260), (640, 780), (384, 780)], fill=(250, 250, 250), outline=(220, 220, 220), width=2)
+    # Torso (White body: RGB 232,232,232 to distinguish from pure white #FFFFFF canvas)
+    draw.polygon([(360, 260), (664, 260), (640, 780), (384, 780)], fill=(232, 232, 232), outline=(210, 210, 210), width=2)
     # Short sleeves (Left & Right mid-bicep)
-    draw.polygon([(360, 260), (240, 360), (270, 430), (370, 380)], fill=(250, 250, 250), outline=(220, 220, 220), width=2)
-    draw.polygon([(664, 260), (784, 360), (754, 430), (654, 380)], fill=(250, 250, 250), outline=(220, 220, 220), width=2)
+    draw.polygon([(360, 260), (240, 360), (270, 430), (370, 380)], fill=(232, 232, 232), outline=(210, 210, 210), width=2)
+    draw.polygon([(664, 260), (784, 360), (754, 430), (654, 380)], fill=(232, 232, 232), outline=(210, 210, 210), width=2)
     # Contrast Dark Green Sleeve Cuff Bands
-    draw.polygon([(240, 360), (230, 380), (260, 445), (270, 430)], fill=(15, 75, 45))
-    draw.polygon([(784, 360), (794, 380), (764, 445), (754, 430)], fill=(15, 75, 45))
+    draw.polygon([(240, 360), (230, 380), (260, 445), (270, 430)], fill=(18, 70, 40))
+    draw.polygon([(784, 360), (794, 380), (764, 445), (754, 430)], fill=(18, 70, 40))
     # Parallel Maroon Shoulder Stripes
-    draw.line([(380, 255), (265, 350)], fill=(128, 10, 30), width=6)
-    draw.line([(395, 258), (280, 353)], fill=(128, 10, 30), width=6)
-    draw.line([(644, 255), (759, 350)], fill=(128, 10, 30), width=6)
-    draw.line([(629, 258), (744, 353)], fill=(128, 10, 30), width=6)
+    draw.line([(380, 255), (265, 350)], fill=(130, 15, 32), width=6)
+    draw.line([(395, 258), (280, 353)], fill=(130, 15, 32), width=6)
+    draw.line([(644, 255), (759, 350)], fill=(130, 15, 32), width=6)
+    draw.line([(629, 258), (744, 353)], fill=(130, 15, 32), width=6)
     # Dark Green V-Neck Trim
-    draw.polygon([(460, 260), (512, 340), (564, 260), (540, 260), (512, 315), (484, 260)], fill=(15, 75, 45))
+    draw.polygon([(460, 260), (512, 340), (564, 260), (540, 260), (512, 315), (484, 260)], fill=(18, 70, 40))
     # Chest Crest
-    draw.ellipse([(420, 360), (460, 400)], fill=(15, 75, 45), outline=(128, 10, 30), width=2)
+    draw.ellipse([(420, 360), (460, 400)], fill=(18, 70, 40), outline=(130, 15, 32), width=2)
 
     return img
 
@@ -43,15 +43,15 @@ def create_burgundy_ball_gown_ref() -> Image.Image:
     img = Image.new("RGB", (1024, 1024), (255, 255, 255))
     draw = ImageDraw.Draw(img)
 
-    burgundy = (115, 12, 38)
+    burgundy = (110, 22, 42)  # Rich lustrous burgundy
     gold = (212, 175, 55)
 
     # Voluminous flared skirt from waist (y=440) down to floor (y=940)
-    draw.polygon([(440, 440), (584, 440), (840, 940), (184, 940)], fill=burgundy, outline=(85, 8, 25), width=2)
+    draw.polygon([(440, 440), (584, 440), (840, 940), (184, 940)], fill=burgundy, outline=(80, 15, 30), width=2)
     # Extended train pooling at bottom
-    draw.polygon([(184, 940), (840, 940), (880, 970), (144, 970)], fill=(95, 10, 30))
+    draw.polygon([(184, 940), (840, 940), (880, 970), (144, 970)], fill=(90, 18, 35))
     # Fitted Bodice (y=280 to 440)
-    draw.polygon([(410, 290), (614, 290), (584, 440), (440, 440)], fill=burgundy, outline=(85, 8, 25), width=2)
+    draw.polygon([(410, 290), (614, 290), (584, 440), (440, 440)], fill=burgundy, outline=(80, 15, 30), width=2)
     # Off-shoulder wide neckline drape
     draw.polygon([(360, 290), (410, 290), (440, 330), (380, 330)], fill=burgundy)
     draw.polygon([(664, 290), (614, 290), (584, 330), (644, 330)], fill=burgundy)
@@ -92,12 +92,18 @@ def main():
         has_logo=True,
         logo_and_graphics="club crest on left chest",
     )
-    print(f"Jersey Prompt Length: {len(jersey_prompt)} chars")
+    jersey_neg = (
+        "long sleeves, full-length sleeves, wrist cuffs, extended sleeves, "
+        "mandarin collar, stand collar, band collar, chinese collar, folded shirt collar, "
+        "vertical button placket, button-down shirt front, suit lapels, henley placket, "
+        "human skin, human face, mannequin body, bedsheet, shadows"
+    )
 
     t0 = time.perf_counter()
     jersey_out, jersey_meta = generate_garment_via_gpu(
         reference_image=jersey_ref,
         prompt=jersey_prompt,
+        negative_prompt=jersey_neg,
         steps=12,
         guidance_scale=1.4,
         width=1024,
@@ -113,7 +119,7 @@ def main():
         expected_count=1,
         plan={"category": "upper_clothes", "neckline": "v_neck", "sleeve_length": "short"},
     )
-    print(f"Case A Validation: Verified={jersey_val['verified']} | Tier={jersey_val['quality_tier']} | ΔE={jersey_val['delta_e']:.2f} | Fidelity={jersey_val['garment_fidelity_score']:.2f}")
+    print(f"Case A Validation: Verified={jersey_val['verified']} | Tier={jersey_val['quality_tier']} | ΔE={jersey_val['delta_e']:.2f} | Fidelity={jersey_val['garment_fidelity_score']:.2f} | Errors={jersey_val.get('errors')}")
 
     # -------------------------------------------------------------
     # CASE B: Burgundy Evening Ball Gown
@@ -134,12 +140,19 @@ def main():
         pattern_and_embroidery={"has_embroidery": True, "regions": {"neckline_yoke": "intricate gold threadwork and sequin embroidery across bodice"}},
         distinctive_details={"skirt": "voluminous flare with long train"},
     )
-    print(f"Gown Prompt Length: {len(gown_prompt)} chars")
+    gown_neg = (
+        "kurta, kurti, tunic, shirt, blouse, t-shirt, pants, trousers, churidar, salwar, dupatta, "
+        "side slits, chaak, daaman, mandarin collar, stand collar, band collar, folded shirt collar, "
+        "truncated skirt, amputated skirt, missing train, cropped bottom, masculine boxy cut, "
+        "human skin, human face, human hair, human neck, collarbones, mannequin head, mannequin neck, "
+        "mannequin body, shadows, carpet background, bedsheet"
+    )
 
     t1 = time.perf_counter()
     gown_out, gown_meta = generate_garment_via_gpu(
         reference_image=gown_ref,
         prompt=gown_prompt,
+        negative_prompt=gown_neg,
         steps=16,
         guidance_scale=1.6,
         width=1024,
@@ -158,13 +171,14 @@ def main():
             "label": "Burgundy Evening Ball Gown",
             "has_embroidery": True,
             "neckline": "off_shoulder",
+            "silhouette": "ball_gown",
         },
     )
-    print(f"Case B Validation: Verified={gown_val['verified']} | Tier={gown_val['quality_tier']} | ΔE={gown_val['delta_e']:.2f} | Fidelity={gown_val['garment_fidelity_score']:.2f} | Category={gown_val['category_evaluation']}")
+    print(f"Case B Validation: Verified={gown_val['verified']} | Tier={gown_val['quality_tier']} | ΔE={gown_val['delta_e']:.2f} | Fidelity={gown_val['garment_fidelity_score']:.2f} | Category={gown_val['category_evaluation']} | Errors={gown_val.get('errors')}")
 
     print("\n=== LIVE GPU VERIFICATION SUMMARY ===")
-    print(f"Case A (White Sports Jersey): Job ID {jersey_meta.get('job_id')}, Tier {jersey_val['quality_tier']}, ΔE {jersey_val['delta_e']:.2f}, Time {t_jersey:.1f}s")
-    print(f"Case B (Burgundy Ball Gown): Job ID {gown_meta.get('job_id')}, Tier {gown_val['quality_tier']}, ΔE {gown_val['delta_e']:.2f}, Time {t_gown:.1f}s")
+    print(f"Case A (White Sports Jersey): Job ID {jersey_meta.get('job_id')}, Verified {jersey_val['verified']}, Tier {jersey_val['quality_tier']}, ΔE {jersey_val['delta_e']:.2f}, Time {t_jersey:.1f}s")
+    print(f"Case B (Burgundy Ball Gown): Job ID {gown_meta.get('job_id')}, Verified {gown_val['verified']}, Tier {gown_val['quality_tier']}, ΔE {gown_val['delta_e']:.2f}, Time {t_gown:.1f}s")
 
 
 if __name__ == "__main__":

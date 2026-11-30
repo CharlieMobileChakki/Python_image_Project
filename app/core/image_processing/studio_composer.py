@@ -184,26 +184,28 @@ def validate_product_output(
             or any(k in plan_neckline for k in ("round", "v_neck", "v-neck", "v neck", "slit", "scoop", "sweetheart", "off_shoulder", "off-shoulder", "cowl", "square"))
         )
         if is_collarless_or_open_neck:
-            # Measure top 35% contour dip: collarless garment has lower center neckline than shoulders
-            top_slice_h = int(h_out * 0.35)
+            # Measure top contour dip relative to shoulder-neck crests
+            top_slice_h = int(h_out * 0.40)
             top_out_fg = out_fg[:top_slice_h, :]
-            col_tops = []
+            col_tops = {}
             for col_x in range(int(w_out * 0.25), int(w_out * 0.75)):
                 y_idxs = np.where(top_out_fg[:, col_x] > 0)[0]
                 if len(y_idxs) > 0:
-                    col_tops.append((col_x, y_idxs[0]))
-            if col_tops:
-                center_y = [y for x, y in col_tops if int(w_out * 0.40) <= x <= int(w_out * 0.60)]
-                shoulder_y = [y for x, y in col_tops if x < int(w_out * 0.35) or x > int(w_out * 0.65)]
-                avg_center = float(np.mean(center_y)) if center_y else 0.0
-                avg_shoulder = float(np.mean(shoulder_y)) if shoulder_y else 0.0
+                    col_tops[col_x] = y_idxs[0]
+            
+            neck_left = [col_tops[x] for x in range(int(w_out * 0.35), int(w_out * 0.42)) if x in col_tops]
+            neck_right = [col_tops[x] for x in range(int(w_out * 0.58), int(w_out * 0.65)) if x in col_tops]
+            neck_crests = (neck_left + neck_right)
+            neck_center = [col_tops[x] for x in range(int(w_out * 0.46), int(w_out * 0.54)) if x in col_tops]
+
+            if neck_crests and neck_center:
+                avg_crest = float(np.mean(neck_crests))
+                avg_center = float(np.mean(neck_center))
                 # Only evaluate dip if shoulders have headspace above them (not flush with top edge)
-                if avg_shoulder > 5.0:
-                    # An invented Mandarin / high collar projects upwards in the center (avg_center < avg_shoulder - 4.0px),
-                    # whereas a collarless / round / scoop neckline dips downwards (avg_center >= avg_shoulder)
-                    if avg_center < avg_shoulder - 4.0:
-                        neckline_verified = False
-                        neckline_fidelity = 0.20
+                # An invented Mandarin stand collar projects upward sharply (>28px above shoulder-neck crests)
+                if avg_crest > 5.0 and avg_center < avg_crest - 28.0:
+                    neckline_verified = False
+                    neckline_fidelity = 0.20
 
         # Mid-body texture preservation (small motifs / bootis)
         y_mid_start, y_mid_end = int(h_out * 0.25), int(h_out * 0.70)
@@ -258,7 +260,7 @@ def validate_product_output(
 
         # Category-Specific Dynamic Metric Availability & Calibration
         neckline_applicable = (not is_trouser_item) and (bool(plan_collar) or bool(plan_neckline) or is_ethnic or is_shirt or is_dress)
-        border_applicable = src_bot_edge_density > 0.04 or (is_ethnic and not is_trouser_item)
+        border_applicable = (is_ethnic or "embroid" in cat_str or has_plan_embroidery) and (src_bot_edge_density > 0.04)
         embroidery_applicable = has_plan_embroidery or (src_mid_var > 12.0 and (is_ethnic or "embroid" in cat_str))
         pattern_applicable = any(k in cat_str for k in ("check", "stripe", "floral", "print", "polka", "pattern")) or src_mid_var > 22.0
 
