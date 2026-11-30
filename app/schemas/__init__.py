@@ -3,6 +3,18 @@ from app.schemas.avatar_schemas import (
     AvatarGenerationResponse,
     AvatarIdentityFeatures,
 )
+from app.schemas.fashion_taxonomy import (
+    FabricIntelligence,
+    FabricType,
+    GarmentLength,
+    GenderCategory,
+    MainCategory,
+    PatternRegion,
+    PatternType,
+    TaxonomyNode,
+    WaistRise,
+    resolve_fashion_taxonomy,
+)
 from app.schemas.garment_analysis import (
     ColourPalette,
     EmbroideryRegions,
@@ -11,6 +23,13 @@ from app.schemas.garment_analysis import (
     PatternAndEmbroideryDetails,
     SilhouetteConstruction,
     SleeveConstruction,
+)
+from app.schemas.outfit_grouping import (
+    EnsembleRole,
+    GroupingStatus,
+    OutfitComponent,
+    ParentOutfit,
+    create_parent_outfit_from_items,
 )
 from app.schemas.pipeline_schemas import (
     DownstreamPackageRequest,
@@ -30,15 +49,30 @@ __all__ = [
     "DownstreamPackageRequest",
     "DownstreamPackageResponse",
     "EmbroideryRegions",
+    "EnsembleRole",
+    "FabricIntelligence",
+    "FabricType",
     "GarmentAnalysisSchema",
     "GarmentItem",
+    "GarmentLength",
+    "GenderCategory",
+    "GroupingStatus",
     "HealthResponse",
+    "MainCategory",
     "NecklineConstruction",
+    "OutfitComponent",
+    "ParentOutfit",
     "PatternAndEmbroideryDetails",
+    "PatternRegion",
+    "PatternType",
     "ProcessGarmentResponse",
     "SilhouetteConstruction",
     "SleeveConstruction",
+    "TaxonomyNode",
     "TryOnCombination",
     "TryOnSelectedItem",
     "VirtualTryOnResponse",
+    "WaistRise",
+    "create_parent_outfit_from_items",
+    "resolve_fashion_taxonomy",
 ]

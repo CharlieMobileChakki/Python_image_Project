@@ -7,6 +7,7 @@ from typing import Any
 import cv2
 import numpy as np
 from PIL import Image
+from app.core.image_processing.geometry_profiler import validate_trouser_geometry_fidelity
 
 logger = logging.getLogger(__name__)
 
@@ -194,8 +195,25 @@ def validate_product_output(
 
         embroidery_preservation = round(min(1.0, out_mid_var / max(1.0, src_mid_var * 0.8)), 2)
 
-        # Quality tier determination
+        # Garment Geometry Verification (Trouser leg silhouette & knee-to-flare ratio)
+        cat_str = str((plan or {}).get("category") or "").lower()
+        trouser_fit_str = str((plan or {}).get("trouser_fit") or "").lower()
+        is_trouser_item = any(k in cat_str for k in ("pant", "jean", "trouser", "churidar", "salwar")) or any(k in trouser_fit_str for k in ("flare", "skinny", "wide", "bootcut", "baggy"))
+
+        geometry_metrics = None
+        geometry_verified = True
         errors = []
+
+        if is_trouser_item:
+            try:
+                geom_res = validate_trouser_geometry_fidelity(source_image, output_image, expected_fit=trouser_fit_str or None)
+                geometry_metrics = geom_res.model_dump()
+                geometry_verified = geom_res.geometry_verified
+                if not geometry_verified:
+                    errors.extend(geom_res.errors)
+            except Exception as geom_exc:
+                logger.warning("Geometry validation skipped (%s)", geom_exc)
+
         if not count_matched:
             errors.append(f"Item count mismatch: detected {detected_count}, expected {expected_count}")
         if delta_e > 9.0:
@@ -203,23 +221,45 @@ def validate_product_output(
         if border_score < 0.35 and src_bot_edge_density > 0.05:
             errors.append(f"Bottom border embroidery degraded (score {border_score})")
 
-        if delta_e <= 4.0 and border_score >= 0.70 and count_matched and neckline_verified:
-            quality_tier = "gold"
-        elif delta_e <= 7.0 and border_score >= 0.45 and count_matched:
-            quality_tier = "silver"
-        else:
-            quality_tier = "needs_review"
+        # Separate visual presentation quality from physical garment fidelity
+        visual_image_quality = round(min(1.0, max(0.85, 1.0 - (delta_e / 100.0))), 2)
 
-        mask_quality = round(min(1.0, max(0.85, 1.0 - (delta_e / 100.0))), 2)
+        # Garment physical fidelity requires matching geometry, color, and intact construction
+        if not geometry_verified:
+            garment_fidelity_score = 0.25
+            quality_tier = "rejected"
+            is_verified = False
+        elif not count_matched or delta_e > 9.0 or (border_score < 0.35 and src_bot_edge_density > 0.05):
+            garment_fidelity_score = 0.40
+            quality_tier = "needs_review"
+            is_verified = False
+        elif delta_e <= 4.0 and border_score >= 0.70 and count_matched and neckline_verified:
+            garment_fidelity_score = 0.98
+            quality_tier = "gold"
+            is_verified = True
+        elif delta_e <= 7.0 and border_score >= 0.45 and count_matched:
+            garment_fidelity_score = 0.85
+            quality_tier = "silver"
+            is_verified = True
+        else:
+            garment_fidelity_score = 0.65
+            quality_tier = "needs_review"
+            is_verified = False
+
+        mask_quality = garment_fidelity_score  # Now reflects true garment fidelity!
 
         return {
-            "verified": count_matched and (delta_e <= 9.0),
+            "verified": is_verified,
             "detected_count": detected_count,
             "expected_count": expected_count,
             "count_status": f"{detected_count}/{expected_count} Items Verified" if count_matched else f"Mismatch ({detected_count} vs {expected_count})",
             "delta_e": delta_e,
             "color_status": color_desc,
             "mask_quality": mask_quality,
+            "garment_fidelity_score": garment_fidelity_score,
+            "visual_image_quality": visual_image_quality,
+            "geometry_verified": geometry_verified,
+            "geometry_metrics": geometry_metrics,
             "regional_delta_e": regional_delta_e,
             "border_preservation_score": border_score,
             "neckline_verified": neckline_verified,

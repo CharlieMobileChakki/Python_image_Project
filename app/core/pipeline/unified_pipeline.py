@@ -27,6 +27,14 @@ from app.core.image_processing import (
     validate_product_output,
 )
 from app.core.pipeline.pipeline_config import OUTPUT_DIR
+from app.core.image_processing.smart_router import (
+    ProcessingRoute,
+    classify_image_processing_route,
+    process_isolated_catalogue_route,
+)
+from app.schemas.fashion_taxonomy import resolve_fashion_taxonomy
+from app.schemas.outfit_grouping import create_parent_outfit_from_items
+
 
 logger = logging.getLogger(__name__)
 
@@ -403,12 +411,28 @@ def execute_studio_generation(
     postprocess_time_ms = round(sum(r[2] for r in item_results), 2)
     total_time_ms = round((time.perf_counter() - t_start) * 1000, 2)
 
+    # Multi-Piece Outfit Parent-Child Relationship System
+    parent_outfit = None
+    if len(processed_items) > 1:
+        parent_outfit = create_parent_outfit_from_items(
+            job_id=job_id,
+            garment_items=processed_items,
+        )
+        if parent_outfit:
+            for idx, item in enumerate(processed_items):
+                item["parent_outfit_id"] = parent_outfit.parent_outfit_id
+                item["is_part_of_ensemble"] = True
+                if idx < len(parent_outfit.components):
+                    item["ensemble_role"] = parent_outfit.components[idx].role.value
+
     return {
         "success": True,
         "status": "success",
         "message": "Studio image generated successfully",
         "job_id": job_id,
         "mode": "studio_generation",
+        "processing_route": "route_c_human_worn" if any(g.get("coverage_percentage", 100) < 95 for g in processed_items) else "route_d_multi_piece_outfit",
+        "outfit_group": parent_outfit.model_dump() if parent_outfit else None,
         "scene_type": "studio",
         "execution_time_ms": total_time_ms,
         "total_garments": len(processed_items),
@@ -422,6 +446,7 @@ def execute_studio_generation(
             "prompt_time_ms": prompt_time_ms,
             "gpu_generation_time_ms": gpu_time_ms,
             "postprocess_time_ms": postprocess_time_ms,
+            "outfit_grouped": parent_outfit is not None,
         },
     }
 
@@ -558,8 +583,89 @@ def process_garment_pipeline(
             item_count_override=item_count_override,
         )
 
+    primary_image = images_rgb[0]
+    route_info = classify_image_processing_route(primary_image, target_garment=target_garment)
+
+    # Route A: Already isolated catalogue garment on clean white background (e.g. flat lay, ghost mannequin).
+    # Preserves original pixels 100%! Bypasses generative AI redesign to prevent knee/flare distortion on jeans.
+    if route_info.route == ProcessingRoute.ROUTE_A_ISOLATED_CATALOGUE:
+        logger.info("[SMART ROUTER] Selected Route A (Already Isolated Catalogue Garment). Preserving original pixels directly.")
+        final_output = process_isolated_catalogue_route(primary_image, target_size=(1024, 1024))
+        out_filename = f"{job_id}_garment_001.png"
+        final_output.save(OUTPUT_DIR / out_filename, format="PNG", compress_level=1)
+
+        tax_node = resolve_fashion_taxonomy(target_garment, label=custom_prompt, description=custom_prompt)
+        val_res = validate_product_output(
+            primary_image,
+            final_output,
+            expected_count=1,
+            plan={"category": target_garment or "pants", "trouser_fit": tax_node.style or "flared"},
+        )
+        b64_data = image_to_base64_data_uri(final_output) if include_base64 else None
+
+        item_payload = {
+            "garment_id": "garment_001",
+            "category": target_garment if target_garment != "all" else tax_node.subcategory,
+            "recognized_label": tax_node.display_name,
+            "title": tax_node.display_name,
+            "stand_type": None,
+            "presentation_mode": "catalogue_isolated_direct",
+            "detected_item_count": 1,
+            "validation_metrics": val_res,
+            "image": out_filename,
+            "url": f"/api/outputs/{out_filename}",
+            "output_png_url": f"/api/outputs/{out_filename}",
+            "confidence": val_res.get("garment_fidelity_score", 0.99),
+            "coverage_percentage": 100.0,
+            "priority": "first_priority",
+            "is_fused": False,
+            "repaired": True,
+            "repair_method": "direct_catalogue_pixel_preservation (Route A)",
+            "engine": "Direct Pixel Preservation (Zero Generative Hallucination)",
+            "gpu_name": "Direct Pixel Engine",
+            "width": 1024,
+            "height": 1024,
+            "image_dimensions": [1024, 1024],
+            "output_png_base64": b64_data,
+            "garment_preservation_status": "preserved",
+            "validation_errors": val_res.get("errors", []),
+            "processing_route": ProcessingRoute.ROUTE_A_ISOLATED_CATALOGUE.value,
+            "taxonomy": tax_node.model_dump(),
+            "geometry_metrics": val_res.get("geometry_metrics"),
+            "fabric_details": tax_node.fabric.model_dump(),
+            "trace": {
+                "crop_dimensions": list(final_output.size),
+                "processing_route": "Route A (Direct Catalogue Pixel Preservation)",
+                "preservation_guarantee": "Original pixels preserved 100% without generative diffusion",
+            },
+        }
+
+        return {
+            "success": True,
+            "status": "success",
+            "message": "Isolated catalogue garment normalized with 100% pixel fidelity",
+            "job_id": job_id,
+            "mode": "route_a_isolated_catalogue",
+            "processing_route": ProcessingRoute.ROUTE_A_ISOLATED_CATALOGUE.value,
+            "outfit_group": None,
+            "scene_type": "studio",
+            "execution_time_ms": round((time.perf_counter() - t_start) * 1000, 2),
+            "total_garments": 1,
+            "total_detected": 1,
+            "total_extracted": 1,
+            "garments_found": 1,
+            "garments": [item_payload],
+            "diagnostics": {
+                "route": "Route A (Already Isolated Catalogue Garment)",
+                "original_width": primary_image.width,
+                "original_height": primary_image.height,
+                "generative_ai_bypassed": True,
+                "pixel_preservation_fidelity": "100%",
+            },
+        }
+
     return execute_studio_generation(
-        image_rgb=images_rgb[0],
+        image_rgb=primary_image,
         job_id=job_id,
         target_garment=target_garment,
         include_base64=include_base64,

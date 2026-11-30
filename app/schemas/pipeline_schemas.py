@@ -22,6 +22,13 @@ class GarmentItem(BaseModel):
     engine: str | None = Field(default=None, description="GPU Engine used for synthesis")
     gpu_name: str | None = Field(default=None, description="Name of the GPU used")
     views_analyzed: int | None = Field(default=1, description="Number of reference photos analyzed")
+    parent_outfit_id: str | None = Field(default=None, description="Parent outfit container ID if part of an ensemble")
+    ensemble_role: str | None = Field(default=None, description="Role within multi-piece ensemble e.g. upper_garment, lower_garment, dupatta")
+    is_part_of_ensemble: bool | None = Field(default=False, description="True if part of a multi-piece outfit")
+    processing_route: str | None = Field(default=None, description="Image routing mode e.g. route_a_isolated_catalogue, route_c_human_worn")
+    geometry_metrics: dict[str, Any] | None = Field(default=None, description="Silhouette geometry metrics (knee-to-thigh, flare ratio)")
+    fabric_details: dict[str, Any] | None = Field(default=None, description="Fabric characteristics and verified composition")
+    taxonomy: dict[str, Any] | None = Field(default=None, description="Hierarchical fashion taxonomy classification node")
 
 
 class ProcessGarmentResponse(BaseModel):
@@ -36,6 +43,8 @@ class ProcessGarmentResponse(BaseModel):
     image: str | None = Field(default=None, description="Base64 data URI if requested")
     execution_time_ms: float | None = Field(default=None, description="Execution time in milliseconds")
     mode: str | None = Field(default=None, description="Pipeline execution mode")
+    processing_route: str | None = Field(default=None, description="Smart image processing route executed")
+    outfit_group: dict[str, Any] | None = Field(default=None, description="Parent-child multi-piece outfit container if detected")
     diagnostics: dict[str, Any] | None = Field(default=None, description="Pipeline diagnostics")
 
 
