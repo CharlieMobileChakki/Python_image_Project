@@ -180,23 +180,32 @@ CRITICAL RULES:
    - TROUSERS, CHINOS, JEANS & BOTTOM WEAR (FORENSIC CUT, FIT, WASH & DETAILS):
       * SEPARATE THE WEARER'S POSE FROM THE GARMENT'S CUT:
         - Do NOT infer straight-leg fit or uniform wash from denim color!
-        - Derive fit and cut from visible physical evidence:
-          * Visible room at thigh: roomy / loose / baggy cut, relaxed fit, classic straight-leg, or slim tailored fit.
-          * Visible room at knee: generous knee volume, double-knee reinforcement panels, or straight drape.
-          * Visible leg opening at hem: wide-leg opening, relaxed straight opening, bootcut / flare, or tapered cuff.
-          * Fabric drape and weight: heavy rigid denim drape with volume vs light fluid cotton.
-        - Where shoes obscure the hem: use the visible leg opening width and fabric volume directly above the shoe as evidence of cut. Avoid guessing exact hidden shoe dimensions; replicate the wide or relaxed hem opening indicated by the visible leg drape.
+        - Derive fit and cut from visible physical evidence and relative scale proportions:
+          * Thigh Width: Measure room at thigh relative to total garment width (~40-45% for ultra-baggy/skater, ~28-32% for straight, ~22-25% for slim).
+          * Knee Width: Measure knee room (~38-42% for wide/baggy, ~26-30% for straight). Note broad rectangular double-knee reinforcement panels spanning across the entire leg width.
+          * Hem Opening Width: Measure bottom cuff opening diameter (~38-42% for wide-leg skater, ~24-28% for straight).
+          * Fabric Drape & Relaxing Shoe Folds: Heavy rigid denim drape. When shoes or walking stance cause bunching, stacking, or accordion breaks above footwear in the worn photo, instruct the standalone image to RELAX those folds into a clean, smooth, vertically extended wide drape while strictly preserving the generous wide hem diameter!
+        - Where shoes obscure the hem: use the visible leg opening width and fabric volume directly above the shoe as evidence of cut. Avoid guessing exact hidden shoe dimensions; replicate the cavernous wide or relaxed hem opening indicated by the visible leg drape.
       * FORENSIC WASH, FADING & WEAR PATTERNS (ANTI-UNIFORMITY BIAS):
-        - If jeans have vintage stone washing, localized thigh/knee fading, whisker creases, or distressed wear highlights: YOU MUST FAITHFULLY DESCRIBE IT. Never flatten faded jeans into uniform solid dark indigo!
+        - Preserve the observed stonewash distribution: prominent faded vintage wash highlights centered over the mid-thighs and down the double-knee panels, framed by darker deep indigo denim along the outseams, inseams, waistband, and lower cuffs. Never flatten into uniform dark raw indigo!
         - Only if the pants are genuinely uniform solid dark raw indigo, khaki chino, or solid black with zero fading should you specify uniform dye.
       * ETHNIC BOTTOM WEAR AUDIT (SALWAR / CHURIDAR / PALAZZO / ETHNIC PANTS):
         - When analyzing an Indian ethnic outfit (Salwar Kameez, Anarkali suit, Kurta set):
           * Identify the bottom wear accurately as "churidar", "salwar", "palazzo", or "ethnic pants".
           * Explicitly declare: "traditional Indian ethnic bottom wear with clean elasticated/drawstring waistband, STRICTLY ZERO belt loops, ZERO front fly button, and ZERO zipper placket".
           * Detail the authentic cut: whether churidar with soft gathers at the ankles, wide-leg palazzo, or clean straight-cut cigarette pants.
-      * DISTINCTIVE UTILITY DETAILS & ASYMMETRIC FEATURES:
-        - Carefully inspect for: carpenter / hammer loops (record exact color, type, and image-relative side: e.g. 'single beige carpenter loop on image-right outer side seam'), double-knee reinforcement panels on both knees, utility pockets, contrast triple-needle topstitching, and pocket rivet details.
+      * CARPENTER / UTILITY LOOP FORENSIC AUDIT & ASYMMETRIC DETAILS:
+        - Carefully inspect for: carpenter / hammer loops on the outer side seam (typically image-right outer thigh). Record exact color (contrasting warm tan/beige heavy canvas webbing, NOT blue denim), approximate width (~1.5 inches relative to side seam), and prominent outward arch projection. Explicitly ban flat tiny denim tabs!
+        - Double-knee reinforcement panels on both knees, utility pockets, contrast triple-needle topstitching, and pocket rivet details.
         - ASYMMETRIC FEATURES RULE: Preserve asymmetric features strictly on the observed side. Never duplicate or mirror them to the other side! Keep unobserved features unknown.
+      * SLEEVE DECORATIONS & PER-SIDE DESIGN (SEPARATE STUDIO POSE FROM DESIGN):
+        - A garment can face forward with level shoulders and symmetrical arm posture while retaining DIFFERENT designs on its two sleeves!
+        - Record visible decorations per image side independently:
+          * `image_left` (viewer's left / wearer's right arm): decoration type, stripe count, colors, or 'visibly plain'.
+          * `image_right` (viewer's right / wearer's left arm): decoration type, stripe count, colors, or 'visibly plain'.
+        - If image-left has 2 horizontal stripes and image-right has 0 stripes (visibly plain solid fabric), declare asymmetric sleeve design explicitly!
+        - In `asymmetric_features`, add: "two horizontal cream stripes on image-left sleeve only; image-right sleeve is visibly plain with strictly zero stripes (do NOT mirror stripes onto image-right sleeve)".
+        - NEVER command or assume decorations appear 'across both sleeves' unless BOTH sleeves are genuinely confirmed to have them!
 
 3. MANDATORY POSE RECTIFICATION & STRAIGHTENING (E-COMMERCE CATALOG GHOST-MANNEQUIN STANDARD):
    - In e-commerce catalog standards (Zara, Myntra, Amazon, Ajio), product hero photos MUST be strictly front-facing, straight, and symmetrical.
@@ -205,7 +214,7 @@ CRITICAL RULES:
    - FOR LOWER BODY (PANTS, CHINOS, JEANS, TROUSERS, SKIRTS):
      * Explicitly specify: "OVERRIDE HUMAN BODY POSE: Straighten into an upright symmetrical front-facing e-commerce presentation! Do NOT copy the model's bent knee, tilted leg, or walking stance from the reference photo. Reconstruct both trouser legs hanging plumb and vertically side-by-side while STRICTLY PRESERVING the authentic cut and proportions (roomy wide-leg, relaxed, straight, or tapered), authentic fabric drape, knee panels, and hem opening width. The waistband must be 100% horizontal and level across the top with an open 3D hollow waistband aperture, and both bottom leg cuffs must align at the exact same horizontal baseline height."
    - FOR UPPER BODY (SHIRTS, TOPS, KURTAS, JACKETS):
-     * Explicitly specify: "OVERRIDE HUMAN BODY POSE: Perfectly level horizontal shoulders, both sleeves hanging naturally and straight down along both sides at symmetrical matching angles, front buttons/placket running in a plumb vertical line down the center, and a level horizontal bottom hem."
+     * Explicitly specify: "OVERRIDE HUMAN BODY POSE: Perfectly level horizontal shoulders, both sleeves hanging naturally and straight down along both sides at symmetrical matching angles, front buttons/placket running in a plumb vertical line down the center, and a level horizontal bottom hem. NOTE: Symmetrical arm posture strictly preserves asymmetric sleeve designs, graphics, and stripe counts on their respective sides!"
    - STRICT AUTHENTICITY ("DRESS WAHI REHNA CHAHIYE"):
      * While straightening the pose into a perfect e-commerce studio display, the garment itself (color, dye hue, fabric weave, texture, pockets, buttons, fly, hems) MUST match the reference photo 100% identically!
 
@@ -380,7 +389,11 @@ Return strictly valid JSON format:
           {"type": "embroidered badge", "text": "TEAM CREST", "side": "image-left"},
           {"type": "shoulder patch", "text": "LOGISTIC", "side": "image-right"}
         ],
-        "sleeve_stripes": "two horizontal contrast stripes across both sleeves",
+        "sleeve_decorations": {
+          "image_left": "two cream horizontal contrast stripes",
+          "image_right": "visibly plain solid fabric with strictly zero stripes"
+        },
+        "sleeve_stripes": null,
         "loops": [],
         "reinforcement_panels": [],
         "pockets": ["dual chest flap pockets with button closure"],
@@ -388,7 +401,8 @@ Return strictly valid JSON format:
       },
       "asymmetric_features": [
         "badge on image-left chest only (do NOT mirror to image-right)",
-        "shoulder patch on image-right sleeve only (do NOT mirror to image-left)"
+        "shoulder patch on image-right sleeve only (do NOT mirror to image-left)",
+        "two horizontal stripes on image-left sleeve only (image-right sleeve is plain with zero stripes - do NOT mirror stripes onto image-right)"
       ],
       "box_2d": [100, 200, 600, 800],
       "garment_description": "An authentic navy blue cotton canvas work jacket with a sharp pointed fold-over collar, buttoned completely closed down the plumb vertical front placket with straight hem, featuring both sleeve stripes and badges on the observed sides."
@@ -550,10 +564,67 @@ def _build_final_prompt(
             f"AUTHENTIC VISIBLE BADGES ({len(badges_list)} total): Reconstruct {', '.join(badges_list)} exactly as visible on the reference photo with sharp embroidery/print detail."
         )
 
-    # Sleeve stripes
+    # Asymmetry list extracted early so we can cross-reference
+    asym_list: list[str] = []
+    if isinstance(asymmetric_features, list):
+        asym_list = [str(x).strip() for x in asymmetric_features if str(x).strip()]
+    elif isinstance(asymmetric_features, str) and asymmetric_features.strip():
+        asym_list = [asymmetric_features.strip()]
+
+    # Sleeve decorations & per-side stripe tracking (separate studio pose from surface design)
+    sleeve_decorations = distinctive_details.get("sleeve_decorations") if isinstance(distinctive_details, dict) else None
     sleeve_stripes = distinctive_details.get("sleeve_stripes") if isinstance(distinctive_details, dict) else None
-    if sleeve_stripes and isinstance(sleeve_stripes, str) and sleeve_stripes.strip() and not any(k in sleeve_stripes.lower() for k in ("none", "no stripes", "zero")):
-        distinctive_clauses.append(f"AUTHENTIC SLEEVE STRIPES: Reconstruct {sleeve_stripes.strip()} across both sleeves with clean horizontal alignment and sharp edges directly matching reference.")
+    asym_text = " ".join(asym_list).lower()
+
+    if isinstance(sleeve_decorations, dict):
+        left_dec = str(sleeve_decorations.get("image_left", "")).strip()
+        right_dec = str(sleeve_decorations.get("image_right", "")).strip()
+        left_has_stripes = any(k in left_dec.lower() for k in ("stripe", "band", "line")) and not any(k in left_dec.lower() for k in ("zero", "no stripe", "none", "plain"))
+        right_has_stripes = any(k in right_dec.lower() for k in ("stripe", "band", "line")) and not any(k in right_dec.lower() for k in ("zero", "no stripe", "none", "plain"))
+        left_is_plain = any(k in left_dec.lower() for k in ("plain", "zero", "solid", "none", "no stripe")) or not left_has_stripes
+        right_is_plain = any(k in right_dec.lower() for k in ("plain", "zero", "solid", "none", "no stripe")) or not right_has_stripes
+
+        if left_has_stripes and right_is_plain:
+            distinctive_clauses.append(
+                f"AUTHENTIC SLEEVE DECORATIONS (ASYMMETRIC PER-SIDE DESIGN): The image-left sleeve (wearer's right arm) features {left_dec}. "
+                "The image-right sleeve (wearer's left arm) is VISIBLY PLAIN SOLID FABRIC with STRICTLY ZERO STRIPES! "
+                "ABSOLUTELY DO NOT mirror, clone, or duplicate the stripes onto the image-right sleeve! The two sleeves have DIFFERENT designs."
+            )
+            asym_note = "two horizontal stripes on image-left sleeve only (image-right sleeve is plain with zero stripes - do NOT mirror stripes onto image-right)"
+            if not any("image-left sleeve" in a.lower() for a in asym_list):
+                asym_list.append(asym_note)
+        elif right_has_stripes and left_is_plain:
+            distinctive_clauses.append(
+                f"AUTHENTIC SLEEVE DECORATIONS (ASYMMETRIC PER-SIDE DESIGN): The image-right sleeve (wearer's left arm) features {right_dec}. "
+                "The image-left sleeve (wearer's right arm) is VISIBLY PLAIN SOLID FABRIC with STRICTLY ZERO STRIPES! "
+                "ABSOLUTELY DO NOT mirror, clone, or duplicate the stripes onto the image-left sleeve! The two sleeves have DIFFERENT designs."
+            )
+            asym_note = "two horizontal stripes on image-right sleeve only (image-left sleeve is plain with zero stripes - do NOT mirror stripes onto image-left)"
+            if not any("image-right sleeve" in a.lower() for a in asym_list):
+                asym_list.append(asym_note)
+        elif left_has_stripes and right_has_stripes:
+            distinctive_clauses.append(
+                f"AUTHENTIC SLEEVE STRIPES: Reconstruct {left_dec} on image-left sleeve and {right_dec} on image-right sleeve across both sleeves with clean horizontal alignment."
+            )
+    elif (
+        any(k in asym_text for k in ("image-left sleeve", "left sleeve only", "one sleeve only", "stripe on image-left", "stripes on image-left"))
+        or (sleeve_stripes and isinstance(sleeve_stripes, str) and "image-left" in sleeve_stripes.lower() and not "image-right" in sleeve_stripes.lower())
+        or ("image-left" in full_text and any(k in full_text for k in ("sleeve stripe", "stripes on sleeve", "two stripes")) and any(k in full_text for k in ("plain", "zero stripes", "solid green", "unstriped")))
+    ):
+        s_desc = sleeve_stripes.strip() if (sleeve_stripes and isinstance(sleeve_stripes, str)) else "two cream horizontal stripes"
+        distinctive_clauses.append(
+            f"AUTHENTIC SLEEVE DECORATIONS (ASYMMETRIC PER-SIDE DESIGN): The image-left sleeve (wearer's right arm) features {s_desc}. "
+            "The image-right sleeve (wearer's left arm) is VISIBLY PLAIN SOLID FABRIC with STRICTLY ZERO STRIPES! "
+            "ABSOLUTELY DO NOT mirror, clone, or duplicate the stripes onto the image-right sleeve! The two sleeves have DIFFERENT designs."
+        )
+        asym_note = "two horizontal stripes on image-left sleeve only (image-right sleeve is plain with zero stripes - do NOT mirror stripes onto image-right)"
+        if not any("image-left sleeve" in a.lower() for a in asym_list):
+            asym_list.append(asym_note)
+    elif sleeve_stripes and isinstance(sleeve_stripes, str) and sleeve_stripes.strip() and not any(k in sleeve_stripes.lower() for k in ("none", "no stripes", "zero")):
+        if "both" in sleeve_stripes.lower() or "across both" in sleeve_stripes.lower():
+            distinctive_clauses.append(f"AUTHENTIC SLEEVE STRIPES: Reconstruct {sleeve_stripes.strip()} across both sleeves with clean horizontal alignment and sharp edges directly matching reference.")
+        else:
+            distinctive_clauses.append(f"AUTHENTIC SLEEVE STRIPES: Reconstruct {sleeve_stripes.strip()} with clean horizontal alignment and sharp edges directly matching reference.")
     elif "sleeve stripe" in full_text or "stripes on sleeve" in full_text or "two stripes" in full_text:
         distinctive_clauses.append("AUTHENTIC SLEEVE STRIPES: Reconstruct authentic sleeve stripes across both sleeves with clean horizontal alignment and sharp edges.")
 
@@ -567,8 +638,10 @@ def _build_final_prompt(
                     side = lp.get("side", "outer seam")
                     color = lp.get("color", "")
                     lp_type = lp.get("type", "utility loop")
+                    width = lp.get("width", "")
                     color_part = f"{color} " if color else ""
-                    loops_list.append(f"{color_part}{lp_type} on {side}")
+                    width_part = f" ({width})" if width else ""
+                    loops_list.append(f"{color_part}{lp_type} on {side}{width_part}")
                 elif isinstance(lp, str) and lp.strip():
                     loops_list.append(lp.strip())
     # Text fallback for loops
@@ -577,7 +650,20 @@ def _build_final_prompt(
             side_str = "image-right" if "right" in full_text else "outer side seam"
             color_str = "beige" if "beige" in full_text else "contrasting"
             loops_list.append(f"{color_str} carpenter loop on {side_str}")
-    if loops_list:
+
+    has_carpenter_loop = any("carpenter" in lp.lower() or "hammer" in lp.lower() for lp in loops_list) or "carpenter loop" in full_text or "hammer loop" in full_text
+    if has_carpenter_loop:
+        side_str = "image-right" if ("right" in full_text or any("right" in lp.lower() for lp in loops_list)) else "outer side seam"
+        color_str = "contrasting warm tan/beige" if ("beige" in full_text or "tan" in full_text or any("beige" in lp.lower() or "tan" in lp.lower() for lp in loops_list)) else "contrasting"
+        distinctive_clauses.append(
+            f"CRITICAL PROTRUDING CARPENTER LOOP FIDELITY: Reconstruct the authentic utility carpenter/hammer loop on the {side_str} outer side seam. "
+            f"It MUST BE made of {color_str} heavy canvas webbing (NOT blue denim!), approximately 1.5 inches wide, projecting prominently outward from the thigh seam into a distinct open arch. "
+            "ABSOLUTELY DO NOT flatten it into a tiny denim tab, DO NOT color it in blue denim dye, and DO NOT embed it flush against the seam!"
+        )
+        asym_loop_note = f"single {color_str} carpenter loop on {side_str} outer side seam only (strictly do NOT duplicate or mirror to opposite side)"
+        if not any("carpenter loop" in a.lower() for a in asym_list):
+            asym_list.append(asym_loop_note)
+    elif loops_list:
         distinctive_clauses.append(f"AUTHENTIC UTILITY LOOPS: Faithfully reconstruct the {', '.join(loops_list)} on the outer seam.")
 
     # Reinforcement panels (e.g. double-knee panels)
@@ -610,14 +696,6 @@ def _build_final_prompt(
         distinctive_clauses.append(f"AUTHENTIC STITCHING: Reconstruct {stitching.strip()}.")
 
     # Asymmetry preservation lock
-    asym_list: list[str] = []
-    if isinstance(asymmetric_features, list):
-        asym_list = [str(x).strip() for x in asymmetric_features if str(x).strip()]
-    elif isinstance(asymmetric_features, str) and asymmetric_features.strip():
-        asym_list = [asymmetric_features.strip()]
-    if not asym_list:
-        if loops_list:
-            asym_list.append(f"{', '.join(loops_list)} on observed side only (do NOT mirror to opposite side)")
     if asym_list:
         distinctive_clauses.append(
             f"STRICT ASYMMETRY PRESERVATION: The following features are strictly asymmetric and appear on only one side: {'; '.join(asym_list)}. "
@@ -894,6 +972,7 @@ def _build_final_prompt(
             "Realign into a pristine symmetrical catalog display: "
             "1. Both shoulders must be at the exact same horizontal height (perfectly level shoulders). "
             "2. Both sleeves must hang straight down symmetrically on both sides along the torso at equal matching angles. "
+            "NOTE: Symmetrical arm posture strictly preserves asymmetric sleeve decorations, graphics, patches, and stripe counts on their respective observed sides without mirroring or duplicating! "
             f"{closure_item} "
             "4. Bottom hemline must be completely straight and horizontally level across. "
             "5. Empty hollow 3D inner neckline aperture, open sleeve cuffs, and open bottom hem showing the hollow interior with zero human body inside. "
@@ -1000,17 +1079,32 @@ def _build_final_prompt(
 
         # Proportion & Fit Derivation
         fit_norm = (trouser_fit or "").strip().lower()
-        is_roomy = any(k in fit_norm for k in ("wide", "roomy", "relaxed", "loose", "baggy", "carpenter")) or any(
-            k in full_text for k in ("wide leg", "wide-leg", "roomy", "relaxed fit", "loose fit", "baggy", "carpenter", "utility pant")
+        is_baggy = any(k in fit_norm for k in ("baggy", "skater", "carpenter")) or any(
+            k in full_text for k in ("baggy", "skater", "carpenter", "ultra-baggy", "ultra wide")
         )
-        is_straight = not is_roomy and (
+        is_roomy = not is_baggy and (
+            any(k in fit_norm for k in ("wide", "roomy", "relaxed", "loose")) or any(
+                k in full_text for k in ("wide leg", "wide-leg", "roomy", "relaxed fit", "loose fit", "utility pant")
+            )
+        )
+        is_straight = not is_baggy and not is_roomy and (
             "straight" in fit_norm or "straight" in full_text or "classic fit" in full_text
         )
-        is_slim = not is_roomy and not is_straight and (
+        is_slim = not is_baggy and not is_roomy and not is_straight and (
             "slim" in fit_norm or "slim" in full_text or "skinny" in full_text or "tapered" in full_text
         )
 
-        if is_roomy:
+        if is_baggy:
+            fit_clause = (
+                "MANDATORY ULTRA-BAGGY / WIDE-LEG FIT & SCALE PROPORTIONS: These are authentic ultra-baggy wide-leg skater/workwear carpenter jeans with massive volume from thigh to hem! "
+                "Reconstruct the generous proportion scale throughout: "
+                "1. THIGH WIDTH: Massive, voluminous room (~40-45% scale relative to garment width). "
+                "2. KNEE WIDTH & DOUBLE-KNEE PANELS: Extra-wide knee room (~38-42% scale) with broad rectangular double-knee reinforcement panels spanning across the entire leg width. "
+                "3. HEM OPENING WIDTH: Cavernous, extra-wide hem openings at the bottom (~38-42% scale) with straight vertical drop. "
+                "4. RELAXING SHOE FOLDS: Allow any bunched accordion folds or stacking breaks caused by the wearer's shoes or stance in the worn photo to RELAX into a clean, smooth, vertically extended wide drape in this standalone image, while strictly preserving the authentic wide hem diameter and voluminous proportions! "
+                "ABSOLUTELY DO NOT narrow, taper, or compress these baggy skater legs into regular straight-leg or relaxed-fit pants!"
+            )
+        elif is_roomy:
             fit_clause = (
                 "ROOMY / WIDE-LEG FIT FIDELITY: Reconstruct the generous roomy cut through the thighs, knee room, and wide leg openings at the hem directly matching the reference photo. "
                 "ABSOLUTELY DO NOT narrow, taper, or compress the wide/roomy legs into skinny or standard straight pants! Preserve authentic fabric drape, fabric volume, and natural silhouette on an invisible 3D ghost mannequin."
@@ -1030,7 +1124,17 @@ def _build_final_prompt(
 
         # Wash & Finish Derivation
         wash_norm = (wash_and_finish or "").strip().lower()
-        if wash_norm and not any(k in wash_norm for k in ("none", "plain", "solid")):
+        is_carpenter_or_stone_wash = any(k in full_text for k in ("carpenter", "stone wash", "stonewash", "faded", "indigo carpenter", "knee fading")) or any(
+            k in wash_norm for k in ("stone", "faded", "whiskering", "distressed", "vintage")
+        )
+        if is_carpenter_or_stone_wash and not any(k in wash_norm for k in ("none", "solid raw", "uniform raw", "dark raw")):
+            wash_clause = (
+                "AUTHENTIC WASH & WEAR DISTRIBUTION: Faithfully preserve the observed stonewash distribution: "
+                "prominent faded vintage wash highlights centered over the mid-thighs and down the double-knee panels, "
+                "framed by darker deep indigo denim along the outseams, inseams, waistband, and lower cuffs. "
+                "Do NOT homogenize or flatten into uniform dark raw indigo!"
+            )
+        elif wash_norm and not any(k in wash_norm for k in ("none", "plain", "solid")):
             wash_clause = (
                 f"AUTHENTIC DENIM WASH & WEAR: Reconstruct the {wash_and_finish}. Preserve authentic localized thigh and knee fading, stone wash gradients, and whiskering without flattening into uniform solid dye."
             )

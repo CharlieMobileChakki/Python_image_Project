@@ -152,7 +152,8 @@ def get_optimal_item_reference_crop(
             left, top, right, bottom = int(xmin * sx), int(ymin * sy), int(xmax * sx), int(ymax * sy)
             box_w, box_h = right - left, bottom - top
             if box_w >= 30 and box_h >= 30 and (box_w < w * 0.95 or box_h < h * 0.95):
-                pad_x, pad_y = int(box_w * 0.10), int(box_h * 0.10)
+                pad_x = max(int(box_w * 0.18), 50) if is_lower_body else int(box_w * 0.10)
+                pad_y = int(box_h * 0.10)
                 cropped = image.crop((max(0, left - pad_x), max(0, top - pad_y), min(w, right + pad_x), min(h, bottom + pad_y)))
                 return _fit_square_white_canvas(cropped, category, target_square)
 
