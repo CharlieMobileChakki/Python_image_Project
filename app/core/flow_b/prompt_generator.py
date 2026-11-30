@@ -22,13 +22,27 @@ logger = logging.getLogger(__name__)
 # Fixed backend studio rules (empty 3D invisible ghost-mannequin product shot, Myntra/Meesho style)
 OUTERWEAR_STUDIO_RULES = (
     "Pristine e-commerce 3D ghost-mannequin catalog presentation (Zara / Myntra / Hugo Boss / SuitSupply fashion hero shot): "
-    "EXCLUSIVELY THE STANDALONE BLAZER / SUIT JACKET / COAT: "
-    "CRITICAL HOLLOW APERTURE (ABSOLUTELY ZERO INNER SHIRT / ZERO T-SHIRT / ZERO TIE): "
-    "This is an empty 3D ghost mannequin of ONLY the outerwear jacket. The chest opening, neckline, and space between the lapels MUST BE A HOLLOW, OPEN 3D APERTURE showing only the jacket's inner silk/viscose lining and open interior with zero human body and zero inner clothing. "
-    "CRITICAL NEGATIVE RULE: ABSOLUTELY DO NOT generate, paint, or add any inner shirt, t-shirt, collared dress shirt, crew-neck, tie, or chest fabric fused inside the jacket! "
-    "DO NOT fill the chest aperture with the jacket's own color! The jacket must be completely empty and hollow inside with its authentic lapel roll and structured tailored shoulders. "
+    "EXCLUSIVELY THE STANDALONE TAILORED BLAZER / SUIT JACKET: "
+    "CRITICAL LAPEL & SUITING FIDELITY: "
+    "Reconstruct the authentic tailored suiting silhouette with structured shoulder pads, authentic lapel roll (notch, peak, or shawl lapel matching reference), "
+    "exterior welt/flap pockets, and tailored drape. "
+    "Preserve authentic closure state: if button-fastened in reference, keep waist button fastened; if open, maintain clean symmetrical drape. "
+    "Interior shows only the jacket's inner lining with zero human body and zero inner shirt fused inside. "
     "MANDATORY POSE STRAIGHTENING: Centered upright, perfectly straight 0-degree direct frontal shot facing the camera straight-on, level horizontal shoulders, both tailored sleeves hanging straight down along both sides at symmetrical matching angles, crisp pressed lapels, and level bottom hemline. "
     "MANDATORY FABRIC TEXTURE & WEAVE LOCK: Reconstruct the authentic suit wool, linen blend, cotton twill, or velvet weave with genuine tailored structure, structured shoulder pads, and authentic lapel roll. "
+    "Pure solid white background (#FFFFFF), completely free of any person, model, face, hair, neck, skin, arms, hands, legs, bed, mattress, bedsheet, blanket, carpet, floor, furniture, or shadows."
+)
+
+WORK_JACKET_STUDIO_RULES = (
+    "Pristine e-commerce 3D ghost-mannequin catalog presentation (Zara / Myntra / Carhartt WIP fashion hero shot): "
+    "EXCLUSIVELY THE STANDALONE WORK / CASUAL JACKET: "
+    "CRITICAL JACKET CLOSURE & COLLAR FIDELITY: "
+    "Reconstruct the jacket with its authentic pointed fold-over work collar, full vertical center button placket or heavy zipper, and straight horizontal hemline. "
+    "If the jacket is closed/buttoned in the reference, it MUST REMAIN COMPLETELY CLOSED AND BUTTONED down the front center placket! "
+    "ABSOLUTELY DO NOT open the front placket, DO NOT unbutton the jacket, DO NOT carve an open chest hollow aperture down the torso, and DO NOT add suit lapels or pocket squares! "
+    "Ghost-mannequin hollow interior is strictly at the top neckline/collar opening, open sleeve cuffs, and open bottom hem. "
+    "MANDATORY POSE STRAIGHTENING: Centered upright, perfectly straight 0-degree direct frontal shot facing the camera straight-on, level horizontal shoulders, both sleeves hanging straight down along both sides at symmetrical matching angles, and level bottom hemline. "
+    "MANDATORY FABRIC TEXTURE & WEAVE LOCK: Reconstruct authentic rugged cotton canvas, duck twill, denim, or workwear weave with genuine topstitching, seams, and pockets. "
     "Pure solid white background (#FFFFFF), completely free of any person, model, face, hair, neck, skin, arms, hands, legs, bed, mattress, bedsheet, blanket, carpet, floor, furniture, or shadows."
 )
 
@@ -62,8 +76,8 @@ LOWER_STUDIO_RULES = (
     "Empty hollow 3D open waistband aperture at top, and empty open bottom ankle leg cuffs showing the hollow interior with zero human body inside. "
     "MANDATORY FABRIC TEXTURE & WEAVE LOCK: Reconstruct the authentic microscopic textile weave: whether heavy diagonal 3x1 twill denim with authentic slub yarns and natural wash fading, smooth cotton twill chino, crisp linen slub weave, or tailored wool blend suiting, preserve the exact real-world textile texture, tactile hand, and drape without plastic smoothing. "
     "Seamlessly reconstruct the authentic fabric weave, textile texture, waistband, front fly button/zipper, pockets, and full trouser leg length. "
-    "MANDATORY POSE STRAIGHTENING: Centered upright, perfectly straight 0-degree direct frontal shot facing the camera straight-on, horizontally level waistband across the top, both trouser legs hanging completely straight down vertically parallel to each other side-by-side with zero knee bend and zero walking tilt, both ankle leg cuffs aligned at the exact same horizontal height. "
-    "BRAND MARKS & POCKET TABS: Reconstruct authentic pocket tabs, rivet details, and brand patches only if genuinely visible on the garment. If plain, STRICTLY ZERO added patches, logos, or graphics. "
+    "MANDATORY POSE STRAIGHTENING: Centered upright, perfectly straight 0-degree direct frontal shot facing the camera straight-on, horizontally level waistband across the top, symmetrical plumb vertical leg drape preserving the authentic cut and proportions (whether roomy wide-leg, relaxed, straight, or tapered), both ankle leg cuffs aligned at the exact same horizontal baseline height. "
+    "BRAND MARKS & POCKET TABS: Reconstruct authentic pocket tabs, rivet details, utility loops, reinforcement knee panels, and brand patches only if genuinely visible on the garment. If plain, STRICTLY ZERO added patches, logos, or graphics. "
     "CRITICAL ISOLATION: ABSOLUTELY DO NOT GENERATE ANY SHIRT, TOP, T-SHIRT, JACKET, COLLAR, SHOULDERS, SLEEVES, CHEST, TORSO, OR UPPER BODY! "
     "The top half of the canvas MUST BE 100% empty, clean, pure solid white (#FFFFFF). Generate EXCLUSIVELY the standalone pants/trousers/skirt floating by themselves with NO upper garment attached! "
     "Pure solid white background (#FFFFFF), completely free of any person, model, face, hair, neck, skin, arms, hands, legs, bed, mattress, bedsheet, blanket, carpet, floor, furniture, or shadows."
@@ -141,46 +155,77 @@ CRITICAL RULES:
          * If BOTH emblems are present, you MUST explicitly describe BOTH side-by-side in garment_description so the generator includes both and drops neither!
          * If the garment is a plain casual shirt with NO logos, explicitly state "clean plain chest with no logos".
        - STRICT FORBIDDEN DRIFT: Forbid the generator from changing any accent colors or omitting visible logos.
-   - TROUSERS, CHINOS, JEANS & BOTTOM WEAR (CRITICAL REAL-WORLD COLOR & TEXTILE ACCURACY):
-     * Forensic-analyze the exact real-world color, wash, and fabric:
-       - If the pants are light beige, khaki, cream, or sand (like chino trousers): explicitly specify "men's flat-front straight-leg chino trousers in smooth light beige / warm khaki cotton twill fabric, with uniform solid matte light beige dye, slant front pockets, and clean straight hems".
-       - If dark / raw indigo / black jeans: explicitly specify "men's classic straight-leg denim jeans in uniform solid deep dark raw indigo denim wash with zero artificial thigh fading, no bleached thigh highlights, and no whiskering".
-       - If olive, grey, white, brown, or navy: describe the exact authentic dye shade and weave without altering it.
-     * Always match the real-world fabric weave (cotton twill, chino, denim, linen, khadi, wool blend).
-     * Explicitly specify: "solid uniform dye from waistband to ankle cuffs, perfectly straight symmetrical legs".
+   - TROUSERS, CHINOS, JEANS & BOTTOM WEAR (FORENSIC CUT, FIT, WASH & DETAILS):
+      * SEPARATE THE WEARER'S POSE FROM THE GARMENT'S CUT:
+        - Do NOT infer straight-leg fit or uniform wash from denim color!
+        - Derive fit and cut from visible physical evidence:
+          * Visible room at thigh: roomy / loose / baggy cut, relaxed fit, classic straight-leg, or slim tailored fit.
+          * Visible room at knee: generous knee volume, double-knee reinforcement panels, or straight drape.
+          * Visible leg opening at hem: wide-leg opening, relaxed straight opening, bootcut / flare, or tapered cuff.
+          * Fabric drape and weight: heavy rigid denim drape with volume vs light fluid cotton.
+        - Where shoes obscure the hem: use the visible leg opening width and fabric volume directly above the shoe as evidence of cut. Avoid guessing exact hidden shoe dimensions; replicate the wide or relaxed hem opening indicated by the visible leg drape.
+      * FORENSIC WASH, FADING & WEAR PATTERNS (ANTI-UNIFORMITY BIAS):
+        - If jeans have vintage stone washing, localized thigh/knee fading, whisker creases, or distressed wear highlights: YOU MUST FAITHFULLY DESCRIBE IT. Never flatten faded jeans into uniform solid dark indigo!
+        - Only if the pants are genuinely uniform solid dark raw indigo, khaki chino, or solid black with zero fading should you specify uniform dye.
+      * DISTINCTIVE UTILITY DETAILS & ASYMMETRIC FEATURES:
+        - Carefully inspect for: carpenter / hammer loops (record exact color, type, and image-relative side: e.g. 'single beige carpenter loop on image-right outer side seam'), double-knee reinforcement panels on both knees, utility pockets, contrast triple-needle topstitching, and pocket rivet details.
+        - ASYMMETRIC FEATURES RULE: Preserve asymmetric features strictly on the observed side. Never duplicate or mirror them to the other side! Keep unobserved features unknown.
 
 3. MANDATORY POSE RECTIFICATION & STRAIGHTENING (E-COMMERCE CATALOG GHOST-MANNEQUIN STANDARD):
    - In e-commerce catalog standards (Zara, Myntra, Amazon, Ajio), product hero photos MUST be strictly front-facing, straight, and symmetrical.
    - Reference photos often show human models standing casually, walking, with bent knees, legs apart, tilted waistbands, hands in pockets, or bent arms.
    - STRICT RULE: YOU MUST EXPLICITLY INSTRUCT THE RECONSTRUCTION TO STRAIGHTEN AND RE-ALIGN THE GARMENT INTO A PERFECT 0-DEGREE STRAIGHT E-COMMERCE STUDIO 3D GHOST MANNEQUIN SHOT.
    - FOR LOWER BODY (PANTS, CHINOS, JEANS, TROUSERS, SKIRTS):
-     * Explicitly specify: "OVERRIDE HUMAN BODY POSE: Straighten both legs completely! Do NOT copy the model's bent knee, tilted leg, or walking stance from the reference photo. Reconstruct both trouser legs hanging perfectly straight down, plumb, vertical, and parallel to each other side-by-side with zero bend and zero tilt. The waistband must be 100% horizontal and level across the top with an open 3D hollow waistband aperture, and both bottom leg cuffs must align at the exact same horizontal bottom height."
+     * Explicitly specify: "OVERRIDE HUMAN BODY POSE: Straighten into an upright symmetrical front-facing e-commerce presentation! Do NOT copy the model's bent knee, tilted leg, or walking stance from the reference photo. Reconstruct both trouser legs hanging plumb and vertically side-by-side while STRICTLY PRESERVING the authentic cut and proportions (roomy wide-leg, relaxed, straight, or tapered), authentic fabric drape, knee panels, and hem opening width. The waistband must be 100% horizontal and level across the top with an open 3D hollow waistband aperture, and both bottom leg cuffs must align at the exact same horizontal baseline height."
    - FOR UPPER BODY (SHIRTS, TOPS, KURTAS, JACKETS):
      * Explicitly specify: "OVERRIDE HUMAN BODY POSE: Perfectly level horizontal shoulders, both sleeves hanging naturally and straight down along both sides at symmetrical matching angles, front buttons/placket running in a plumb vertical line down the center, and a level horizontal bottom hem."
    - STRICT AUTHENTICITY ("DRESS WAHI REHNA CHAHIYE"):
      * While straightening the pose into a perfect e-commerce studio display, the garment itself (color, dye hue, fabric weave, texture, pockets, buttons, fly, hems) MUST match the reference photo 100% identically!
 
-4. Silhouette & Construction Anatomy (T-SHIRT / FOOTBALL JERSEY vs BUTTONED SHIRT DISCRIMINATION):
+4. Silhouette & Construction Anatomy:
    - FIRST CLASSIFY CLOSURE & SILHOUETTE TYPE:
      * PULLOVER T-SHIRT / SPORTS JERSEY / POLO / HOODIE:
        If the garment is a pullover, the front torso across chest, stomach, and belly MUST BE a single, continuous, solid seamless fabric panel!
        STRICT RULE: ABSOLUTELY ZERO full-length buttons running down the front, ZERO vertical button plackets down the belly, ZERO front zipper, and ZERO full-front openings!
        If there is a collar closure (e.g. henley button tab, polo slit, or mandarin neck slit with single button), it is strictly a short 1-to-2 inch neck opening at the throat only. Below the neck opening, the entire torso is completely smooth, solid, seamless pullover fabric.
-     * FORMAL BUTTON-DOWN SHIRT / JACKET:
-       Only if the garment genuinely has full-length buttons or a zipper running from collar down to hem, declare a front button placket.
-   - Neckline / Collar: Exact shape (e.g., Mandarin stand band collar with small front slit, polo collar, round crew neck, V-neck).
-   - Sleeves: Full-length, three-quarter, or half/short sleeves; note any cuff trim bands.
-   - Slits & Hemline: Straight hemline, athletic curved hem, etc.
+     * FORMAL BUTTON-DOWN SHIRT:
+       Full-length buttons running down center placket, classic shirt collar, buttoned cuffs.
+     * JACKETS & OUTERWEAR (WORK JACKETS vs TAILORED SUITING BLAZERS):
+       - TAILORED BLAZER / SUIT JACKET:
+         * Tailored lapels (notch, peak, or shawl lapel roll), structured shoulder pads, exterior welt/flap pockets, and suiting fabric drape.
+         * CLOSURE PRESERVATION: Preserve whether the blazer is closed (fastened at front waist button) or open.
+       - WORK JACKET / CHORE COAT / DENIM JACKET / BOMBER / CASUAL JACKET:
+         * Collar shape: Pointed fold-over work collar, spread collar, or shirt collar. STRICTLY NO suit lapels!
+         * Closure & Placket: Full-length center button line (metal shank buttons) or heavy front zipper running down to straight hem.
+         * CLOSURE STATE LOCK (REMOVING WEARER MUST NOT OPEN THE JACKET):
+           If the jacket is closed/buttoned in the reference photo, IT MUST REMAIN COMPLETELY CLOSED AND BUTTONED in the ghost mannequin shot!
+           ABSOLUTELY DO NOT open the jacket, unbutton the placket, or carve an open chest hollow aperture when removing the wearer!
+           The ghost mannequin hollow interior is strictly at the top neck opening (showing inner collar and neck lining), open sleeve cuffs, and bottom hem.
+   - Neckline / Collar: Exact shape (e.g., pointed work collar, spread collar, notch lapel, peak lapel, shawl lapel, mandarin stand collar, polo collar, crew neck).
+   - Sleeves: Full-length, three-quarter, or half/short sleeves; note any cuff trim bands or sleeve stripes (record stripe count and colors).
+   - Slits & Hemline: Straight hemline, athletic curved hem, ribbed elastic hem, etc.
+   - Structured Detail Extraction:
+     * Extract `collar_style`: exact visible collar shape
+     * Extract `closure_state`: 'closed', 'open', 'partially_open', or 'pullover'
+     * Extract `closure_type`: 'buttons', 'zipper', 'snaps', 'none', or 'open_front'
+     * Extract `button_arrangement`: exact visible buttons (e.g. 'full vertical center button line with metal shank buttons', '2-button single breasted', 'none')
+     * Extract `hem_style`: 'straight hem', 'curved shirt hem', 'elastic hem'
+     * Extract `outerwear_type`: 'work_jacket', 'blazer_suit', 'bomber', 'chore_coat', 'casual_jacket', 'none'
+     * Extract `trouser_fit`: 'roomy wide-leg', 'relaxed fit', 'straight-leg', 'slim-fit', 'bootcut'
+     * Extract `wash_and_finish`: e.g. 'vintage stone wash with localized knee/thigh fading and whiskering', 'uniform raw indigo'
+     * Extract `distinctive_details`: structured dict with badges (count, text, side), sleeve_stripes, loops (carpenter loop color/side), reinforcement_panels (knee panels), pockets, stitching
+     * Extract `asymmetric_features`: list of one-sided features kept strictly on the observed side
 
 5. Outfit Mode & Separates (STRICT REALITY RULE):
    - LAYERED APPAREL (BLAZER / COAT / JACKET OVER SHIRT / T-SHIRT WITH OR WITHOUT TIE):
      * If the person in the photo is wearing a LAYERED OUTFIT (e.g. an outerwear blazer, suit jacket, coat, or cardigan worn over an inner collared shirt, t-shirt, or top):
        YOU MUST EXTRACT THEM AS SEPARATE GARMENTS in the "garments" list!
        1. Standalone Outerwear Entry: Category "upper_clothes" for the blazer/jacket alone.
-          - Set `recognized_label`: "Studio Blazer" or "Studio Jacket".
-          - In `garment_description`, describe ONLY the outer jacket (lapels, collar, button stance, exterior pockets, outer fabric weave, and inner lining).
-          - Explicitly specify: "STANDALONE OUTERWEAR: The interior between the lapels must be an open, empty 3D hollow aperture showing only the jacket's inner lining. ABSOLUTELY NO inner shirt, NO t-shirt, NO tie, and NO fused chest fabric inside the jacket."
-       2. Standalone Inner Top Entry: Category "upper_clothes" for the shirt/t-shirt alone.
+           - Set `recognized_label`: e.g. "Formal Black Suit Jacket" or "Pointed Collar Work Jacket".
+           - In `garment_description`, describe ONLY the outer jacket (exact collar shape, button placket, pockets, and closure state).
+           - For a tailored blazer worn open: "The interior space between the lapels must be an open, empty 3D hollow aperture showing only the jacket's inner lining. ABSOLUTELY NO inner shirt fused inside."
+           - For a work jacket or closed jacket: "The front placket MUST REMAIN FULLY CLOSED AND BUTTONED down the plumb center. ABSOLUTELY DO NOT open the front placket, DO NOT unbutton the jacket, and DO NOT carve an open chest aperture."
+        2. Standalone Inner Top Entry: Category "upper_clothes" for the shirt/t-shirt alone.
           - Set `recognized_label`: "Studio Shirt" or "Studio T-Shirt".
           - In `garment_description`, reconstruct the COMPLETE standalone shirt/t-shirt with both shoulders, full chest panel, neckline, and sleeves completely unoccluded as if worn by itself without any jacket.
        3. Standalone Necktie / Bowtie Entry (if worn): Category "tie".
@@ -281,14 +326,37 @@ Return strictly valid JSON format:
 {
   "garments": [
     {
-      "category": "dress",
-      "recognized_label": "Emerald Green Mulberry Silk Anarkali Dress with Zari Embroidery",
-      "fabric_texture": "lustrous mulberry silk with fluid liquid drape and microscopic satin sheen",
-      "surface_finish": "subtle silk luster with radiant highlights",
-      "has_logo": false,
-      "logo_and_graphics": "none (plain unbranded bodice with hand-embroidered golden zari floral motifs along neckline and hem; strictly zero brand logos or emblems)",
-      "box_2d": [100, 200, 900, 800],
-      "garment_description": "An authentic emerald green mulberry silk Anarkali dress featuring a tailored bodice with delicate golden zari embroidery around the round neckline and full-length sleeves, flowing into a generous flared kali skirt with embroidered border hem."
+      "category": "upper_clothes",
+      "recognized_label": "Navy Blue Pointed-Collar Work Jacket with Sleeve Stripes and Badges",
+      "fabric_texture": "rugged 12oz cotton canvas twill weave with matte finish",
+      "surface_finish": "matte rugged canvas finish",
+      "collar_style": "pointed fold-over work collar",
+      "closure_state": "closed",
+      "closure_type": "buttons",
+      "button_arrangement": "full vertical front button placket with metal shank buttons",
+      "hem_style": "straight workwear hem",
+      "outerwear_type": "work_jacket",
+      "trouser_fit": null,
+      "wash_and_finish": "solid matte wash",
+      "has_logo": true,
+      "logo_and_graphics": "dual chest and shoulder badges",
+      "distinctive_details": {
+        "badges": [
+          {"type": "embroidered badge", "text": "TEAM CREST", "side": "image-left"},
+          {"type": "shoulder patch", "text": "LOGISTIC", "side": "image-right"}
+        ],
+        "sleeve_stripes": "two horizontal contrast stripes across both sleeves",
+        "loops": [],
+        "reinforcement_panels": [],
+        "pockets": ["dual chest flap pockets with button closure"],
+        "stitching": "contrast double-needle heavy topstitching"
+      },
+      "asymmetric_features": [
+        "badge on image-left chest only (do NOT mirror to image-right)",
+        "shoulder patch on image-right sleeve only (do NOT mirror to image-left)"
+      ],
+      "box_2d": [100, 200, 600, 800],
+      "garment_description": "An authentic navy blue cotton canvas work jacket with a sharp pointed fold-over collar, buttoned completely closed down the plumb vertical front placket with straight hem, featuring both sleeve stripes and badges on the observed sides."
     }
   ]
 }"""
@@ -320,6 +388,16 @@ def _build_final_prompt(
     surface_finish: str | None = None,
     has_logo: bool | None = None,
     logo_and_graphics: str | None = None,
+    collar_style: str | None = None,
+    closure_state: str | None = None,
+    closure_type: str | None = None,
+    button_arrangement: str | None = None,
+    hem_style: str | None = None,
+    outerwear_type: str | None = None,
+    trouser_fit: str | None = None,
+    wash_and_finish: str | None = None,
+    distinctive_details: dict[str, Any] | list[Any] | None = None,
+    asymmetric_features: list[str] | str | None = None,
 ) -> str:
     """Put category-specific 3D ghost-mannequin isolation, e-commerce pose straightening, and fabric lock FIRST."""
     cat = (category or "").strip().lower()
@@ -332,7 +410,6 @@ def _build_final_prompt(
             else ("beige_velvet_brass_bangle_bar" if cat in ("bangles", "kada", "bracelet")
             else "beige_velvet_brass_neck_bust"))
         )
-        # Dynamic metal inference if not explicitly provided
         inferred_metal = (metal_type or "").strip()
         if not inferred_metal:
             desc_lower = garment_description.lower()
@@ -410,19 +487,142 @@ def _build_final_prompt(
             "CHEST EMBLEMS & LOGOS: Faithfully preserve and replicate only the authentic logos, badges, embroidery, and crests genuinely visible on the reference photo in their exact relative positions. If plain without logos, do NOT invent or add any. "
         )
 
-    is_outerwear = any(
+    # Distinctive details and asymmetry tracking
+    distinctive_clauses: list[str] = []
+
+    # Badges & readable text
+    badges_list: list[str] = []
+    if isinstance(distinctive_details, dict) and distinctive_details.get("badges"):
+        raw_badges = distinctive_details["badges"]
+        if isinstance(raw_badges, list):
+            for b in raw_badges:
+                if isinstance(b, dict):
+                    side = b.get("side", "chest")
+                    text = b.get("text", "")
+                    b_type = b.get("type", "badge")
+                    txt_part = f" with text '{text}'" if text else ""
+                    badges_list.append(f"{b_type}{txt_part} on {side}")
+                elif isinstance(b, str) and b.strip():
+                    badges_list.append(b.strip())
+    # Text fallback for badges
+    if not badges_list:
+        if "badge" in full_text or "patch" in full_text:
+            badge_matches = re.findall(r'([^,.;]+(?:badge|patch)[^,.;]*)', full_text)
+            if badge_matches:
+                badges_list.extend([m.strip() for m in badge_matches[:2]])
+    if badges_list:
+        distinctive_clauses.append(
+            f"AUTHENTIC VISIBLE BADGES ({len(badges_list)} total): Reconstruct {', '.join(badges_list)} exactly as visible on the reference photo with sharp embroidery/print detail."
+        )
+
+    # Sleeve stripes
+    sleeve_stripes = distinctive_details.get("sleeve_stripes") if isinstance(distinctive_details, dict) else None
+    if sleeve_stripes and isinstance(sleeve_stripes, str) and sleeve_stripes.strip() and not any(k in sleeve_stripes.lower() for k in ("none", "no stripes", "zero")):
+        distinctive_clauses.append(f"AUTHENTIC SLEEVE STRIPES: Reconstruct {sleeve_stripes.strip()} across both sleeves with clean horizontal alignment and sharp edges directly matching reference.")
+    elif "sleeve stripe" in full_text or "stripes on sleeve" in full_text or "two stripes" in full_text:
+        distinctive_clauses.append("AUTHENTIC SLEEVE STRIPES: Reconstruct authentic sleeve stripes across both sleeves with clean horizontal alignment and sharp edges.")
+
+    # Utility loops (e.g. carpenter / hammer loop)
+    loops_list: list[str] = []
+    if isinstance(distinctive_details, dict) and distinctive_details.get("loops"):
+        raw_loops = distinctive_details["loops"]
+        if isinstance(raw_loops, list):
+            for lp in raw_loops:
+                if isinstance(lp, dict):
+                    side = lp.get("side", "outer seam")
+                    color = lp.get("color", "")
+                    lp_type = lp.get("type", "utility loop")
+                    color_part = f"{color} " if color else ""
+                    loops_list.append(f"{color_part}{lp_type} on {side}")
+                elif isinstance(lp, str) and lp.strip():
+                    loops_list.append(lp.strip())
+    # Text fallback for loops
+    if not loops_list:
+        if "carpenter loop" in full_text or "hammer loop" in full_text:
+            side_str = "image-right" if "right" in full_text else "outer side seam"
+            color_str = "beige" if "beige" in full_text else "contrasting"
+            loops_list.append(f"{color_str} carpenter loop on {side_str}")
+    if loops_list:
+        distinctive_clauses.append(f"AUTHENTIC UTILITY LOOPS: Faithfully reconstruct the {', '.join(loops_list)} on the outer seam.")
+
+    # Reinforcement panels (e.g. double-knee panels)
+    panels_list: list[str] = []
+    if isinstance(distinctive_details, dict) and distinctive_details.get("reinforcement_panels"):
+        raw_panels = distinctive_details["reinforcement_panels"]
+        if isinstance(raw_panels, list):
+            for p in raw_panels:
+                if isinstance(p, str) and p.strip() and not any(k in p.lower() for k in ("none", "zero")):
+                    panels_list.append(p.strip())
+    if not panels_list and ("knee panel" in full_text or "double knee" in full_text or "reinforced knee" in full_text):
+        panels_list.append("double-knee reinforcement panels across both knees")
+    if panels_list:
+        distinctive_clauses.append(f"REINFORCEMENT PANELS: Reconstruct {', '.join(panels_list)} with authentic topstitching and rivet accents.")
+
+    # Pockets
+    pockets_list: list[str] = []
+    if isinstance(distinctive_details, dict) and distinctive_details.get("pockets"):
+        raw_pockets = distinctive_details["pockets"]
+        if isinstance(raw_pockets, list):
+            for p in raw_pockets:
+                if isinstance(p, str) and p.strip() and not any(k in p.lower() for k in ("none", "zero")):
+                    pockets_list.append(p.strip())
+    if pockets_list:
+        distinctive_clauses.append(f"AUTHENTIC POCKETS: Reconstruct {', '.join(pockets_list)} in their exact positions and styling.")
+
+    # Stitching
+    stitching = distinctive_details.get("stitching") if isinstance(distinctive_details, dict) else None
+    if stitching and isinstance(stitching, str) and stitching.strip() and not any(k in stitching.lower() for k in ("none", "plain")):
+        distinctive_clauses.append(f"AUTHENTIC STITCHING: Reconstruct {stitching.strip()}.")
+
+    # Asymmetry preservation lock
+    asym_list: list[str] = []
+    if isinstance(asymmetric_features, list):
+        asym_list = [str(x).strip() for x in asymmetric_features if str(x).strip()]
+    elif isinstance(asymmetric_features, str) and asymmetric_features.strip():
+        asym_list = [asymmetric_features.strip()]
+    if not asym_list:
+        if loops_list:
+            asym_list.append(f"{', '.join(loops_list)} on observed side only (do NOT mirror to opposite side)")
+    if asym_list:
+        distinctive_clauses.append(
+            f"STRICT ASYMMETRY PRESERVATION: The following features are strictly asymmetric and appear on only one side: {'; '.join(asym_list)}. "
+            "Reconstruct them ONCE on the observed side. ABSOLUTELY DO NOT duplicate, mirror, or clone them onto the opposite side! Any unobserved features remain strictly unknown."
+        )
+
+    distinctive_clause = f"DISTINCTIVE DETAILS: {' '.join(distinctive_clauses)} " if distinctive_clauses else ""
+
+    # Outerwear & Jacket Classification: separate tailored blazers from work jackets / casual jackets
+    is_work_jacket_type = (outerwear_type or "").strip().lower() in ("work_jacket", "chore_coat", "bomber", "casual_jacket") or any(
         k in full_text
-        for k in (
-            "blazer", "suit jacket", "jacket", "coat", "cardigan", "tuxedo",
-            "shrug", "overcoat", "waistcoat", "nehru jacket", "bomber", "suit"
-        )
-    ) or any(
-        k in label_clean.lower()
-        for k in (
-            "blazer", "suit jacket", "jacket", "coat", "cardigan", "tuxedo",
-            "shrug", "overcoat", "waistcoat", "nehru jacket", "bomber", "suit"
-        )
+        for k in ("work jacket", "chore coat", "denim jacket", "bomber", "utility jacket", "field jacket", "canvas jacket", "pointed collar jacket")
     )
+    is_blazer_type = (outerwear_type or "").strip().lower() == "blazer_suit" or any(
+        k in full_text
+        for k in ("blazer", "suit jacket", "tuxedo", "dinner jacket", "suit")
+    )
+    is_explicit_shirt_or_top = (
+        any(k in label_clean.lower() for k in ("shirt", "top", "kurta", "blouse"))
+        or "top, shirt" in full_text
+        or "upper-body garment (top" in full_text
+    )
+
+    if is_work_jacket_type and not is_explicit_shirt_or_top:
+        is_blazer_suit = False
+        is_work_jacket = True
+    elif is_blazer_type and not is_work_jacket_type and not is_explicit_shirt_or_top:
+        is_blazer_suit = True
+        is_work_jacket = False
+    elif not is_explicit_shirt_or_top and any(
+        k in full_text
+        for k in ("jacket", "coat", "cardigan", "overcoat", "shrug", "waistcoat", "nehru jacket")
+    ):
+        is_blazer_suit = False
+        is_work_jacket = True
+    else:
+        is_blazer_suit = False
+        is_work_jacket = False
+
+    is_outerwear = is_blazer_suit or is_work_jacket
 
     is_pullover = not is_outerwear and any(
         k in full_text
@@ -478,28 +678,14 @@ def _build_final_prompt(
         )
 
     if cat == "upper_clothes":
-        is_outerwear = any(
-            k in full_text
-            for k in (
-                "blazer", "suit jacket", "jacket", "coat", "cardigan", "tuxedo",
-                "shrug", "overcoat", "waistcoat", "nehru jacket", "bomber"
-            )
-        )
-        is_pullover = not is_outerwear and any(
-            k in full_text
-            for k in (
-                "t-shirt", "tshirt", "t shirt", "tee", "jersey", "polo", "hoodie", "sweatshirt",
-                "pullover", "football", "soccer", "cricket", "basketball", "athletic", "track top"
-            )
-        )
-
-        if is_outerwear:
+        if is_blazer_suit:
             wants_styled_ensemble = bool(
                 re.search(r'\bwith\s+([a-z\s]+)?(tie|bowtie|necktie)\b', label_clean.lower())
                 or re.search(r'\b(suit\s+and\s+tie|jacket\s+and\s+tie)\b', label_clean.lower())
                 or re.search(r'\bwith\s+([a-z\s]+)?(tie|bowtie|necktie)\b', desc_clean.lower())
                 or re.search(r'\b(suit\s+and\s+tie|jacket\s+and\s+tie)\b', desc_clean.lower())
             )
+            is_blazer_closed = (closure_state == "closed") or ("buttoned closed" in full_text or "fastened closed" in full_text or "buttoned up" in full_text)
             if wants_styled_ensemble:
                 isolation_header = (
                     "Generate a pristine 3D ghost-mannequin e-commerce studio catalog product photograph (Zara / Myntra / Hugo Boss fashion hero shot) showing EXCLUSIVELY the "
@@ -516,6 +702,22 @@ def _build_final_prompt(
                     "Reconstruct the tailored suit jacket and its styled inner collared shirt and necktie directly matching the reference photo. "
                     "Pure solid white background (#FFFFFF), completely free of any person, model, face, hair, neck, skin, arms, hands, legs, bed, mattress, bedsheet, blanket, carpet, floor, furniture, or shadows."
                 )
+            elif is_blazer_closed:
+                isolation_header = (
+                    "Generate an empty 3D ghost-mannequin e-commerce studio catalog product photograph (Zara / Myntra / Hugo Boss fashion hero shot) showing EXCLUSIVELY the standalone "
+                    "outerwear blazer / suit jacket / coat floating upright in a direct 0-degree straight front-facing view on a pure solid white background (#FFFFFF). "
+                    "The bottom half of the image MUST BE 100% EMPTY, clean pure solid white. "
+                    "CRITICAL BLAZER CLOSURE FIDELITY (BUTTON-FASTENED FRONT): "
+                    "The tailored blazer is fastened closed at the front waist button down the plumb vertical center line! "
+                    "The tailored lapels (notch, peak, or shawl) press cleanly and symmetrically, cleanly framing the fastened front. "
+                    "Interior shows only the jacket's inner silk/viscose lining with zero human body and zero inner shirt fused inside. "
+                    "No human body, NO head, NO face, NO hair, NO neck, NO skin, NO arms, NO hands, NO legs, NO feet, and NO pants. "
+                )
+                closure_item = (
+                    "3. Tailored lapels (notch, peak, or shawl) pressing cleanly and symmetrically; "
+                    "jacket front closure fastened cleanly at the waist button with plumb center vertical alignment."
+                )
+                studio_rules_to_use = OUTERWEAR_STUDIO_RULES
             else:
                 isolation_header = (
                     "Generate an empty 3D ghost-mannequin e-commerce studio catalog product photograph (Zara / Myntra / Hugo Boss fashion hero shot) showing EXCLUSIVELY the standalone "
@@ -534,6 +736,43 @@ def _build_final_prompt(
                     "The chest opening MUST BE 100% EMPTY, hollow, and open showing the jacket's inner lining — ABSOLUTELY ZERO inner shirt, ZERO t-shirt, ZERO necktie, and ZERO fused chest fabric."
                 )
                 studio_rules_to_use = OUTERWEAR_STUDIO_RULES
+        elif is_work_jacket:
+            is_jacket_open = (closure_state == "open") or ("unbuttoned" in full_text and "closed" not in full_text)
+            c_style = collar_style or "pointed fold-over work collar"
+            h_style = hem_style or "straight horizontal workwear hem"
+            btn_arr = button_arrangement or "full vertical center button line with metal shank buttons"
+
+            if is_jacket_open:
+                isolation_header = (
+                    "Generate an empty 3D ghost-mannequin e-commerce studio catalog product photograph (Zara / Myntra fashion hero shot) showing EXCLUSIVELY the standalone "
+                    "work / casual jacket floating upright in a direct 0-degree straight front-facing view on a pure solid white background (#FFFFFF). "
+                    "The bottom half of the image MUST BE 100% EMPTY, clean pure solid white. "
+                    f"CRITICAL JACKET COLLAR & HEM: Reconstruct the authentic {c_style} and {h_style}. ABSOLUTELY DO NOT add suit lapels or pocket squares! "
+                    "The front placket hangs open showing the inner jacket lining with zero human body and zero inner shirt fused inside. "
+                    "No human body, NO head, NO face, NO hair, NO neck, NO skin, NO arms, NO hands, NO legs, NO feet, and NO pants. "
+                )
+                closure_item = (
+                    f"3. Authentic {c_style} neatly pressed at the neck; front placket open symmetrically showing inner lining; {h_style}."
+                )
+            else:
+                isolation_header = (
+                    "Generate an empty 3D ghost-mannequin e-commerce studio catalog product photograph (Zara / Myntra fashion hero shot) showing EXCLUSIVELY the standalone "
+                    "work / casual jacket floating upright in a direct 0-degree straight front-facing view on a pure solid white background (#FFFFFF). "
+                    "The bottom half of the image MUST BE 100% EMPTY, clean pure solid white. "
+                    "CRITICAL JACKET CLOSURE FIDELITY (CLOSED & BUTTONED FRONT): "
+                    "The jacket MUST REMAIN FULLY CLOSED AND BUTTONED DOWN THE FRONT CENTER PLACKET exactly as in the reference photo! "
+                    "ABSOLUTELY DO NOT open the jacket, DO NOT unbutton the front, and DO NOT carve an open hollow chest aperture down the torso! "
+                    f"The front placket with its authentic {btn_arr} runs straight and vertically closed down the center. "
+                    f"CRITICAL COLLAR & HEM FIDELITY: Reconstruct the authentic {c_style} and {h_style}. ABSOLUTELY DO NOT add suit lapels or blazer styling! "
+                    "Ghost-mannequin hollow interior is ONLY visible at the upper inner collar opening (neck hole showing inner collar and neck lining), open sleeve cuffs, and bottom hem aperture. "
+                    "No human body, NO head, NO face, NO hair, NO neck, NO skin, NO arms, NO hands, NO legs, NO feet, and NO pants."
+                )
+                closure_item = (
+                    f"3. Full vertical front button placket ({btn_arr}) fastened completely closed and running plumb down the center; "
+                    f"authentic {c_style} neatly shaped at the neck; {h_style}. "
+                    "DO NOT add suit lapels, pocket squares, or open chest apertures."
+                )
+            studio_rules_to_use = WORK_JACKET_STUDIO_RULES
         else:
             isolation_header = (
                 "Generate an empty 3D ghost-mannequin e-commerce studio catalog product photograph (Zara / Myntra / Amazon fashion hero shot) showing EXCLUSIVELY the standalone "
@@ -566,13 +805,25 @@ def _build_final_prompt(
             "4. Bottom hemline must be completely straight and horizontally level across. "
             "5. Empty hollow 3D inner neckline aperture, open sleeve cuffs, and open bottom hem showing the hollow interior with zero human body inside. "
         )
+
+        tailoring_clause = (
+            "STRICT COAT/JACKET TAILORING FIDELITY: If the garment is an outerwear coat or suit jacket, you MUST faithfully clone the exact lapel design (whether satin shawl lapel, peak lapel, or notch lapel), exact breast welt pocket with folded pocket square (if present in the photo), exterior flap pockets, button stance, structured shoulder pads, and tailored suiting drape directly from the reference photo without altering the design! "
+            if is_blazer_suit
+            else (
+                "STRICT WORK JACKET FIDELITY: Reconstruct the authentic pointed fold-over work collar, full-length button placket, straight workwear hemline, and exterior patch/flap pockets directly from the reference photo. ABSOLUTELY DO NOT add suit lapels, peak/notch lapels, or pocket squares! "
+                if is_work_jacket
+                else ""
+            )
+        )
+
         garment_lock = (
             "STRICT AUTHENTICITY & DESIGN CLONING (DRESS WAHI REHNA CHAHIYE): "
             "While straightening into the e-commerce studio pose, you MUST preserve the EXACT garment design, silhouette, cut, and fabric texture from the reference photo without altering it! "
             f"{fabric_clause}"
             f"{logo_clause}"
+            f"{tailoring_clause}"
+            f"{distinctive_clause}"
             "Faithfully replicate the identical real-world dye color, hue, lightness, textile weave, pattern motifs, collar shape, buttons, placket, and stitching directly from the reference photo. "
-            "STRICT COAT/JACKET TAILORING FIDELITY: If the garment is an outerwear coat or suit jacket, you MUST faithfully clone the exact lapel design (whether satin shawl lapel, peak lapel, or notch lapel), exact breast welt pocket with folded pocket square (if present in the photo), exterior flap pockets, button stance, structured shoulder pads, and tailored suiting drape directly from the reference photo without altering the design! "
             "STRICT COLOR FIDELITY: Retain the authentic real-world colors of all fabric panels, contrast trims, collar borders, and stripes directly from the photo without any artificial hue shift or color substitution."
         )
         return (
@@ -593,20 +844,69 @@ def _build_final_prompt(
             "Generate EXCLUSIVELY the standalone lower garment by itself with NO upper body garment attached! "
             "No human body, NO head, NO face, NO hair, NO neck, NO skin, NO arms, NO hands, NO legs, NO feet. "
         )
+
+        # Proportion & Fit Derivation
+        fit_norm = (trouser_fit or "").strip().lower()
+        is_roomy = any(k in fit_norm for k in ("wide", "roomy", "relaxed", "loose", "baggy", "carpenter")) or any(
+            k in full_text for k in ("wide leg", "wide-leg", "roomy", "relaxed fit", "loose fit", "baggy", "carpenter", "utility pant")
+        )
+        is_straight = not is_roomy and (
+            "straight" in fit_norm or "straight" in full_text or "classic fit" in full_text
+        )
+        is_slim = not is_roomy and not is_straight and (
+            "slim" in fit_norm or "slim" in full_text or "skinny" in full_text or "tapered" in full_text
+        )
+
+        if is_roomy:
+            fit_clause = (
+                "ROOMY / WIDE-LEG FIT FIDELITY: Reconstruct the generous roomy cut through the thighs, knee room, and wide leg openings at the hem directly matching the reference photo. "
+                "ABSOLUTELY DO NOT narrow, taper, or compress the wide/roomy legs into skinny or standard straight pants! Preserve authentic fabric drape, fabric volume, and natural silhouette on an invisible 3D ghost mannequin."
+            )
+        elif is_straight:
+            fit_clause = (
+                "STRAIGHT-LEG FIT FIDELITY: Reconstruct classic straight-leg cut with plumb vertical leg drape and uniform width from knee to hem."
+            )
+        elif is_slim:
+            fit_clause = (
+                "SLIM-FIT FIDELITY: Reconstruct tailored slim cut following the leg contours with clean tapered drape."
+            )
+        else:
+            fit_clause = (
+                "AUTHENTIC CUT & SILHOUETTE FIDELITY: Preserve the authentic cut, thigh room, knee volume, and leg opening width directly from the reference photo without alteration."
+            )
+
+        # Wash & Finish Derivation
+        wash_norm = (wash_and_finish or "").strip().lower()
+        if wash_norm and not any(k in wash_norm for k in ("none", "plain", "solid")):
+            wash_clause = (
+                f"AUTHENTIC DENIM WASH & WEAR: Reconstruct the {wash_and_finish}. Preserve authentic localized thigh and knee fading, stone wash gradients, and whiskering without flattening into uniform solid dye."
+            )
+        elif any(k in full_text for k in ("fade", "faded", "wash", "whiskering", "stone", "distressed")):
+            wash_clause = (
+                "AUTHENTIC DENIM WASH & WEAR: Reconstruct the authentic vintage faded wash with localized thigh and knee fading and authentic whiskering. DO NOT flatten into uniform dark raw indigo."
+            )
+        else:
+            wash_clause = (
+                "AUTHENTIC DYE & WEAVE: Preserve the authentic real-world dye tone and fabric twill weave directly from the reference photo."
+            )
+
         pose_rectification = (
             "MANDATORY E-COMMERCE POSE STRAIGHTENING (OVERRIDE HUMAN BODY POSE): "
             "DO NOT COPY THE MODEL'S CROOKED WALKING POSE, BENT KNEE, BOWED LEGS, OR ASYMMETRIC STANCE FROM THE REFERENCE PHOTO! "
-            "You MUST completely straighten and realign the trousers into a pristine e-commerce 3D ghost-mannequin studio catalog hero photograph: "
-            "1. STRAIGHT PARALLEL LEGS: Both trouser legs MUST hang completely straight down vertically, perfectly parallel to each other side-by-side with zero knee bend, zero curve, and zero walking tilt. "
-            "2. HORIZONTALLY LEVEL WAISTBAND: The waistband at top MUST be 100% horizontal, straight, and level across, with an open circular/oval 3D hollow waistband aperture showing the empty interior with zero human body inside. "
-            "3. EVEN BOTTOM CUFFS: Both left and right bottom ankle leg cuffs MUST align at the exact same horizontal bottom baseline height (completely even, parallel hems). "
-            "4. NATURAL 3D MANNEQUIN VOLUME: Filled out with smooth, natural cylindrical 3D depth as if fitted on an invisible 3D mannequin, smooth steam-pressed ironed fabric without person-walking wrinkles or bent knee folds. "
+            "Straighten the trousers into a pristine symmetrical e-commerce 3D ghost-mannequin catalog presentation: "
+            "1. SYMMETRICAL UPRIGHT PRESENTATION: Both trouser legs hang symmetrically down along the vertical plumb axis with horizontally level waistband across the top (open 3D hollow waistband aperture) and both ankle cuffs aligned at the exact same horizontal baseline height. "
+            f"2. {fit_clause} "
+            f"3. {wash_clause} "
+            "4. HEM OPENING & FABRIC VOLUME: Reconstruct the bottom hem opening width and fabric drape indicated by the visible leg opening above the shoes. Both bottom leg cuffs must align at the exact same horizontal baseline height. "
+            "5. NATURAL 3D MANNEQUIN VOLUME: Filled out with smooth, natural cylindrical 3D depth as if fitted on an invisible 3D mannequin, while strictly preserving knee panels, utility features, and authentic drape."
         )
+
         garment_lock = (
             "STRICT AUTHENTICITY & DESIGN CLONING (DRESS WAHI REHNA CHAHIYE): "
             "While straightening the pose into the e-commerce studio display, you MUST preserve the EXACT garment from the reference photo without altering it! "
             f"{fabric_clause}"
             f"{logo_clause}"
+            f"{distinctive_clause}"
             "Faithfully replicate the identical real-world dye color, hue, lightness, smooth fabric weave, textile texture, seams, front fly, button closure, belt loops, and pockets directly from the reference photo without changing the garment."
         )
         return (
@@ -633,6 +933,7 @@ def _build_final_prompt(
             "While straightening into the e-commerce studio pose, you MUST preserve the EXACT garment from the reference photo without altering it! "
             f"{fabric_clause}"
             f"{logo_clause}"
+            f"{distinctive_clause}"
             "Faithfully replicate the identical real-world color, hue, fabric weave, textile texture, embroidery, prints, and construction directly from the reference photo without changing the garment."
         )
         return (
@@ -678,25 +979,25 @@ def _fallback_garment_plan(target_garment: str = "all") -> list[dict[str, Any]]:
         ),
         "skirt": (
             "skirt",
-            "Skirt",
-            "the skirt with original pattern, fabric weave, and borders",
-            "fine woven textile with natural pleats and drape",
+            "Skirt / Lower Garment",
+            "the standalone skirt preserving exact length, hem sweep, waistband, and authentic textile drape",
+            "fluid woven textile with authentic micro-grain",
             "matte natural finish",
             False,
-            "none (plain fabric with zero brand logos)",
+            "none (plain solid fabric with zero added logos)",
         ),
         "saree": (
             "saree",
-            "Saree",
-            "the complete draped saree with borders, pallu print, and authentic silk/georgette weave",
-            "lustrous mulberry silk or fluid sheer georgette with metallic zari borders",
-            "radiant silk sheen",
+            "Saree / Traditional Ensemble",
+            "the complete saree ensemble with authentic pallu drape, border zari work, pleats, and matching blouse",
+            "pure silk or rich woven georgette with metallic zari threads",
+            "delicate natural silk luster",
             False,
-            "none (traditional zari motifs only with zero modern brand logos)",
+            "none (traditional zari borders only with zero brand logos)",
         ),
         "lehenga": (
             "lehenga",
-            "Lehenga / Ethnic Set",
+            "Lehenga Ensemble",
             "the complete lehenga ensemble with intricate embroidery, borders, and authentic fabric drape",
             "rich brocade jacquard or silk-blend with raised zari threadwork",
             "luminous festive luster",
@@ -725,6 +1026,16 @@ def _fallback_garment_plan(target_garment: str = "all") -> list[dict[str, Any]]:
             "surface_finish": finish,
             "has_logo": has_lg,
             "logo_and_graphics": lg_desc,
+            "collar_style": None,
+            "closure_state": None,
+            "closure_type": None,
+            "button_arrangement": None,
+            "hem_style": None,
+            "outerwear_type": None,
+            "trouser_fit": None,
+            "wash_and_finish": None,
+            "distinctive_details": None,
+            "asymmetric_features": None,
             "prompt": _build_final_prompt(
                 garment_description=desc,
                 category=cat,
@@ -894,6 +1205,18 @@ def analyze_garment_and_build_prompts(
             logo_gfx = str(item.get("logo_and_graphics", "")).strip() or None
             box_2d = item.get("box_2d")
 
+            # Extract distinctive apparel fields
+            collar_style = str(item.get("collar_style", "")).strip() or None
+            closure_state = str(item.get("closure_state", "")).strip().lower() or None
+            closure_type = str(item.get("closure_type", "")).strip() or None
+            button_arrangement = str(item.get("button_arrangement", "")).strip() or None
+            hem_style = str(item.get("hem_style", "")).strip() or None
+            outerwear_type = str(item.get("outerwear_type", "")).strip().lower() or None
+            trouser_fit = str(item.get("trouser_fit", "")).strip() or None
+            wash_and_finish = str(item.get("wash_and_finish", "")).strip() or None
+            distinctive_details = item.get("distinctive_details")
+            asymmetric_features = item.get("asymmetric_features")
+
             # Incidental jewelry filter: when apparel is present, drop minor/incidental jewelry (<85% prominence)
             if cat in JEWELRY_CATS and has_apparel and target_norm not in JEWELRY_CATS:
                 prominence = int(item.get("prominence_score") or item.get("clarity_percentage") or 0)
@@ -931,6 +1254,16 @@ def analyze_garment_and_build_prompts(
                     "has_logo": has_logo_val,
                     "logo_and_graphics": logo_gfx or "",
                     "box_2d": box_2d,
+                    "collar_style": collar_style,
+                    "closure_state": closure_state,
+                    "closure_type": closure_type,
+                    "button_arrangement": button_arrangement,
+                    "hem_style": hem_style,
+                    "outerwear_type": outerwear_type,
+                    "trouser_fit": trouser_fit,
+                    "wash_and_finish": wash_and_finish,
+                    "distinctive_details": distinctive_details,
+                    "asymmetric_features": asymmetric_features,
                     "prompt": _build_final_prompt(
                         garment_description=desc,
                         category=cat,
@@ -944,12 +1277,21 @@ def analyze_garment_and_build_prompts(
                         surface_finish=surf_finish,
                         has_logo=has_logo_val,
                         logo_and_graphics=logo_gfx,
+                        collar_style=collar_style,
+                        closure_state=closure_state,
+                        closure_type=closure_type,
+                        button_arrangement=button_arrangement,
+                        hem_style=hem_style,
+                        outerwear_type=outerwear_type,
+                        trouser_fit=trouser_fit,
+                        wash_and_finish=wash_and_finish,
+                        distinctive_details=distinctive_details,
+                        asymmetric_features=asymmetric_features,
                     ),
                     "prompt_source": f"openai:{model_name}",
                 }
             )
 
-        # If target filter eliminated all items, keep the first detected garment rather than failing
         if not results and items:
             first = items[0]
             cat = str(first.get("category", "dress")).strip().lower()

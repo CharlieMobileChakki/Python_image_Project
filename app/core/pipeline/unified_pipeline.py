@@ -164,6 +164,22 @@ def _process_single_planned_garment(
         total_items=total_planned,
     )
 
+    logger.info(
+        "[TRACE QWEN INPUT] Item %d: category=%s, label=%s, box_2d=%s, crop_size=%s, prompt_len=%d, collar=%s, closure=%s, fit=%s, wash=%s, details=%s, asym=%s",
+        idx + 1,
+        cat_key,
+        cat_label,
+        plan.get("box_2d"),
+        item_ref_image.size,
+        len(qwen_prompt),
+        plan.get("collar_style"),
+        plan.get("closure_state"),
+        plan.get("trouser_fit"),
+        plan.get("wash_and_finish"),
+        plan.get("distinctive_details"),
+        plan.get("asymmetric_features"),
+    )
+
     gpu_steps = 26 if is_jewelry else 8
     gpu_guidance = 2.5 if is_jewelry else 1.0
     apparel_size = max(512, int(os.getenv("QWEN_APPAREL_SIZE", "1024")))
@@ -225,6 +241,17 @@ def _process_single_planned_garment(
         "output_png_base64": b64_data,
         "garment_preservation_status": "preserved" if val_res.get("verified", True) else "modified",
         "validation_errors": [] if val_res.get("verified", True) else [val_res.get("count_status", "Check count")],
+        "trace": {
+            "box_2d": plan.get("box_2d"),
+            "crop_dimensions": list(item_ref_image.size),
+            "collar_style": plan.get("collar_style"),
+            "closure_state": plan.get("closure_state"),
+            "trouser_fit": plan.get("trouser_fit"),
+            "wash_and_finish": plan.get("wash_and_finish"),
+            "distinctive_details": plan.get("distinctive_details"),
+            "asymmetric_features": plan.get("asymmetric_features"),
+            "prompt": qwen_prompt,
+        },
     }
     return item_payload, gpu_ms, postprocess_ms
 
