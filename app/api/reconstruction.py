@@ -56,6 +56,11 @@ def _run_qwen_pipeline_sync(
     seed: Optional[int],
 ) -> tuple[bytes, dict]:
     """Execute ChatGPT Vision -> Remote GPU Qwen -> Direct 1024x1024 White-BG PNG."""
+    from app.core.image_processing.content_validation import validate_image_subject
+
+    validation_buffer = io.BytesIO()
+    original_pil.save(validation_buffer, format="PNG")
+    validate_image_subject(validation_buffer.getvalue())
     # Check if image is already an isolated catalogue garment on clean white background (Route A)
     route_info = classify_image_processing_route(original_pil, target_garment=target_garment)
     if route_info.route == ProcessingRoute.ROUTE_A_ISOLATED_CATALOGUE:
@@ -156,6 +161,8 @@ async def qwen_image_endpoint(
             guidance_scale,
             seed,
         )
+    except HTTPException:
+        raise
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:

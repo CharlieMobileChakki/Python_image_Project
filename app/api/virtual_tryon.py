@@ -70,7 +70,7 @@ async def virtual_tryon(
 ):
     """Curate outfit pairings from multiple garments + accessories and render avatar try-on images."""
     try:
-        avatar_bytes = await validate_and_read_image(avatar)
+        avatar_bytes = await validate_and_read_image(avatar, expected="portrait")
     finally:
         await avatar.close()
 

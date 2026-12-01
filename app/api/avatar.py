@@ -48,7 +48,7 @@ async def generate_avatar_endpoint(
 ) -> Any:
     """Direct API to generate a stylized vector avatar profile card from a user photo."""
     try:
-        image_bytes = await validate_and_read_image(file)
+        image_bytes = await validate_and_read_image(file, expected="portrait")
     finally:
         await file.close()
 

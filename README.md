@@ -21,6 +21,13 @@ Open `http://127.0.0.1:8000/` for the Studio UI or `http://127.0.0.1:8000/docs` 
 
 ## Core Endpoints
 
+Generation uploads are checked by OpenAI Vision before processing. Unsupported or
+unclear subjects return HTTP 422 with a JSON `detail` message; recognition outages
+return HTTP 503 without generating an image. Portrait inputs require a visible face.
+Loose wrist threads are excluded from fashion jewelry; designed bracelets remain
+eligible. This check adds one recognition request per uploaded image, including
+custom-prompt and direct catalogue requests, and requires OPENAI_API_KEY.
+
 - `POST /api/background-removal` — Primary studio generator (`json` response with `url`, or `response_format=image_direct` binary PNG; alias: `/api/generate-garment`)
 - `POST /api/virtual-tryon` — Multi-garment & accessory virtual try-on (`avatar` + `garments`/`tops`/`bottoms` + optional `accessories` ➔ curated outfit combinations on user avatar)
 - `POST /api/qwen-image` — Direct single-image PNG response endpoint

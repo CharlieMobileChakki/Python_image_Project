@@ -54,7 +54,7 @@ def get_semaphore() -> asyncio.Semaphore:
     return _semaphore
 
 
-async def validate_and_read_image(file: UploadFile) -> bytes:
+async def validate_and_read_image(file: UploadFile, expected: str = "product") -> bytes:
     """Validate content type and size limits, returning raw bytes."""
     if file.content_type not in ALLOWED_CONTENT_TYPES:
         raise HTTPException(status_code=415, detail="Supported image formats are JPG, PNG, and WEBP.")
@@ -66,6 +66,9 @@ async def validate_and_read_image(file: UploadFile) -> bytes:
             status_code=413,
             detail=f"Image exceeds upload limit of {MAX_UPLOAD_BYTES // (1024 * 1024)} MB.",
         )
+    from app.core.image_processing.content_validation import validate_image_subject
+
+    await run_in_threadpool(validate_image_subject, image_bytes, expected)
     return image_bytes
 
 
