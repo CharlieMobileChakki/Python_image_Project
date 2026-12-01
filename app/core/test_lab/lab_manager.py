@@ -917,7 +917,7 @@ class TestLabManager:
             draw.rectangle([(0, 0), (width, hdr_h)], fill=(15, 23, 42))
             draw.text(
                 (24, 16),
-                f"ARANGTIK TEST LAB VISUAL SUMMARY — PAGE {p_idx + 1}/{total_pages} | v{BACKEND_VERSION} | {DEFAULT_MODEL_CHECKPOINT}",
+                f"ARANGTIK TEST LAB VISUAL SUMMARY -- PAGE {p_idx + 1}/{total_pages} | v{BACKEND_VERSION} | {DEFAULT_MODEL_CHECKPOINT}",
                 fill=(241, 245, 249),
             )
             draw.text(
@@ -975,7 +975,7 @@ class TestLabManager:
                 diag = r.get("diagnosis") or {}
                 if diag:
                     draw.text((tx, y0 + 132), f"Failure Stage: {diag.get('primary_stage', 'Unknown')}", fill=(252, 165, 165))
-                    draw.text((tx, y0 + 156), str(diag.get("root_cause_summary", ""))[:108], fill=(203, 213, 225))
+                    draw.text((tx, y0 + 156), str(diag.get("root_cause_summary", "")).replace("ΔE₀₀", "dE00").replace("ΔE", "dE")[:108], fill=(203, 213, 225))
                 elif auto_st == "PASSED":
                     draw.text((tx, y0 + 136), "All automated structural, count, geometry & CIEDE2000 colour checks passed.", fill=(134, 239, 172))
 

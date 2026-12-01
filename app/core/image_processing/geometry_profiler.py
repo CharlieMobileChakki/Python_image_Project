@@ -71,7 +71,11 @@ def measure_trouser_geometry(image: Image.Image) -> TrouserGeometryProfile:
     w, h = rgb.size
     arr = np.array(rgb)
     gray = np.mean(arr, axis=2)
-    fg_mask = gray < 248
+    fg_mask = gray < 245
+    # Close tiny 1-3px JPEG pinhole seams inside dark trouser legs so one leg never splits into two micro-segments
+    if np.any(fg_mask):
+        import cv2
+        fg_mask = cv2.morphologyEx(fg_mask.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8)) > 0
 
     if not np.any(fg_mask):
         # Empty fallback
@@ -138,7 +142,7 @@ def measure_trouser_geometry(image: Image.Image) -> TrouserGeometryProfile:
 
     crotch_pos_rel = round((crotch_y - ymin) / float(box_h), 3)
 
-    # 3. Independent Two-Leg Measurements below crotch (eliminates leg gap!)
+    # 3. Independent Two-Leg Measurements below crotch (eliminates leg gap and 1px JPEG specks!)
     def _measure_leg_row(y_abs: int) -> tuple[float, float]:
         """Returns (average_single_leg_width_normalized, gap_width_normalized)."""
         y_clamped = min(ymax - 1, max(ymin, y_abs))
@@ -147,15 +151,20 @@ def measure_trouser_geometry(image: Image.Image) -> TrouserGeometryProfile:
         starts = np.where(diff == 1)[0]
         ends = np.where(diff == -1)[0]
 
-        if len(starts) >= 2:
-            w_left = ends[0] - starts[0]
-            w_right = ends[1] - starts[1]
-            gap = starts[1] - ends[0]
+        min_seg_px = max(3, int(box_w * 0.03))
+        segs = [(int(s), int(e), int(e - s)) for s, e in zip(starts, ends) if (e - s) >= min_seg_px]
+
+        if len(segs) >= 2:
+            # Pick the two dominant leg intervals sorted left-to-right
+            top2 = sorted(sorted(segs, key=lambda x: x[2], reverse=True)[:2], key=lambda x: x[0])
+            w_left = top2[0][2]
+            w_right = top2[1][2]
+            gap = max(0, top2[1][0] - top2[0][1])
             avg_leg = (w_left + w_right) / 2.0 / float(box_w)
             norm_gap = gap / float(box_w)
             return avg_leg, norm_gap
-        elif len(starts) == 1:
-            w_single = (ends[0] - starts[0]) / 2.0 / float(box_w)
+        elif len(segs) == 1:
+            w_single = segs[0][2] / 2.0 / float(box_w)
             return w_single, 0.0
         return 0.1, 0.0
 
@@ -285,7 +294,7 @@ def validate_trouser_geometry_fidelity(
         profile_similarity = 1.0
 
     # Critical check: Flared / Bootcut / Bell-bottom jeans must not become straight or wide-leg
-    if any(k in target_fit for k in ("flare", "bootcut", "bell")) or ref_prof.is_flared:
+    if any(k in target_fit for k in ("flare", "bootcut", "bell")) or (not expected_fit and ref_prof.is_flared):
         if out_prof.flare_ratio < 1.15:
             verified = False
             errors.append(

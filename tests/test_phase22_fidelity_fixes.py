@@ -93,6 +93,26 @@ class TestCheckedGarmentAndColorValidation:
         assert res["quality_tier"] == "rejected"
         assert res["delta_e"] > 10.0
 
+    def test_letterbox_padded_gray_wall_stripped_without_lightness_inflation(self):
+        # Reproduce a dark forest-green jacket photographed against a light-gray studio wall (~208),
+        # padded symmetrically left/right with pure white #FFFFFF as _fit_square_white_canvas does.
+        src = Image.new("RGB", (512, 512), (255, 255, 255))
+        draw = ImageDraw.Draw(src)
+        draw.rectangle([100, 20, 412, 492], fill=(208, 206, 209))  # Gray photo wall
+        draw.rectangle([155, 110, 357, 390], fill=(42, 62, 45))   # Dark green jacket
+
+        out = Image.new("RGB", (512, 512), (255, 255, 255))
+        ImageDraw.Draw(out).rectangle([155, 110, 357, 390], fill=(44, 64, 46))
+
+        res = validate_product_output(
+            src,
+            out,
+            expected_count=1,
+            plan={"category": "jacket", "recognized_label": "Dark Green Work Jacket"},
+        )
+        assert res["verified"] is True
+        assert res["delta_e"] <= 4.0
+
     def test_burgundy_satin_sheen_passes_while_real_dye_shift_rejects(self):
         src_dark = _make_burgundy_gown((98, 22, 38), with_specular=False)
         out_lit_satin = _make_burgundy_gown((112, 28, 46), with_specular=True)

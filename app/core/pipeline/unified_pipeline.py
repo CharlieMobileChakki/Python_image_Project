@@ -180,9 +180,13 @@ def get_optimal_item_reference_crop(
                 box_h = bottom - top
 
             if box_w >= 30 and box_h >= 30 and (box_w < w * 0.95 or box_h < h * 0.95):
-                pad_x = max(int(box_w * 0.18), 50) if (is_lower_body or is_ethnic_kurta_dress) else int(box_w * 0.10)
-                pad_y_top = max(int(box_h * 0.10), 30)
-                pad_y_bottom = max(int(box_h * 0.16), 50) if is_ethnic_kurta_dress else int(box_h * 0.10)
+                is_multi_upper = total_items > 1 and not is_lower_body and not is_ethnic_kurta_dress
+                pad_x = max(int(box_w * 0.18), 50) if (is_lower_body or is_ethnic_kurta_dress) else int(box_w * 0.08)
+                pad_y_top = int(box_h * 0.03) if is_multi_upper else max(int(box_h * 0.10), 30)
+                pad_y_bottom = (
+                    int(box_h * 0.03) if is_multi_upper
+                    else (max(int(box_h * 0.16), 50) if is_ethnic_kurta_dress else int(box_h * 0.10))
+                )
                 cropped = image.crop((
                     max(0, left - pad_x),
                     max(0, top - pad_y_top),
@@ -675,11 +679,20 @@ def process_garment_pipeline(
         final_output.save(OUTPUT_DIR / out_filename, format="PNG", compress_level=1)
 
         tax_node = resolve_fashion_taxonomy(target_garment, label=custom_prompt, description=custom_prompt)
+        resolved_cat = target_garment if target_garment != "all" else tax_node.subcategory
+        # Never force generic Route A garments or straight formal trousers into a flared/bell-bottom check
+        label_low = str(custom_prompt or tax_node.display_name or "").lower()
+        explicit_fit = (
+            tax_node.style
+            if (tax_node.style and str(tax_node.style).lower() != "flared")
+            or any(k in label_low for k in ("bell", "flare", "bootcut"))
+            else None
+        )
         val_res = validate_product_output(
             primary_image,
             final_output,
             expected_count=1,
-            plan={"category": target_garment or "pants", "trouser_fit": tax_node.style or "flared"},
+            plan={"category": resolved_cat, "trouser_fit": explicit_fit, "recognized_label": tax_node.display_name},
         )
         b64_data = image_to_base64_data_uri(final_output) if include_base64 else None
 

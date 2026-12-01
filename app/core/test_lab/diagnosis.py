@@ -155,7 +155,7 @@ def diagnose_failure(
     if det_cnt == 0:
         stages.append("Segmentation")
         reasons.append("Zero foreground garment contours detected on studio output canvas (blank or over-thresholded output).")
-    elif det_cnt != exp_cnt or "mismatch" in err_joined or "missing outfit" in err_joined:
+    elif det_cnt != exp_cnt or "item count" in err_joined or "missing outfit" in err_joined:
         if "multi" in route or "outfit" in expected_cat or "suit" in expected_cat or "saree" in expected_cat or "kurta" in expected_cat:
             stages.append("Outfit grouping" if det_cnt < exp_cnt else "Segmentation")
         else:

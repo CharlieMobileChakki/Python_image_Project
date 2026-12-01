@@ -123,42 +123,96 @@ def _extract_studio_foreground_mask(rgb: np.ndarray, white_thresh: int = 245) ->
 
 
 def _extract_source_garment_mask(source_image: Image.Image) -> np.ndarray:
-    """Extract garment-only foreground mask, stripping background walls and human skin."""
-    rgb = np.array(source_image.convert("RGB"))
-    h, w = rgb.shape[:2]
-    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    """Extract garment-only foreground mask, stripping letterbox padding, background walls, and human skin."""
+    rgb_full = np.array(source_image.convert("RGB"))
+    fh, fw = rgb_full.shape[:2]
 
     if source_image.mode == "RGBA":
         fg_mask = np.array(source_image.split()[3]) > 25
+        rgb = rgb_full
+        h, w = fh, fw
+        offset_y, offset_x = 0, 0
     else:
+        # Detect symmetric pure-white letterbox / pillarbox padding (e.g. from _fit_square_white_canvas)
+        # so border sampling sees the REAL photograph background rather than artificial #FFFFFF padding.
+        col_pad = np.all((rgb_full[:, :, 0] >= 252) & (rgb_full[:, :, 1] >= 252) & (rgb_full[:, :, 2] >= 252), axis=0)
+        row_pad = np.all((rgb_full[:, :, 0] >= 252) & (rgb_full[:, :, 1] >= 252) & (rgb_full[:, :, 2] >= 252), axis=1)
+        non_pad_cols = np.where(~col_pad)[0]
+        non_pad_rows = np.where(~row_pad)[0]
+        x0 = int(non_pad_cols[0]) if len(non_pad_cols) else 0
+        x1 = int(non_pad_cols[-1]) + 1 if len(non_pad_cols) else fw
+        y0 = int(non_pad_rows[0]) if len(non_pad_rows) else 0
+        y1 = int(non_pad_rows[-1]) + 1 if len(non_pad_rows) else fh
+
+        # Only unwrap padding if active content rect is substantial (>= 120px) and had clear padding strips
+        has_padding_strip = (x0 > 12 or (fw - x1) > 12 or y0 > 12 or (fh - y1) > 12) and (x1 - x0 >= 120 and y1 - y0 >= 120)
+        if has_padding_strip:
+            rgb = rgb_full[y0:y1, x0:x1]
+            offset_y, offset_x = y0, x0
+        else:
+            rgb = rgb_full
+            offset_y, offset_x = 0, 0
+
+        h, w = rgb.shape[:2]
+        gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
         cw, ch = max(4, int(w * 0.05)), max(4, int(h * 0.05))
         corners = [rgb[:ch, :cw], rgb[:ch, -cw:], rgb[-ch:, :cw], rgb[-ch:, -cw:]]
         corner_means = [np.mean(c, axis=(0, 1)) for c in corners]
         corner_stds = [float(np.std(c)) for c in corners]
-        if all(float(np.mean(m)) >= 232.0 for m in corner_means) and all(s <= 20.0 for s in corner_stds):
-            fg_mask = _extract_studio_foreground_mask(rgb, white_thresh=243) > 0
-        else:
-            # Estimate studio/complex border background color from outer 4% margins
-            margin = np.concatenate([
-                rgb[:max(2, int(h * 0.04)), :, :].reshape(-1, 3),
-                rgb[:, :max(2, int(w * 0.04)), :].reshape(-1, 3),
-                rgb[:, -max(2, int(w * 0.04)):, :].reshape(-1, 3),
-            ], axis=0)
-            bg_med = np.median(margin, axis=0)
-            bg_std = float(np.mean(np.std(margin, axis=0)))
-            if bg_std < 35.0 and float(np.mean(bg_med)) >= 80.0:
-                diff = np.linalg.norm(rgb.astype(np.float32) - bg_med.astype(np.float32), axis=2)
-                cand_mask = diff > 24.0
-                if int(np.sum(cand_mask)) >= int(0.12 * w * h):
-                    fg_mask = cand_mask
-                else:
-                    fg_mask = gray < 245
-            else:
-                # Dark solid canvas or patterned background: exclude pure white canvas margins
-                fg_mask = gray < 245
 
+        if all(float(np.mean(m)) >= 242.0 for m in corner_means) and all(s <= 18.0 for s in corner_stds):
+            inner_mask = _extract_studio_foreground_mask(rgb, white_thresh=243) > 0
+        else:
+            # Prefer clean low-variance corners (wall corners) so sleeves/jeans touching one edge don't corrupt bg_med
+            clean_corner_idxs = [
+                i for i, (m, s) in enumerate(zip(corner_means, corner_stds))
+                if s <= 22.0 and float(np.mean(m)) >= 95.0
+            ]
+            if clean_corner_idxs:
+                wall_pixels = np.concatenate([corners[i].reshape(-1, 3) for i in clean_corner_idxs], axis=0)
+                bg_med = np.median(wall_pixels, axis=0)
+                diff = np.linalg.norm(rgb.astype(np.float32) - bg_med.astype(np.float32), axis=2)
+                bg_like = (diff <= 32.0).astype(np.uint8)
+                _, lbls = cv2.connectedComponents(bg_like, connectivity=4)
+                b_lbls = np.unique(np.concatenate([lbls[0, :], lbls[-1, :], lbls[:, 0], lbls[:, -1]]))
+                b_lbls = b_lbls[b_lbls > 0]
+                ext_wall = np.isin(lbls, b_lbls)
+                cand_mask = ~ext_wall
+                if int(np.sum(cand_mask)) >= int(0.08 * w * h):
+                    inner_mask = cand_mask
+                else:
+                    inner_mask = diff > 24.0
+            else:
+                # Complex background fallback: estimate border median from top/side outer 4% margins
+                margin = np.concatenate([
+                    rgb[:max(2, int(h * 0.04)), :, :].reshape(-1, 3),
+                    rgb[:, :max(2, int(w * 0.04)), :].reshape(-1, 3),
+                    rgb[:, -max(2, int(w * 0.04)):, :].reshape(-1, 3),
+                ], axis=0)
+                bg_med = np.median(margin, axis=0)
+                bg_std = float(np.mean(np.std(margin, axis=0)))
+                if bg_std < 38.0 and float(np.mean(bg_med)) >= 80.0:
+                    diff = np.linalg.norm(rgb.astype(np.float32) - bg_med.astype(np.float32), axis=2)
+                    bg_like = (diff <= 28.0).astype(np.uint8)
+                    _, lbls = cv2.connectedComponents(bg_like, connectivity=4)
+                    b_lbls = np.unique(np.concatenate([lbls[0, :], lbls[-1, :], lbls[:, 0], lbls[:, -1]]))
+                    b_lbls = b_lbls[b_lbls > 0]
+                    cand_mask = ~np.isin(lbls, b_lbls)
+                    inner_mask = cand_mask if int(np.sum(cand_mask)) >= int(0.08 * w * h) else (diff > 24.0)
+                else:
+                    inner_mask = gray < 245
+
+        if has_padding_strip:
+            fg_mask = np.zeros((fh, fw), dtype=bool)
+            fg_mask[offset_y:offset_y + h, offset_x:offset_x + w] = inner_mask
+        else:
+            fg_mask = inner_mask
+
+    rgb = rgb_full
+    h, w = fh, fw
+    gray_full = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
     if int(np.sum(fg_mask)) < 200:
-        fg_mask = gray < 245
+        fg_mask = gray_full < 245
         if int(np.sum(fg_mask)) < 200:
             fg_mask = np.ones((h, w), dtype=bool)
 

@@ -39,16 +39,19 @@ def main() -> None:
         # Add our key real Phase 2.2 photos (`jjjj.jpg` checked shirt, `wwwwwwwwwww.jpg` kurta pajama,
         # `a.jfif` 3-pc salwar suit, `Forest green jacket...` unrelated separates) as permanent cases if not already added
         target_real_files = [
-            ("input/jjjj.jpg", "Real Checked Plaid Shirt (Case 6 Ref)", "upper_clothes", False),
-            ("input/wwwwwwwwwww.jpg", "Real Male 2-Pc Kurta Pajama Set (Case 5 Ref)", "all", False),
-            ("input/a.jfif", "Real 3-Pc Salwar Suit with Dupatta (Case 4 Ref)", "all", False),
-            ("samples/Forest green jacket, baggy indigo carpenter jeans.png", "Real Unrelated Jacket & Carpenter Jeans (Case 12 Ref)", "all", False),
+            ("input/jjjj.jpg", "jjjj", "upper_clothes", False),
+            ("input/wwwwwwwwwww.jpg", "wwwwwwwwwww", "all", False),
+            ("input/a.jfif", "a", "all", False),
+            ("samples/Forest green jacket, baggy indigo carpenter jeans.png", "Forest green jacket, baggy indigo carpenter jeans", "all", False),
         ]
-        existing_titles = {item["case"]["title"] for item in st["items"]}
+        existing_by_title = {item["case"]["title"]: item["case"]["case_id"] for item in st["items"]}
         added_ids: list[str] = []
         for rel_path, title, t_cat, pri in target_real_files:
+            if title in existing_by_title:
+                added_ids.append(existing_by_title[title])
+                continue
             p = Path(rel_path)
-            if p.exists() and title not in existing_titles:
+            if p.exists():
                 up = client.post(
                     f"{base}/api/test-lab/cases/upload",
                     files=[("files", (p.name, p.read_bytes(), "image/png" if p.suffix == ".png" else "image/jpeg"))],
@@ -56,7 +59,6 @@ def main() -> None:
                 )
                 up.raise_for_status()
                 cid = up.json()["added"][0]["case_id"]
-                # Rename/update dataset title via state? Wait upload uses filename; track cid for selection!
                 added_ids.append(cid)
 
         # 3. Execute Priority 5 Critical Gate LIVE against RunPod GPU + Route A
@@ -124,6 +126,26 @@ def main() -> None:
             er.raise_for_status()
             Path(out_name).write_bytes(er.content)
             print("EXPORT_OK:", ep, len(er.content), "bytes")
+
+        # 7. Probe actual Web UI API endpoint /api/background-removal on real photo input/bvv.jfif (Black Embroidered Suit)
+        bvv_path = Path("input/bvv.jfif")
+        if bvv_path.exists():
+            api_r = client.post(
+                f"{base}/api/background-removal",
+                files={"file": ("bvv.jfif", bvv_path.read_bytes(), "image/jpeg")},
+                data={"target_garment": "all"},
+            )
+            api_r.raise_for_status()
+            ap = api_r.json()
+            print(
+                "WEB_UI_API_OK:",
+                ap.get("processing_route"),
+                "items=", len(ap.get("garments", [])),
+                "outfit=", (ap.get("outfit_group") or {}).get("outfit_category"),
+                "g0_runpod=", (ap.get("garments") or [{}])[0].get("runpod_job_id"),
+                "g0_tier=", ((ap.get("garments") or [{}])[0].get("validation_metrics") or {}).get("quality_tier"),
+                "g0_dE=", ((ap.get("garments") or [{}])[0].get("validation_metrics") or {}).get("delta_e"),
+            )
 
 
 if __name__ == "__main__":
