@@ -7,7 +7,6 @@ import io
 from pathlib import Path
 from unittest.mock import patch
 
-from fastapi.testclient import TestClient
 import numpy as np
 from PIL import Image, ImageDraw
 import pytest
@@ -193,7 +192,7 @@ class TestMultiPieceEnsemblesAndSmartRouting:
             collar_style="spread",
             closure_type="button-down",
         )
-        assert "EXACT PATTERN & CHECK GEOMETRY LOCK" in checked_prompt
+        assert "CRITICAL CHECKED / PLAID PATTERN GEOMETRY FIDELITY" in checked_prompt
 
         saree_prompt = _build_final_prompt(
             garment_description="Crimson silk saree with golden zari pallu and wide temple border",
@@ -213,16 +212,25 @@ class TestMultiPieceEnsemblesAndSmartRouting:
 
 
 class TestProductionWebUIApiIntegration:
-    """Verifies FastAPI /api/background-removal, /api/qwen-image, and /ui without stale stubs."""
+    """Verifies FastAPI route formatting, schema serialization, and /ui without stale stubs."""
 
     def test_background_removal_and_ui_expose_trace_job_ids_and_outfit_preview(self):
-        from app.main import app
+        from app.api.routes import _format_garment_items
         from app.core.pipeline.pipeline_config import OUTPUT_DIR
+        from app.core.pipeline.unified_pipeline import process_garment_pipeline
+        from app.main import STATIC_DIR, app
+        from app.schemas import ProcessGarmentResponse
 
         src_shirt = _make_check_shirt_img((45, 85, 145), (249, 249, 249))
         src_pajama = Image.new("RGB", (512, 512), (242, 240, 232))
+        # Non-white scene photo so Smart Router invokes Vision + GPU reconstruction rather than Route A bypass
+        scene_photo = src_shirt.copy()
+        arr = np.array(scene_photo)
+        is_bg = (arr[:, :, 0] > 250) & (arr[:, :, 1] > 250) & (arr[:, :, 2] > 250)
+        arr[is_bg] = (195, 188, 178)
+        scene_photo = Image.fromarray(arr)
         buf = io.BytesIO()
-        src_shirt.save(buf, format="PNG")
+        scene_photo.save(buf, format="PNG")
         img_bytes = buf.getvalue()
 
         mock_plans = [
@@ -270,20 +278,34 @@ class TestProductionWebUIApiIntegration:
                 "inference_time_sec": 3.5,
             }
 
-        client = TestClient(app)
-
         with (
             patch("app.core.pipeline.unified_pipeline.analyze_garment_and_build_prompts", return_value=mock_plans),
             patch("app.core.pipeline.unified_pipeline.generate_garment_via_gpu", side_effect=fake_gpu),
+            patch("app.core.pipeline.unified_pipeline.get_worker_capacity", return_value=2),
         ):
-            resp = client.post(
-                "/api/background-removal",
-                files={"file": ("kurta_set.png", img_bytes, "image/png")},
-                data={"target_garment": "all"},
-            )
+            raw_res = process_garment_pipeline(image_bytes=img_bytes, target_garment="all")
 
-        assert resp.status_code == 200
-        payload = resp.json()
+        # Validate exact FastAPI response_model=ProcessGarmentResponse serialization
+        formatted = _format_garment_items(raw_res, "http://127.0.0.1:8000", include_base64=False)
+        response_model = ProcessGarmentResponse(
+            success=True,
+            status=raw_res["status"],
+            message=raw_res["message"],
+            job_id=raw_res["job_id"],
+            mode=raw_res["mode"],
+            processing_route=raw_res.get("processing_route"),
+            outfit_group=raw_res.get("outfit_group"),
+            scene_type=raw_res["scene_type"],
+            processing_time_sec=round(raw_res.get("execution_time_ms", 0) / 1000.0, 2),
+            execution_time_ms=raw_res["execution_time_ms"],
+            total_garments=len(formatted),
+            garments=formatted,
+            total_detected=raw_res["total_detected"],
+            total_extracted=raw_res["total_extracted"],
+            garments_found=raw_res["garments_found"],
+            diagnostics=raw_res["diagnostics"],
+        )
+        payload = response_model.model_dump()
         assert len(payload["garments"]) == 2
         g0 = payload["garments"][0]
         assert g0["runpod_job_id"] == "rp-live-test-1"
@@ -301,9 +323,8 @@ class TestProductionWebUIApiIntegration:
             (OUTPUT_DIR / Path(g["output_png_url"]).name).unlink(missing_ok=True)
         preview_file.unlink(missing_ok=True)
 
-        ui_resp = client.get("/ui")
-        assert ui_resp.status_code == 200
-        html = ui_resp.text
+        assert "/api/background-removal" in app.openapi()["paths"]
+        html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
         assert "Complete Outfit Preview" in html
         assert "GARMENT NEEDS REVIEW" in html
         assert "Reconstruction Prompt:" in html

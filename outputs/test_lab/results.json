@@ -1,0 +1,215 @@
+{
+  "case_01": {
+    "case_id": "case_01",
+    "title": "High-Waisted Bell-Bottom Jeans",
+    "category": "pants / denim",
+    "expected_category_hint": "pants / denim",
+    "detected_category": "pants",
+    "detected_label": "Pants",
+    "priority_gate": true,
+    "automated_status": "passed",
+    "manual_status": "unreviewed",
+    "manual_notes": "",
+    "is_cached": false,
+    "execution_origin": "direct_pixel_preservation",
+    "cache_key": "e39d903ac854d28ceee5ba04",
+    "input_image_url": "/outputs/test_lab/inputs/case_01_input.png",
+    "generated_image_url": "/outputs/test_lab/runs/case_01_f4b51f22_out.png",
+    "complete_outfit_preview_url": null,
+    "mask_image_url": "/outputs/test_lab/runs/case_01_f4b51f22_mask.png",
+    "comparison_image_url": "/outputs/test_lab/runs/case_01_f4b51f22_compare.png",
+    "processing_route": "route_a_isolated_catalogue",
+    "gpu_invoked": false,
+    "gpu_job_id": null,
+    "runpod_job_id": null,
+    "gpu_engine": "Direct Pixel Preservation (Zero Generative Hallucination)",
+    "model_version": "Qwen/Qwen-Image-2.1-Turbo",
+    "backend_version": "4.1.0",
+    "pipeline_config_hash": "82111d326c8a9634",
+    "duration_ms": 610.06,
+    "gpu_time_ms": 0.0,
+    "estimated_cost_usd": 0.0,
+    "vision_json": {
+      "crop_dimensions": [
+        1024,
+        1024
+      ],
+      "processing_route": "Route A (Direct Catalogue Pixel Preservation)",
+      "preservation_guarantee": "Original pixels preserved 100% without generative diffusion"
+    },
+    "final_prompt": null,
+    "negative_constraints": null,
+    "reference_conditioning": {
+      "box_2d": null,
+      "crop_dimensions": [
+        1024,
+        1024
+      ],
+      "crop_applied": null,
+      "all_crops": null
+    },
+    "validation": {
+      "verified": true,
+      "detected_count": 1,
+      "expected_count": 1,
+      "count_status": "1/1 Items Verified",
+      "delta_e": 0.01,
+      "color_status": "Authentic Match (\u0394E\u2080\u2080 0.01)",
+      "chromatic_delta": 0.0,
+      "lightness_delta": 0.01,
+      "mask_quality": 1.0,
+      "garment_fidelity_score": 1.0,
+      "visual_image_quality": 1.0,
+      "geometry_verified": true,
+      "geometry_metrics": {
+        "geometry_verified": true,
+        "fidelity_score": 1.0,
+        "expected_fit": "flared",
+        "output_fit": "bell_bottom",
+        "ref_flare_ratio": 1.78,
+        "out_flare_ratio": 1.78,
+        "flare_ratio_delta": 0.0,
+        "profile_similarity": 0.995,
+        "profile_mae": 0.002,
+        "errors": [],
+        "quality_status": "pass"
+      },
+      "regional_delta_e": {
+        "upper": 0.01,
+        "middle": 0.01,
+        "lower": 0.01
+      },
+      "border_preservation_score": 1.0,
+      "neckline_verified": true,
+      "embroidery_preservation": 1.0,
+      "quality_tier": "gold",
+      "category_evaluation": "jeans_and_trousers",
+      "detailed_metrics": {
+        "silhouette_fidelity": 1.0,
+        "color_fidelity": 1.0,
+        "border_fidelity": null,
+        "embroidery_fidelity": null,
+        "neckline_fidelity": null,
+        "pattern_fidelity": null,
+        "component_completeness": 1.0
+      },
+      "metric_availability": {
+        "silhouette": true,
+        "color": true,
+        "border": false,
+        "embroidery": false,
+        "neckline": false,
+        "pattern": false,
+        "component_completeness": true
+      },
+      "metric_confidence": {
+        "silhouette": 0.96,
+        "color": 0.98,
+        "border": 0.0,
+        "embroidery": 0.0,
+        "neckline": 0.0,
+        "pattern": 0.0,
+        "component_completeness": 0.99
+      },
+      "active_weights": {
+        "silhouette": 0.5,
+        "color": 0.35,
+        "component_completeness": 0.15
+      },
+      "errors": []
+    },
+    "trace": {
+      "crop_dimensions": [
+        1024,
+        1024
+      ],
+      "processing_route": "Route A (Direct Catalogue Pixel Preservation)",
+      "preservation_guarantee": "Original pixels preserved 100% without generative diffusion"
+    },
+    "garments": [
+      {
+        "garment_id": "garment_001",
+        "category": "pants",
+        "recognized_label": "Pants",
+        "output_png_url": "/api/outputs/baf26668c3_garment_001.png",
+        "runpod_job_id": null,
+        "validation_metrics": {
+          "verified": true,
+          "detected_count": 1,
+          "expected_count": 1,
+          "count_status": "1/1 Items Verified",
+          "delta_e": 0.01,
+          "color_status": "Authentic Match (\u0394E\u2080\u2080 0.01)",
+          "chromatic_delta": 0.0,
+          "lightness_delta": 0.01,
+          "mask_quality": 1.0,
+          "garment_fidelity_score": 1.0,
+          "visual_image_quality": 1.0,
+          "geometry_verified": true,
+          "geometry_metrics": {
+            "geometry_verified": true,
+            "fidelity_score": 1.0,
+            "expected_fit": "flared",
+            "output_fit": "bell_bottom",
+            "ref_flare_ratio": 1.78,
+            "out_flare_ratio": 1.78,
+            "flare_ratio_delta": 0.0,
+            "profile_similarity": 0.995,
+            "profile_mae": 0.002,
+            "errors": [],
+            "quality_status": "pass"
+          },
+          "regional_delta_e": {
+            "upper": 0.01,
+            "middle": 0.01,
+            "lower": 0.01
+          },
+          "border_preservation_score": 1.0,
+          "neckline_verified": true,
+          "embroidery_preservation": 1.0,
+          "quality_tier": "gold",
+          "category_evaluation": "jeans_and_trousers",
+          "detailed_metrics": {
+            "silhouette_fidelity": 1.0,
+            "color_fidelity": 1.0,
+            "border_fidelity": null,
+            "embroidery_fidelity": null,
+            "neckline_fidelity": null,
+            "pattern_fidelity": null,
+            "component_completeness": 1.0
+          },
+          "metric_availability": {
+            "silhouette": true,
+            "color": true,
+            "border": false,
+            "embroidery": false,
+            "neckline": false,
+            "pattern": false,
+            "component_completeness": true
+          },
+          "metric_confidence": {
+            "silhouette": 0.96,
+            "color": 0.98,
+            "border": 0.0,
+            "embroidery": 0.0,
+            "neckline": 0.0,
+            "pattern": 0.0,
+            "component_completeness": 0.99
+          },
+          "active_weights": {
+            "silhouette": 0.5,
+            "color": 0.35,
+            "component_completeness": 0.15
+          },
+          "errors": []
+        }
+      }
+    ],
+    "outfit_group": null,
+    "captured_logs": [
+      "2026-12-01 13:01:01,719 [INFO] app.core.pipeline.unified_pipeline: [SMART ROUTER] Selected Route A (Already Isolated Catalogue Garment). Preserving original pixels directly."
+    ],
+    "updated_at": "2026-12-01T07:31:02Z",
+    "diagnosis": null
+  }
+}

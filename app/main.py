@@ -32,6 +32,7 @@ from starlette.concurrency import run_in_threadpool
 from app.api.avatar import avatar_router
 from app.api.reconstruction import reconstruction_router
 from app.api.routes import router as api_router
+from app.api.test_lab import test_lab_router
 from app.api.virtual_tryon import virtual_tryon_router
 from app.core.flow_b import check_gpu_worker_health
 from app.schemas import HealthResponse
@@ -89,6 +90,7 @@ app.include_router(api_router, prefix="/api")
 app.include_router(reconstruction_router, prefix="/api")
 app.include_router(virtual_tryon_router, prefix="/api")
 app.include_router(avatar_router, prefix="/api")
+app.include_router(test_lab_router, prefix="/api")
 
 app.mount("/outputs", StaticFiles(directory=str(OUTPUTS_DIR)), name="outputs")
 
@@ -124,6 +126,15 @@ async def ui_redirect():
     if index_html.exists():
         return HTMLResponse(content=index_html.read_text(encoding="utf-8"))
     return HTMLResponse("<h1>Arangtik Garment AI</h1><p>UI file not found.</p>")
+
+
+@app.get("/test-lab", response_class=HTMLResponse)
+async def test_lab_ui():
+    """Developer-only Automated Production Testing & Visual Debugging Dashboard."""
+    lab_html = STATIC_DIR / "test_lab.html"
+    if lab_html.exists():
+        return HTMLResponse(content=lab_html.read_text(encoding="utf-8"))
+    return HTMLResponse("<h1>Test Lab UI not found</h1><p>Expected app/static/test_lab.html</p>")
 
 
 @app.get("/health", response_model=HealthResponse)
