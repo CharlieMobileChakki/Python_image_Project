@@ -25,6 +25,7 @@ from app.core.flow_b.tryon_stylist import (
     _dynamic_missing_garment,
     analyze_wardrobe_and_plan_tryon,
     build_qwen_tryon_prompt,
+    plan_outfit_pose,
 )
 from app.core.image_processing import image_to_base64_data_uri, load_image_bytes
 from app.core.pipeline.pipeline_config import OUTPUT_DIR
@@ -326,6 +327,13 @@ def process_virtual_tryon_pipeline(
 
         comp_top = str(combo.get("complement_top") or "").strip()
         comp_bottom = str(combo.get("complement_bottom") or "").strip()
+        pose_plan = plan_outfit_pose(
+            selected_g_meta, selected_a_meta,
+            avatar_gender=plan.get("avatar_gender", "unknown"),
+            occasion=combo.get("occasion") or occasion,
+            pose_preference=pose_preference,
+            pose_variant=combo_idx,
+        )
         prompt_text, total_refs = build_qwen_tryon_prompt(
             avatar_summary=plan["avatar_summary"],
             selected_garments=selected_g_meta,
@@ -340,6 +348,7 @@ def process_virtual_tryon_pipeline(
             photography_style=photography_style,
             pose_preference=pose_preference,
             pose_variant=combo_idx,
+            pose_direction=pose_plan["direction"],
         )
         condition_images: list[Image.Image] = (
             [identity_avatar_img]
@@ -456,6 +465,7 @@ def process_virtual_tryon_pipeline(
             "gpu_name": gpu_meta.get("gpu_name", "Remote GPU"),
             "photography_style": photography_style,
             "pose_preference": pose_preference,
+            "pose_plan": pose_plan,
         }
 
     workers = max(1, min(len(combos), get_worker_capacity()))

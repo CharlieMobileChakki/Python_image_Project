@@ -38,6 +38,13 @@ custom-prompt and direct catalogue requests, and requires OPENAI_API_KEY.
 
 ## GPU Worker Deployment
 
+Try-On plans each look's pose with an additional OpenAI request using the existing
+Vision-derived garment and accessory descriptions. Explicit pose preferences guide
+the planner; Auto lets it choose. Each combination exposes `pose_plan` with its
+direction, source and optional rationale. Missing configuration, invalid responses
+or planner failures use the existing deterministic pose fallback. This adds request
+latency and API cost per look; identity and garment fidelity still require visual QA.
+
 Virtual Try-On defaults to native 1024x1344 generation with a face-reference canvas
 of up to 896x896 pixels. The worker preserves the first reference at up to 896 pixels
 even with multiple garment references. Restart the API and redeploy the GPU worker

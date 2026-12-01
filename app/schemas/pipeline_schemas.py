@@ -110,6 +110,7 @@ class TryOnCombination(BaseModel):
     gpu_name: str | None = None
     photography_style: str | None = None
     pose_preference: str | None = None
+    pose_plan: dict[str, str] | None = None
 
 
 class VirtualTryOnResponse(BaseModel):
