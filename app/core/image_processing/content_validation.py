@@ -31,6 +31,15 @@ def validate_image_subject(image_bytes: bytes, expected: str = "product") -> Non
         "Do not invent a product from a category hint. Use uncertain if too blurred or ambiguous. "
         "Also return face_visible as a boolean indicating an identifiable human face (photo or illustrated portrait). "
         "A clothed portrait may be garment with face_visible true."
+        " Before assigning a category, inspect physical construction, not just color or circular shape. "
+        "Return excluded_subject as a boolean: true for loose wrist threads, ritual strings, frayed yarn "
+        "or unrelated objects even if they could be mistaken for a bracelet. "
+        "Return product_evidence as a short description of directly visible manufactured garment or "
+        "ornament construction, and confidence as a number from 0 to 1. "
+        "For jewelry/accessories wrapped around a wrist, require visible designed product construction "
+        "such as a shaped band, finished braid, clasp, beads or a watch case. Plain wound strands with "
+        "loose/frayed ends are excluded. Red/yellow color alone is neither proof of jewelry nor exclusion. "
+        "Never infer gold, gemstones, rigid bangle construction or clasps when they are not visible."
     )
     try:
         with httpx.Client(timeout=35.0) as client:
@@ -40,7 +49,7 @@ def validate_image_subject(image_bytes: bytes, expected: str = "product") -> Non
                 json={
                     "model": os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini"),
                     "temperature": 0,
-                    "max_tokens": 150,
+                    "max_tokens": 300,
                     "response_format": {"type": "json_object"},
                     "messages": [
                         {"role": "system", "content": instruction},
@@ -57,13 +66,25 @@ def validate_image_subject(image_bytes: bytes, expected: str = "product") -> Non
                 "garment", "jewelry", "accessory", "portrait", "unsupported", "uncertain"
             } or not isinstance(result.get("face_visible"), bool):
                 raise ValueError("Invalid recognition response")
+            if not isinstance(result.get("excluded_subject"), bool):
+                raise ValueError("Missing exclusion decision")
+            confidence = result.get("confidence")
+            if isinstance(confidence, bool) or not isinstance(confidence, (int, float)) or not 0 <= confidence <= 1:
+                raise ValueError("Invalid recognition confidence")
+            if not isinstance(result.get("product_evidence"), str):
+                raise ValueError("Missing product evidence")
     except Exception as exc:
         raise HTTPException(503, "Image recognition could not be completed. Please retry; no image was generated.") from exc
     if expected == "portrait":
         accepted = result["face_visible"]
         message = "No clear face detected. Please upload a clear portrait or selfie."
     else:
-        accepted = result["subject"] in {"garment", "jewelry", "accessory"}
+        accepted = (
+            result["subject"] in {"garment", "jewelry", "accessory"}
+            and not result["excluded_subject"]
+            and confidence >= 0.85
+            and bool(result["product_evidence"].strip())
+        )
         message = "No supported clothing, jewelry or fashion accessory detected. Please upload a clear product photo."
     if not accepted:
         raise HTTPException(422, message)
