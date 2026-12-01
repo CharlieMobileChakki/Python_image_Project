@@ -1699,8 +1699,11 @@ def _build_final_prompt(
             primary_cues = f"{cat} {label_clean.lower()} {fit_norm} {sil_norm}"
             pe_dict = pattern_and_embroidery if isinstance(pattern_and_embroidery, dict) else {}
             pe_regions = pe_dict.get("regions", {}) if isinstance(pe_dict.get("regions"), dict) else {}
+            _raw_bb = str(pe_regions.get("bottom_border") or "").strip()
+            if _raw_bb.lower() in ("none", "null", "n/a", "nil", "plain", "zero", "absent", "no border"):
+                _raw_bb = ""
             hem_border_desc = (
-                pe_regions.get("bottom_border")
+                _raw_bb
                 or (hem_style if hem_style and any(k in hem_style.lower() for k in ("embroid", "zari", "border", "lace", "scallop", "gota")) else None)
             )
             has_bottom_emb = (
@@ -1764,9 +1767,10 @@ def _build_final_prompt(
                 hem_summary_txt = "with exact observed bottom-hem embroidery/border preserved identically"
             else:
                 hem_emb_clause = (
-                    "Preserve the clean, solid, unembellished bottom ankle hems matching the reference photo without adding any invented embroidery or trim."
+                    "Inspect both bottom ankle hems directly in the reference photo: if decorative floral embroidery, zari border, or trim appears near the cuffs, "
+                    "faithfully reconstruct that exact border height and motif; if the cuffs are genuinely plain and solid in the reference photo, keep them clean and plain."
                 )
-                hem_summary_txt = "clean seamless hem finish"
+                hem_summary_txt = "preserving any visible bottom-hem embroidery/border identically (or clean seamless hem finish if plain)"
 
             isolation_header = (
                 "Generate an empty 3D ghost-mannequin e-commerce studio catalog product photograph (Myntra / FabIndia / Ajio Fashion hero shot) showing EXCLUSIVELY the standalone "

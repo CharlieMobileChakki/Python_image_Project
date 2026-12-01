@@ -163,25 +163,48 @@ def _extract_source_garment_mask(source_image: Image.Image) -> np.ndarray:
         if all(float(np.mean(m)) >= 242.0 for m in corner_means) and all(s <= 18.0 for s in corner_stds):
             inner_mask = _extract_studio_foreground_mask(rgb, white_thresh=243) > 0
         else:
-            # Prefer clean low-variance corners (wall corners) so sleeves/jeans touching one edge don't corrupt bg_med
-            clean_corner_idxs = [
-                i for i, (m, s) in enumerate(zip(corner_means, corner_stds))
-                if s <= 22.0 and float(np.mean(m)) >= 95.0
+            # Collect clean low-variance edge patches (4 corners + mid-left/mid-right outer strips)
+            # so multi-tone studio walls, stairs, floors, and outer props touching the frame are stripped cleanly.
+            mw = max(4, int(w * 0.05))
+            mh = max(4, int(h * 0.12))
+            y_mid0, y_mid1 = max(0, h // 2 - mh // 2), min(h, h // 2 + mh // 2)
+            edge_patches = list(corners) + [rgb[y_mid0:y_mid1, :mw], rgb[y_mid0:y_mid1, -mw:]]
+            clean_patches = [
+                p for p in edge_patches
+                if p.size > 0 and float(np.std(p)) <= 26.0 and float(np.mean(p)) >= 85.0
             ]
-            if clean_corner_idxs:
-                wall_pixels = np.concatenate([corners[i].reshape(-1, 3) for i in clean_corner_idxs], axis=0)
-                bg_med = np.median(wall_pixels, axis=0)
-                diff = np.linalg.norm(rgb.astype(np.float32) - bg_med.astype(np.float32), axis=2)
-                bg_like = (diff <= 32.0).astype(np.uint8)
-                _, lbls = cv2.connectedComponents(bg_like, connectivity=4)
-                b_lbls = np.unique(np.concatenate([lbls[0, :], lbls[-1, :], lbls[:, 0], lbls[:, -1]]))
-                b_lbls = b_lbls[b_lbls > 0]
-                ext_wall = np.isin(lbls, b_lbls)
+            if clean_patches:
+                ext_wall = np.zeros((h, w), dtype=bool)
+                rgb_f = rgb.astype(np.float32)
+                for p in clean_patches:
+                    bg_med = np.median(p.reshape(-1, 3), axis=0).astype(np.float32)
+                    diff = np.linalg.norm(rgb_f - bg_med, axis=2)
+                    bg_like = (diff <= 34.0).astype(np.uint8)
+                    _, lbls = cv2.connectedComponents(bg_like, connectivity=4)
+                    b_lbls = np.unique(np.concatenate([lbls[0, :], lbls[-1, :], lbls[:, 0], lbls[:, -1]]))
+                    b_lbls = b_lbls[b_lbls > 0]
+                    ext_wall |= np.isin(lbls, b_lbls)
                 cand_mask = ~ext_wall
+                # Drop small disconnected background props on the far left/right outside the central subject corridor
+                n_cc, cc_lbls, cc_stats, _ = cv2.connectedComponentsWithStats(cand_mask.astype(np.uint8), connectivity=8)
+                if n_cc > 2:
+                    max_area = int(np.max(cc_stats[1:, cv2.CC_STAT_AREA]))
+                    kept = np.zeros((h, w), dtype=bool)
+                    cx0, cx1 = int(w * 0.25), int(w * 0.75)
+                    for cid in range(1, n_cc):
+                        x_c = int(cc_stats[cid, cv2.CC_STAT_LEFT])
+                        w_c = int(cc_stats[cid, cv2.CC_STAT_WIDTH])
+                        area_c = int(cc_stats[cid, cv2.CC_STAT_AREA])
+                        overlaps_center = (x_c + w_c) >= cx0 and x_c <= cx1
+                        if overlaps_center or area_c >= int(0.35 * max_area):
+                            kept |= (cc_lbls == cid)
+                    if int(np.sum(kept)) >= int(0.08 * w * h):
+                        cand_mask = kept
                 if int(np.sum(cand_mask)) >= int(0.08 * w * h):
                     inner_mask = cand_mask
                 else:
-                    inner_mask = diff > 24.0
+                    primary_med = np.median(clean_patches[0].reshape(-1, 3), axis=0).astype(np.float32)
+                    inner_mask = np.linalg.norm(rgb_f - primary_med, axis=2) > 24.0
             else:
                 # Complex background fallback: estimate border median from top/side outer 4% margins
                 margin = np.concatenate([
