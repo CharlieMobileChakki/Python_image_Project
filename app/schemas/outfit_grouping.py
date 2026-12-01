@@ -141,9 +141,9 @@ def create_parent_outfit_from_items(
         k in lbl for lbl in labels for k in ("kurta", "kurti", "anarkali", "kameez")
     )
     has_ethnic_or_bottom = any(
-        any(k in c for k in ("pant", "salwar", "churidar", "palazzo", "trouser", "bottom", "pajama", "pyjama"))
+        any(k in c for k in ("pant", "salwar", "churidar", "palazzo", "sharara", "gharara", "trouser", "bottom", "pajama", "pyjama"))
         for c in cats
-    ) or any(any(k in lbl for k in ("salwar", "churidar", "palazzo", "pajama", "pyjama")) for lbl in labels)
+    ) or any(any(k in lbl for k in ("salwar", "churidar", "palazzo", "sharara", "gharara", "pajama", "pyjama")) for lbl in labels)
     has_dupatta = any("dupatta" in c for c in cats) or any("dupatta" in lbl for lbl in labels)
 
     is_male_kurta_pajama = (
