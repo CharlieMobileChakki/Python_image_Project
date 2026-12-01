@@ -92,6 +92,9 @@ Return STRICTLY valid JSON:
   "has_logo": false,
   "logo_and_graphics": "...",
   "stitching_and_hardware": "...",
+  "garment_length": "unknown",
+  "included_components": [],
+  "drape_details": "",
   "patterns_and_design": "..."
 }"""
 
@@ -701,7 +704,9 @@ def _analyze_garment_single(
                 f"[GARMENT_{idx}] (caller role_hint={hint}). Analyze ONLY this garment in extreme pixel detail: "
                 "1. EXACT TEXTURE & WEAVE (denim twill, single jersey knit, piqué, poplin, linen, silk, ribbing). "
                 "2. LOGO / BRAND MARK AUDIT: Does it have ANY logo/crest/graphic, or is it 100% PLAIN and UNBRANDED? "
-                "3. Collar, buttons, stitching, and colors.",
+                "3. Collar, buttons, stitching, and colors. "
+                "4. REQUIRED garment_length, included_components and drape_details: inspect hem proportions "
+                "and any included dupatta explicitly. Do not omit these JSON fields.",
                 g_entry["image"],
                 max_edge=1024,
             ),
@@ -728,7 +733,32 @@ def _analyze_garment_single(
         if fabric_tex and fabric_tex.lower() not in patterns.lower():
             patterns = f"{patterns}. Fabric: {fabric_tex}".strip(". ")
 
-        garment_length = str(parsed.get("garment_length") or "unknown").strip()
+        garment_length = str(parsed.get("garment_length") or "unknown").strip().lower().replace("-", "_").replace(" ", "_")
+        valid_lengths = {"floor_length", "ankle_length", "calf_length", "knee_length", "short", "unknown"}
+        if garment_length not in valid_lengths:
+            garment_length = "unknown"
+        if _normalize_role(parsed.get("role"), fallback["role"]) == "full_outfit" and garment_length == "unknown":
+            try:
+                construction = _call_openai_json(
+                    "Inspect ONLY clothing construction in the reference. Return JSON: garment_length "
+                    "(floor_length, ankle_length, calf_length, knee_length, short, unknown), length_evidence "
+                    "(visible evidence, not a category stereotype), included_components (list of visible clothing pieces), "
+                    "drape_details (description or empty). Compare bodice, waist-to-hem proportions and any visible "
+                    "body or ground landmarks. For isolated clothing, do not treat canvas whitespace as exposed legs. "
+                    "Do not assume all Anarkali dresses are knee-length or all gowns are floor-length. "
+                    "If length cannot be established, return unknown rather than guess.",
+                    _vision_message_for_image("Recheck hem length and included drape; the first analysis did not establish length.", g_entry["image"], max_edge=1024),
+                    api_key, model_name, base_url, max_tokens=450,
+                )
+                measured_length = str(construction.get("garment_length") or "unknown").strip().lower().replace("-", "_").replace(" ", "_")
+                evidence = construction.get("length_evidence")
+                if measured_length in valid_lengths and isinstance(evidence, str) and evidence.strip():
+                    garment_length = measured_length
+                for field in ("included_components", "drape_details"):
+                    if construction.get(field):
+                        parsed[field] = construction[field]
+            except Exception as exc:
+                logger.warning("Garment length recheck failed (%s); retaining unknown length", type(exc).__name__)
         included_components = parsed.get("included_components", [])
         if not isinstance(included_components, list):
             included_components = []
@@ -1539,11 +1569,18 @@ def build_qwen_tryon_prompt(
         )
 
     floor_length = _has_floor_length_garment(selected_garments)
+    unknown_outfit_length = any(
+        garment.get("role") == "full_outfit" and garment.get("garment_length", "unknown") in (None, "", "unknown")
+        for garment in selected_garments
+    )
     extra_footwear_hint = (
         "FLOOR-LENGTH HEM PRIORITY: The skirt reaches the floor and may naturally cover both shoes. "
         "Do not expose ankles, lift the hem, shorten the skirt or force footwear into view. "
         "Any supplied shoes stay underneath the garment with only physically natural visibility."
         if floor_length else
+        "HEM LENGTH UNCERTAIN: Follow the garment reference proportions; do not shorten the garment "
+        "to display ankles or footwear. Do not invent visible shoes. Supplied footwear may remain naturally covered."
+        if unknown_outfit_length else
         "Complete the look with clean understated neutral/black footwear matching the outfit."
         if not has_shoes
         else "Keep the exact footwear from its reference accessory image fully visible on both feet planted naturally on the studio floor."

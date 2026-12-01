@@ -79,3 +79,29 @@ def test_floor_length_text_fallback_and_expression_variations():
     assert len(set(poses)) == 4
     assert any("downward gaze" in pose for pose in poses)
     assert all("preserving facial structure" in pose for pose in poses)
+
+
+def test_unknown_length_does_not_request_default_black_shoes():
+    garment = {"title": "Embroidered outfit", "role": "full_outfit", "colors": "peach",
+               "patterns_and_design": "flared skirt", "garment_length": "unknown"}
+    prompt, _ = build_qwen_tryon_prompt("Person", [garment], [])
+    assert "HEM LENGTH UNCERTAIN" in prompt
+    assert "Complete the look with clean understated neutral/black footwear" not in prompt
+
+
+def test_missing_length_rechecks_image_and_preserves_components():
+    from unittest.mock import patch
+    from app.core.flow_b.tryon_stylist import _analyze_garment_single
+
+    initial = {"role": "full_outfit", "title": "Embroidered dress with dupatta",
+               "patterns_and_design": "flared skirt", "garment_length": "unknown"}
+    recheck = {"garment_length": "floor_length", "length_evidence": "Long skirt extends to ground",
+               "included_components": ["dress", "dupatta"], "drape_details": "Long gold-bordered drape"}
+    entry = {"index": 0, "image": Image.new("RGB", (64, 64)), "filename": "dress.png", "role_hint": "auto"}
+    with patch("app.core.flow_b.tryon_stylist._call_openai_json", side_effect=[initial, recheck]) as ai:
+        result = _analyze_garment_single(entry, 1, "test", "vision", "https://example.invalid")
+    assert ai.call_count == 2
+    assert result["garment_length"] == "floor_length"
+    assert result["included_components"] == ["dress", "dupatta"]
+    prompt, _ = build_qwen_tryon_prompt("Person", [result], [])
+    assert "FLOOR-LENGTH HEM PRIORITY" in prompt
