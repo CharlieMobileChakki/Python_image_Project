@@ -121,8 +121,11 @@ class TestMultiImageGpuWorkerAndClient(unittest.TestCase):
 
             raw_five = [_make_image_bytes((i * 30, 110, 140), (1000, 1000)) for i in range(5)]
             adaptive_five = engine.prepare_ref_images(raw_five)
-            self.assertEqual(adaptive_five[0].size, (576, 576))
+            self.assertEqual(adaptive_five[0].size, (896, 896))
             self.assertEqual(adaptive_five[1].size, (448, 448))
+            adaptive_ten = engine.prepare_ref_images(raw_five + raw_five)
+            self.assertEqual(adaptive_ten[0].size, (896, 896))
+            self.assertEqual(adaptive_ten[-1].size, (384, 384))
 
             fake_pipe = MagicMock(
                 return_value=types.SimpleNamespace(images=[Image.new("RGB", (768, 1024), (250, 250, 250))])
@@ -133,7 +136,7 @@ class TestMultiImageGpuWorkerAndClient(unittest.TestCase):
             self.assertGreater(len(png_bytes), 100)
             self.assertIsInstance(fake_pipe.call_args.kwargs["image"], list)
             self.assertEqual(len(fake_pipe.call_args.kwargs["image"]), 3)
-            self.assertEqual(fake_pipe.call_args.kwargs["image"][0].size, (576, 576))
+            self.assertEqual(fake_pipe.call_args.kwargs["image"][0].size, (768, 768))
             self.assertEqual(fake_pipe.call_args.kwargs["image"][1].size, (512, 512))
             self.assertFalse(fake_pipe.call_args.kwargs["use_kv_cache"])
 
@@ -363,12 +366,12 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
             self.assertEqual(res["total_combinations"], 2)
             self.assertEqual(len(captured_calls), 2)
             for refs, prompt, w, h in captured_calls:
-                self.assertEqual((w, h), (832, 1152))
+                self.assertEqual((w, h), (1024, 1344))
                 self.assertEqual(len(refs), 4)  # avatar + top + bottom + watch
                 self.assertIn("<image4>", prompt)
             for look in res["combinations"]:
                 self.assertTrue(look["url"].startswith("https://bg.arangtik.com/api/outputs/"))
-                self.assertEqual(look["resolution"], "832x1152")
+                self.assertEqual(look["resolution"], "1024x1344")
                 saved_name = look["url"].rsplit("/", 1)[-1]
                 self.assertTrue((Path(tmpdir) / saved_name).exists())
 

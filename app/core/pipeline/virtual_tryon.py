@@ -30,8 +30,8 @@ from app.core.image_processing import image_to_base64_data_uri, load_image_bytes
 from app.core.pipeline.pipeline_config import OUTPUT_DIR
 import os
 
-TRYON_OUTPUT_WIDTH = int(os.getenv("TRYON_OUTPUT_WIDTH", "832"))
-TRYON_OUTPUT_HEIGHT = int(os.getenv("TRYON_OUTPUT_HEIGHT", "1152"))
+TRYON_OUTPUT_WIDTH = int(os.getenv("TRYON_OUTPUT_WIDTH", "1024"))
+TRYON_OUTPUT_HEIGHT = int(os.getenv("TRYON_OUTPUT_HEIGHT", "1344"))
 TRYON_DEFAULT_STEPS = int(os.getenv("TRYON_INFERENCE_STEPS", "14"))
 TRYON_DEFAULT_GUIDANCE = float(os.getenv("TRYON_GUIDANCE_SCALE", "1.4"))
 
@@ -176,7 +176,7 @@ def _detect_face_box_cv(avatar_rgb: Image.Image) -> tuple[int, int, int, int] | 
 def prepare_face_identity_ref(
     avatar_rgb: Image.Image,
     face_box_2d: list[int] | None = None,
-    canvas_size: int = 576,
+    canvas_size: int = 896,
 ) -> Image.Image:
     """Create a borderless, soft-feathered head & upper-neck portrait fading smoothly into studio ivory."""
     w, h = avatar_rgb.size

@@ -31,4 +31,13 @@ Open `http://127.0.0.1:8000/` for the Studio UI or `http://127.0.0.1:8000/docs` 
 
 ## GPU Worker Deployment
 
+Virtual Try-On defaults to native 1024x1344 generation with a face-reference canvas
+of up to 896x896 pixels. The worker preserves the first reference at up to 896 pixels
+even with multiple garment references. Restart the API and redeploy the GPU worker
+to apply both changes. Existing TRYON_OUTPUT_WIDTH/TRYON_OUTPUT_HEIGHT environment
+settings override the default. Use standard quality for a lower-memory preview.
+Higher resolution increases GPU memory use and latency; validate on the deployed GPU.
+These settings preserve available detail, but cannot recover missing source detail or
+guarantee identity similarity at arbitrary zoom levels.
+
 See [docs/runpod_deployment.md](docs/runpod_deployment.md) for RunPod Serverless GitHub deployment and HTTP GPU worker setup.

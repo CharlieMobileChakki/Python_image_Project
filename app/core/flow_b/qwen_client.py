@@ -110,7 +110,7 @@ def _encode_image_bytes(image: Image.Image, max_dim: int = 1600, quality: int = 
         scale = max_dim / float(max(w, h))
         rgb = rgb.resize((max(1, int(w * scale)), max(1, int(h * scale))), Image.Resampling.LANCZOS)
     buf = io.BytesIO()
-    rgb.save(buf, format="JPEG", quality=quality)
+    rgb.save(buf, format="JPEG", quality=quality, subsampling=0)
     return buf.getvalue()
 
 
@@ -508,10 +508,10 @@ def generate_garment_via_gpu(
         img_bytes_list = [
             _encode_image_bytes(
                 img,
-                max_dim=800 if is_multi else 1600,
-                quality=96 if is_multi else 98,
+                max_dim=896 if is_multi and ref_index == 0 else (800 if is_multi else 1600),
+                quality=98 if ref_index == 0 else 96,
             )
-            for img in refs
+            for ref_index, img in enumerate(refs)
         ]
         http_files_input: bytes | list[bytes] = img_bytes_list if is_multi else img_bytes_list[0]
     else:
