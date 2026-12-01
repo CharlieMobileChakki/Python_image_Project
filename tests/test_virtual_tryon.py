@@ -235,7 +235,7 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
         )
         self.assertEqual(top_only_refs, 2)
         self.assertIn("jet-black tailored slim", top_only_prompt)
-        self.assertIn("adult male fashion model", top_only_prompt)
+        self.assertIn("same male person", top_only_prompt)
 
     def test_stylist_isolated_parallel_vision_and_gender_accessory_filtering(self):
         from app.core.flow_b.tryon_stylist import analyze_wardrobe_and_plan_tryon
@@ -441,15 +441,15 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
         garments = [{"role": "top", "title": "White T-Shirt", "colors": "white", "patterns_and_design": "crew-neck"}]
         accessories = [{"accessory_type": "wristwatch", "title": "Black Chrono Watch", "body_placement": "left wrist", "design_details": "black leather strap"}]
         pose_casual = _determine_dynamic_pose("male", "smart_casual", garments, accessories, pose_preference="auto")
-        self.assertIn("contrapposto", pose_casual.lower())
-        self.assertIn("wrist", pose_casual.lower())
+        self.assertIn("weight gently shifted", pose_casual.lower())
+        self.assertIn("black chrono watch", pose_casual.lower())
 
         pose_formal = _determine_dynamic_pose("male", "formal", garments, accessories, pose_preference="confident_executive")
         self.assertIn("executive", pose_formal.lower())
 
         garment_kurta = [{"role": "full_outfit", "title": "White Silk Kurta", "colors": "white", "patterns_and_design": "mandarin collar"}]
         pose_trad = _determine_dynamic_pose("male", "festive", garment_kurta, [], pose_preference="auto")
-        self.assertIn("stately", pose_trad.lower())
+        self.assertIn("white silk kurta", pose_trad.lower())
 
         label_ed, photo_ed = _determine_photography_style("editorial_lookbook", "formal")
         self.assertIn("Hasselblad", photo_ed)
@@ -688,10 +688,10 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
             selected_accessories=[],
             pose_preference="auto",
         )
-        self.assertIn("STRICT POSTURE BAN", pose_kurta)
-        self.assertIn("contrapposto", pose_kurta)
+        self.assertIn("avoid stiff soldier stance", pose_kurta)
+        self.assertIn("Weight gently shifted", pose_kurta)
         self.assertIn("pocket", pose_kurta)
-        self.assertIn("strictly avoid rigid soldier posture", pose_kurta)
+        self.assertIn("Use a pocket only if visibly present", pose_kurta)
 
         # 2. Watch clause with natural elbow bend
         accessories_with_watch = [
@@ -709,7 +709,7 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
             selected_accessories=accessories_with_watch,
             pose_preference="auto",
         )
-        self.assertIn("natural organic bend at the elbow", pose_watch)
+        self.assertIn("one elbow softly bent", pose_watch)
         self.assertNotIn("arm with the wristwatch is positioned with the wrist exposed", pose_watch)
 
         # 3. Overall try-on prompt includes posture mandate and eyewear precision
@@ -720,7 +720,7 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
             forensic_face_details="thin wireframe rectangular glasses, slight mustache and chin stubble",
             avatar_gender="male",
         )
-        self.assertIn("CRITICAL POSTURE MANDATE (ZERO MANNEQUIN / ZERO SOLDIER)", prompt)
+        self.assertIn("Natural relaxed joints", prompt)
         self.assertIn("MANDATORY EYEWEAR LOCK", prompt)
         self.assertIn("delicate thin wireframe or acetate", prompt)
         self.assertIn("FLAWLESS SEAMLESS STUDIO BACKDROP & ZERO ARTIFACT GUARANTEE", prompt)
@@ -914,8 +914,8 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
         self.assertNotIn("clearly visible at the open neck", prompt)
         self.assertIn("Vibrant Red Silk Necktie", prompt)
 
-    def test_female_avatar_biometrics_and_tall_proportions(self):
-        """Verify female avatars get tall, statuesque fashion biometrics and strict anti-dwarf constraints."""
+    def test_female_avatar_preserves_original_proportions(self):
+        """Preserve identity without imposing runway body measurements."""
         from app.core.flow_b.tryon_stylist import build_qwen_tryon_prompt
 
         garment = {
@@ -937,13 +937,13 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
             occasion="smart_casual",
         )
 
-        self.assertIn("STATUESQUE FEMALE FASHION BIOMETRICS & HEIGHT PROPORTIONS (TALL, SLENDER, ELONGATED)", prompt)
-        self.assertIn("HEAD-TO-BODY RATIO (1:7.5 to 1:8)", prompt)
-        self.assertIn("LONG ELEGANT LEGS", prompt)
-        self.assertIn("55-60%", prompt)
-        self.assertIn("STRICT SQUAT / DWARF FIGURE BAN", prompt)
-        self.assertIn("ABSOLUTELY DO NOT compress, shorten, dwarf, or shrink the model's stature", prompt)
-        self.assertIn("adult female high-fashion model with tall, slender, statuesque proportions", prompt)
+        self.assertIn("SOURCE PROPORTIONS", prompt)
+        self.assertNotIn("1:7.5", prompt)
+        self.assertIn("observed build", prompt)
+        self.assertNotIn("55-60%", prompt)
+        self.assertIn("Do not slim, elongate, muscularize", prompt)
+        self.assertIn("portrait alone does not establish actual height", prompt)
+        self.assertIn("same female person with her original build", prompt)
 
     def test_indian_ethnic_suit_three_piece_ensemble_with_dupatta(self):
         """Verify Indian ethnic suit: Kurta + Salwar/Palazzo + Dupatta/Odhni 3-piece pairing and prompt lock."""
@@ -1034,9 +1034,9 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
             occasion="traditional",
         )
 
-        self.assertIn("Poised, statuesque traditional ethnic fashion stance", prompt)
-        self.assertIn("naturally displaying the draped dupatta flowing down the side of the arm and body", prompt)
-        self.assertIn("one hand resting delicately near the waist or softly guiding the drape", prompt)
+        self.assertIn("Black Embroidered Knee-Length Kurta", prompt)
+        self.assertIn("Support a supplied bag strap or drape naturally", prompt)
+        self.assertIn("Use a pocket only if visibly present", prompt)
         # For ethnic wear, the rigid mandate "At least one hand MUST be in a pocket or hooked at the waistband" must NOT appear
         self.assertNotIn("At least one hand MUST be in a pocket or hooked at the waistband", prompt)
 

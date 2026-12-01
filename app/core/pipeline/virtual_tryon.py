@@ -212,13 +212,6 @@ def prepare_face_identity_ref(
         return avatar_rgb
 
     head_crop = avatar_rgb.crop(crop_coords)
-    # Apply only gentle shadow lift on very dark night photos so skin tone/contrast stay natural and faithful
-    mean_luma = float(ImageStat.Stat(head_crop.convert("L")).mean[0])
-    if 15.0 < mean_luma < 85.0:
-        lift = min(1.18, 96.0 / mean_luma)
-        head_crop = ImageEnhance.Brightness(head_crop).enhance(lift)
-    if min(head_crop.size) < 400:
-        head_crop = ImageEnhance.Sharpness(head_crop).enhance(1.18)
 
     # Scale cleanly to fit canvas with high pixel density
     max_head_dim = int(canvas_size * 0.92)
@@ -346,6 +339,7 @@ def process_virtual_tryon_pipeline(
             forensic_face_details=plan.get("forensic_face_details", ""),
             photography_style=photography_style,
             pose_preference=pose_preference,
+            pose_variant=combo_idx,
         )
         condition_images: list[Image.Image] = (
             [identity_avatar_img]
@@ -367,8 +361,6 @@ def process_virtual_tryon_pipeline(
         # 1. Clean studio backdrop: eliminates vertical wall seams, panel stripes, and background smudges
         out_img = clean_studio_backdrop(out_img)
 
-        # 2. Targeted facial micro-clarity: removes compression pixelation/tearing ("fatna") and sharpens iris, lashes, and hair
-        out_img = refine_facial_micro_clarity(out_img)
 
         # 3. Gentle micro-contrast polish
         try:
@@ -498,6 +490,6 @@ def process_virtual_tryon_pipeline(
             "accessories_uploaded": len(accessories),
             "combinations_requested": max_combinations,
             "combinations_generated": len(generated_looks),
-            "output_resolution": f"{TRYON_OUTPUT_WIDTH}x{TRYON_OUTPUT_HEIGHT}",
+            "output_resolution": f"{out_w}x{out_h}",
         },
     }

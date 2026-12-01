@@ -1014,10 +1014,10 @@ def analyze_wardrobe_and_plan_tryon(
 
 def _describe_model_gender(avatar_gender: str) -> str:
     if avatar_gender == "male":
-        return "an adult male fashion model with natural masculine shoulders, tall athletic build, flat tailored chest fit, and confident masculine stance"
+        return "the same male person with his original build, age and natural proportions"
     if avatar_gender == "female":
-        return "an adult female high-fashion model with tall, slender, statuesque proportions, graceful feminine silhouette tailoring, and poised natural stance"
-    return "an adult fashion model standing with tall slender proportions in clean upright fashion lookbook stance"
+        return "the same female person with her original build, age and natural proportions"
+    return "the same person with their original build, age and natural proportions"
 
 
 def _determine_dynamic_pose(
@@ -1026,10 +1026,31 @@ def _determine_dynamic_pose(
     selected_garments: list[dict[str, Any]],
     selected_accessories: list[dict[str, Any]],
     pose_preference: str = "auto",
+    pose_variant: int = 0,
 ) -> str:
     """Generate dynamic, natural, relaxed human fashion photography poses instead of stiff mannequins."""
     pref = (pose_preference or "auto").strip().lower()
     occ = (occasion or "smart_casual").strip().lower()
+
+    if pref == "auto":
+        variations = (
+            "Weight gently shifted to one leg, torso turned slightly, one elbow softly bent and the other arm relaxed.",
+            "A small natural step with balanced weight, relaxed shoulders and a gentle asymmetric arm swing.",
+            "A quiet three-quarter stance, one foot slightly forward, hands loosely relaxed at different heights.",
+            "A relaxed front-facing stance with a subtle hip weight shift and a soft bend in one elbow.",
+        )
+        garment_context = "; ".join(str(garment.get("title", "")) for garment in selected_garments)
+        accessory_context = "; ".join(str(accessory.get("title", "")) for accessory in selected_accessories)
+        return (
+            f"Natural living-human fashion pose: {variations[pose_variant % len(variations)]} "
+            f"Adapt movement to the actual cut and mobility of these garments: {garment_context}. "
+            f"Only interact with accessories actually supplied: {accessory_context or 'none'}. "
+            "Keep face near frontal, eyes visible and expression close to the identity reference. "
+            "Keep hands away from the face and important garment motifs. Use a pocket only if visibly present; "
+            "otherwise relax the hand beside the body. Support a supplied bag strap or drape naturally, "
+            "without inventing props. Respect narrow skirts, long hems and layered clothing when stepping. "
+            "Preserve natural body proportions; avoid stiff soldier stance, mannequin symmetry and exaggerated posing."
+        )
 
     has_watch = any("watch" in f"{a.get('accessory_type', '')} {a.get('title', '')}".lower() for a in selected_accessories)
     is_traditional = any(
@@ -1181,6 +1202,7 @@ def build_qwen_tryon_prompt(
     forensic_face_details: str = "",
     photography_style: str = "auto",
     pose_preference: str = "auto",
+    pose_variant: int = 0,
 ) -> tuple[str, int]:
     """Build crisp, identity-anchored `<image1>`, `<image2>`, ... multi-image Qwen-2.1 prompt."""
     # Identify outerwear (blazer/jacket/coat), inner tops, drapes (dupatta/chunni/shawl), and neckwear
@@ -1453,40 +1475,19 @@ def build_qwen_tryon_prompt(
             "EYEWEAR: No eyeglasses worn on the eyes in <image1>; do not add unprompted spectacles or sunglasses."
         )
 
-    # Statuesque biometrics & height proportion directives
-    if avatar_gender == "female":
-        biometric_proportions_directive = (
-            "MANDATORY STATUESQUE FEMALE FASHION BIOMETRICS & HEIGHT PROPORTIONS (TALL, SLENDER, ELONGATED): "
-            "The full-length model MUST be rendered with tall, slender, statuesque fashion editorial proportions: "
-            "1. HEAD-TO-BODY RATIO (1:7.5 to 1:8): The model's head size must be naturally proportional to her tall stature (small, refined, elegant head equaling 1/7.5 to 1/8 of total vertical body height). "
-            "2. LONG ELEGANT LEGS: Long, slender, graceful legs constituting roughly 55-60% of total vertical body height with high natural waistline, elongated calves, and slender ankles (aesthetic model height ~5'8\" to 5'10\" / 175 cm). "
-            "3. UPRIGHT POISED POSTURE: Upright spinal alignment, graceful elongated neck, level poised shoulders, and a slender, elegant feminine silhouette. "
-            "STRICT SQUAT / DWARF FIGURE BAN: ABSOLUTELY DO NOT compress, shorten, dwarf, or shrink the model's stature! "
-            "NEVER generate a short, stubby, or dwarfed figure with compressed legs or compressed torso! The model must stand tall, slender, and statuesque."
-        )
-        if is_traditional:
-            posture_hand_mandate = "CRITICAL POSTURE MANDATE (NATURAL LIVING HUMAN): The model must look like a real, living, breathing human being captured by a world-class fashion photographer — completely avoid stiff mannequin postures, rigid toy doll aesthetics, standing at attention like a soldier, or symmetrical arms glued to the sides. Dynamic asymmetric arm placement: one hand resting delicately near the waist or softly guiding the drape, the other arm relaxed displaying the garment/dupatta silhouette."
-        else:
-            posture_hand_mandate = "CRITICAL POSTURE MANDATE (NATURAL LIVING HUMAN): The model must look like a real, living, breathing human being captured by a world-class fashion photographer — completely avoid stiff mannequin postures, rigid toy doll aesthetics, standing at attention like a soldier, or symmetrical arms glued to the sides. Dynamic asymmetric arm placement: at least one hand resting naturally in a pocket, hooked near the waistband, or gently resting at the hip with a clear organic bend at the elbow."
-    elif avatar_gender == "male":
-        biometric_proportions_directive = (
-            "MANDATORY TALL ATHLETIC MALE FASHION BIOMETRICS & PROPORTIONS: "
-            "The model MUST be rendered with tall, athletic fashion model proportions (head-to-body ratio 1:7.5 to 1:8), "
-            "natural broad shoulders, athletic torso, long legs, and confident upright stature. "
-            "STRICT SQUAT / DWARF FIGURE BAN: ABSOLUTELY DO NOT compress or dwarf the model's vertical height."
-        )
-        posture_hand_mandate = "CRITICAL POSTURE MANDATE (ZERO MANNEQUIN / ZERO SOLDIER): The model must look like a real, living, breathing human being captured by a world-class fashion photographer — completely avoid stiff mannequin postures, rigid toy doll aesthetics, standing at attention like a soldier, or symmetrical arms glued to the sides. At least one hand MUST be in a pocket or hooked at the waistband with a clear bend at the elbow."
-    else:
-        biometric_proportions_directive = (
-            "MANDATORY STATUESQUE FASHION LOOKBOOK PROPORTIONS: "
-            "The model MUST be rendered with tall, slender, natural fashion model proportions (head-to-body ratio 1:7.5 to 1:8) "
-            "with long legs and upright poise, never compressed or dwarfed."
-        )
-        posture_hand_mandate = "CRITICAL POSTURE MANDATE (ZERO MANNEQUIN / ZERO SOLDIER): The model must look like a real, living, breathing human being captured by a world-class fashion photographer — completely avoid stiff mannequin postures, rigid toy doll aesthetics, standing at attention like a soldier, or symmetrical arms glued to the sides. Dynamic asymmetric arm placement with natural relaxed bends at the elbows."
+    biometric_proportions_directive = (
+        "SOURCE PROPORTIONS: Preserve the person's observed build and natural anatomy. "
+        "Do not slim, elongate, muscularize, change age or impose a model height or head-to-body ratio. "
+        "A portrait alone does not establish actual height or body measurements; use plausible proportions."
+    )
+    posture_hand_mandate = (
+        "Natural relaxed joints, balanced weight and anatomically correct hands. "
+        "Do not invent pockets or props to satisfy a pose. Keep face and garment details unobstructed."
+    )
 
     style_label, photo_direction = _determine_photography_style(photography_style, occasion)
     dynamic_pose_desc = _determine_dynamic_pose(
-        avatar_gender, occasion, selected_garments, selected_accessories, pose_preference
+        avatar_gender, occasion, selected_garments, selected_accessories, pose_preference, pose_variant
     )
 
     sections = [
