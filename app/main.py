@@ -35,12 +35,13 @@ from app.api.routes import router as api_router
 from app.api.test_lab import test_lab_router
 from app.api.virtual_tryon import virtual_tryon_router
 from app.core.flow_b import check_gpu_worker_health
+from app.core.pipeline.pipeline_config import OUTPUT_DIR
 from app.schemas import HealthResponse
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
 
-OUTPUTS_DIR = Path("outputs")
+OUTPUTS_DIR = OUTPUT_DIR
 OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
 
 

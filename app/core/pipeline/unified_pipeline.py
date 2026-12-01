@@ -226,6 +226,7 @@ def _save_jewelry_output(
     calibrated = calibrate_product_colors(item_ref, generated_raw)
     sharpened = calibrated.convert("RGB").filter(ImageFilter.UnsharpMask(radius=1.5, percent=135, threshold=1))
     hd_output = sharpened.resize((2048, 2048), Image.Resampling.LANCZOS)
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     hd_output.save(OUTPUT_DIR / out_filename, format="PNG", compress_level=1)
     return hd_output
 
@@ -264,6 +265,7 @@ def _compose_complete_outfit_preview(
             canvas.paste(thumb, (ox, oy))
 
         preview_filename = f"{job_id}_outfit_preview.png"
+        OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
         canvas.save(OUTPUT_DIR / preview_filename, format="PNG", compress_level=1)
         return f"/api/outputs/{preview_filename}"
     except Exception as exc:
@@ -358,6 +360,7 @@ def _process_single_planned_garment(
             direct_rgb = direct_rgb.resize((1024, 1024), Image.Resampling.LANCZOS)
         final_output = direct_rgb
         out_filename = f"{job_id}_{g_id}.png"
+        OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
         final_output.save(OUTPUT_DIR / out_filename, format="PNG", compress_level=1)
         stand = None
         val_res = validate_product_output(item_ref_image, final_output, expected_count=1, plan=plan)
