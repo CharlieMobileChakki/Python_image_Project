@@ -74,6 +74,7 @@ Inspect EVERY visual pixel with extreme precision:
    * If `has_logo` is false: Write "STRICTLY NONE: 100% plain, unbranded solid fabric with zero chest logos, zero crests, zero patches, and zero text".
 7. `stitching_and_hardware`: Seams, topstitching (e.g., "contrast golden-tan heavy topstitching along seams and pockets", "tonal single-needle clean stitching"), buttons (shank metal buttons, resin buttons), zippers, rivets, and cuffs.
 8. `patterns_and_design`: Exhaustive pixel-level description covering silhouette/fit:
+   * For a complete dress or outfit photographed with its dupatta: use role full_outfit, describe BOTH the dress and included drape, never classify the whole image as only a drape. Record hem length, skirt flare, waist placement, sleeve length, neckline depth, border width and motif distribution. Preserve the reference's floor-length versus midi distinction. Do not replace a gown with a generic kurta template.
    * For Tops & Kurtas: exact cut and length (e.g., traditional knee-length or calf-length tunic with side chaak slits vs cropped shirt), neckline (round keyhole, mandarin collar, V-split with button placket), embroidery motifs (yoke embroidery, gota patti, zari work, threadwork), sleeve length and cuff trim.
    * For Bottoms: exact silhouette (e.g., fluid wide-leg palazzo, relaxed straight ethnic trousers, traditional salwar gathers, or tailored chinos/jeans; strictly note if loose fluid hem vs tight tapered).
    * For Drapes (Dupattas / Odhnis / Scarves): rectangular or flowing dimensions, sheer ground weave, border width, zari/metallic lace or floral printed motifs, and end tassels.
@@ -662,7 +663,7 @@ def _analyze_avatar_single(
             api_key,
             model_name,
             base_url,
-            max_tokens=650,
+            max_tokens=1200,
         )
         summary = str(parsed.get("avatar_summary") or default_avatar["avatar_summary"]).strip()
         forensic = str(parsed.get("forensic_face_details") or "").strip()
@@ -728,7 +729,9 @@ def _analyze_garment_single(
         role_raw = parsed.get("role")
         title_clean = re.sub(r'[^a-zA-Z0-9]+', ' ', title.lower())
         patterns_clean = re.sub(r'[^a-zA-Z0-9]+', ' ', patterns.lower())
-        if bool(re.search(r'\b(dupatta|chunni|odhni|stole|shawl|chadar|scarf|wrap)\b', title_clean)) or bool(re.search(r'\b(dupatta|chunni|odhni|stole|shawl|chadar)\b', patterns_clean)):
+        if _normalize_role(role_raw, fallback["role"]) == "full_outfit":
+            resolved_role = "full_outfit"
+        elif bool(re.search(r'\b(dupatta|chunni|odhni|stole|shawl|chadar|scarf|wrap)\b', title_clean)) or bool(re.search(r'\b(dupatta|chunni|odhni|stole|shawl|chadar)\b', patterns_clean)):
             resolved_role = "drape"
         elif bool(re.search(r'\b(tie|necktie|bowtie|neckwear|cravat|ascot)\b', title_clean)) or bool(re.search(r'\b(tie|necktie|bowtie|neckwear|cravat|ascot)\b', patterns_clean)):
             resolved_role = "neckwear"
@@ -1215,6 +1218,8 @@ def build_qwen_tryon_prompt(
         tag = f"<image{2 + idx_offset}>"
         r = g.get("role", "")
         t = f"{g.get('title', '')} {g.get('patterns_and_design', '')}".lower()
+        if r == "full_outfit":
+            continue
         if r == "drape" or any(k in t for k in _DRAPE_HINTS):
             drape_entries.append((tag, g))
         elif r == "neckwear" or any(k in t for k in ("necktie", "bowtie", "bow tie", "tie")):
@@ -1297,7 +1302,7 @@ def build_qwen_tryon_prompt(
             )
 
     ethnic_styling_directive = ""
-    if is_traditional:
+    if is_traditional and not any(garment.get("role") == "full_outfit" for garment in selected_garments):
         ethnic_parts: list[str] = []
         if has_dupatta:
             dup_tag, dup_g = drape_entries[0]
@@ -1373,14 +1378,14 @@ def build_qwen_tryon_prompt(
         g_title = g.get("title") or f"Garment ({g.get('role', 'apparel')})"
         g_role = g.get("role", "apparel")
 
-        if g_role == "drape" or any(k in g_title.lower() for k in _DRAPE_HINTS):
+        if g_role != "full_outfit" and (g_role == "drape" or any(k in g_title.lower() for k in _DRAPE_HINTS)):
             garment_clauses.append(
                 f"Drape the authentic {g_title} from {tag} gracefully across the model's shoulder and cascading down over the arm and side: "
                 f"colors {g_colors}; silhouette & drape: {g_patterns}. "
                 f"EXACT FABRIC TEXTURE LOCK: Faithfully reproduce the authentic physical textile weave of {tag} — {tex}{finish_str}{stitch_str}. "
                 f"Render authentic fluid folds, sheer luster, and embroidered border trims. Do NOT omit or drop this drape. {logo_instruction}{extra_layer_note}"
             )
-        elif g_role == "neckwear" or any(k in g_title.lower() for k in ("necktie", "bowtie", "bow tie", "tie")):
+        elif g_role != "full_outfit" and (g_role == "neckwear" or any(k in g_title.lower() for k in ("necktie", "bowtie", "bow tie", "tie"))):
             garment_clauses.append(
                 f"Style the authentic {g_title} from {tag} around the model's shirt collar: "
                 f"colors {g_colors}; tailored knot at the throat and straight vertical blade drape down the front placket. "
@@ -1491,6 +1496,18 @@ def build_qwen_tryon_prompt(
     )
 
     sections = [
+        (
+            "REFERENCE AUTHORITY: Image1 supplies only the person's identity; garment images supply clothing. "
+            "Preserve facial width, cheek volume, eye spacing, smile shape and visible tooth arrangement, "
+            "including natural asymmetry and skin undertone. Do not substitute a similar-looking model. "
+            "PRODUCT LOCK: Preserve each garment's hem length, sleeve coverage, neckline, waist placement, "
+            "skirt flare, border width and motif layout. A floor-length gown must not become a calf-length dress. "
+            "A complete outfit reference includes every pictured garment and its drape even within one image. "
+            "Do not convert that entire outfit into a standalone scarf. Fit fabric to the person without redesign. "
+            "ACCESSORY INVENTORY LOCK: Do not add a handbag, belt, jewelry or other styling prop unless supplied "
+            "as a selected reference. Neutral footwear may complete uncovered feet. "
+            "When generic styling advice conflicts with visible product construction, the product reference wins."
+        ),
         (
             "STRICT FACE & IDENTITY PRESERVATION (<image1> IDENTICAL PERSON / AVATAR LOCK): "
             f"The full-length studio fashion model MUST be the EXACT SAME {gender_person_noun} shown in <image1>. "

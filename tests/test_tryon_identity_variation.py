@@ -1,6 +1,7 @@
 from PIL import Image
 
 from app.core.flow_b.tryon_stylist import _determine_dynamic_pose
+from app.core.flow_b.tryon_stylist import build_qwen_tryon_prompt
 from app.core.pipeline.virtual_tryon import prepare_face_identity_ref
 
 
@@ -18,3 +19,19 @@ def test_dark_identity_reference_keeps_original_central_skin_pixels():
     source = Image.new("RGB", (600, 600), (60, 40, 30))
     reference = prepare_face_identity_ref(source, [200, 200, 800, 800])
     assert reference.getpixel((reference.width // 2, reference.height // 2)) == (60, 40, 30)
+
+
+def test_complete_gown_with_dupatta_stays_complete_outfit():
+    garment = {
+        "role": "full_outfit", "title": "Peach Anarkali gown with dupatta",
+        "colors": "peach and gold", "patterns_and_design": "floor-length flared skirt with gold border",
+        "fabric_texture": "woven floral fabric", "has_logo": False,
+    }
+    prompt, count = build_qwen_tryon_prompt("Original smiling person", [garment], [], avatar_gender="female")
+    assert count == 2
+    assert "Dress the model's full_outfit" in prompt
+    assert "Drape the authentic Peach Anarkali" not in prompt
+    assert "traditional knee-length or calf-length tunic" not in prompt
+    assert "DEFAULT LOWER GARMENT" not in prompt
+    assert "Do not add a handbag" in prompt
+    assert "floor-length gown must not become a calf-length dress" in prompt
