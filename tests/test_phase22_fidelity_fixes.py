@@ -390,3 +390,73 @@ class TestProductionWebUIApiIntegration:
         assert "Complete Outfit Preview" in html
         assert "GARMENT NEEDS REVIEW" in html
         assert "Reconstruction Prompt:" in html
+
+
+def test_single_outfit_anarkali_with_dupatta_consolidates_without_collapse():
+    """Single-piece dress/Anarkali + dupatta (with no separate bottom wear) consolidates into 1 image
+    rendering BOTH the full gown and draped dupatta together, while 3-piece suits stay separate."""
+    from app.core.flow_b.prompt_generator import _build_final_prompt, _consolidate_single_outfit_with_dupatta
+
+    # 1. Single-piece Black Anarkali Gown + Dupatta -> must consolidate into ONE unified 'dress' entry
+    raw_single = [
+        {
+            "category": "dress",
+            "recognized_label": "Black Anarkali Dress with Embroidery and Dupatta",
+            "garment_description": "Floor-length black flared Anarkali gown with gold floral booti embroidery, round slit neckline, and embroidered hem border.",
+            "silhouette": {"silhouette_type": "flared_anarkali_gown", "garment_length": "floor_length"},
+            "sleeves": {"length": "three_quarter"},
+            "box_2d": [160, 260, 960, 740],
+        },
+        {
+            "category": "dupatta",
+            "recognized_label": "Black Dupatta with Gold Trim",
+            "garment_description": "Sheer black dupatta with double gold gota trim and delicate tassel",
+            "box_2d": [170, 140, 940, 320],
+        },
+    ]
+    consolidated = _consolidate_single_outfit_with_dupatta(raw_single, target_norm="all")
+    assert len(consolidated) == 1
+    c = consolidated[0]
+    assert c["category"] == "dress"
+    assert c["includes_dupatta"] is True
+    assert c["box_2d"] == [160, 140, 960, 740]
+
+    # Must NEVER hijack into standalone dupatta cone!
+    prompt_single = _build_final_prompt(
+        garment_description=c["garment_description"],
+        category=c["category"],
+        recognized_label=c["recognized_label"],
+        silhouette="flared_anarkali_gown",
+        sleeve_length="three_quarter",
+        has_collar=False,
+        neckline_shape="round_neck",
+        includes_dupatta=c["includes_dupatta"],
+        dupatta_description=c["dupatta_description"],
+    )
+    assert "EXCLUSIVELY the standalone traditional dupatta" not in prompt_single
+    assert "ONE COMPLETE SINGLE-OUTFIT STUDIO SET" in prompt_single
+    assert "ABSOLUTELY DO NOT generate only a narrow standalone folded dupatta cone" in prompt_single
+    assert "THREE-QUARTER" in prompt_single.upper() or "3/4 SLEEVE LOCK" in prompt_single.upper()
+    assert "standalone folded dupatta without dress" in prompt_single
+
+    # 2. Multi-piece 3-piece suit (Kurta + Palazzo + Dupatta) must STAY 3 separate pieces!
+    raw_three_piece = [
+        {"category": "upper_clothes", "recognized_label": "Black Embroidered Kurta", "garment_description": "Kurta"},
+        {"category": "palazzo", "recognized_label": "Black Wide Palazzo", "garment_description": "Palazzo"},
+        {"category": "dupatta", "recognized_label": "Black Dupatta", "garment_description": "Dupatta"},
+    ]
+    kept_separate = _consolidate_single_outfit_with_dupatta(raw_three_piece, target_norm="all")
+    assert len(kept_separate) == 3
+
+    # 3. Standalone dress WITHOUT dupatta must keep dupatta excluded
+    prompt_no_dup = _build_final_prompt(
+        garment_description="Burgundy satin off-shoulder ball gown with pleated full-length skirt.",
+        category="dress",
+        recognized_label="Burgundy Evening Ball Gown",
+        silhouette="ball_gown",
+        neckline_shape="off_shoulder",
+        sleeve_length="sleeveless",
+        includes_dupatta=False,
+    )
+    assert "ONE COMPLETE SINGLE-OUTFIT STUDIO SET" not in prompt_no_dup
+    assert "dupatta," in prompt_no_dup

@@ -73,6 +73,14 @@ class TestTestLabManagerAndExports:
         runs_dir = tl_dir / "runs"
         exports_dir = tl_dir / "exports"
         snaps_dir = tl_dir / "snapshots"
+        legacy_dir = tmp_path / "legacy_cases"
+        legacy_dir.mkdir(parents=True, exist_ok=True)
+        synth_img = Image.new("RGB", (64, 64), (180, 40, 60))
+        synth_img.save(legacy_dir / "case_04_input.png", format="PNG")
+        (legacy_dir / "verification_results.json").write_text(
+            json.dumps([{"case_id": 4, "title": "Burgundy Gown Synth", "category": "dress", "input_image": "case_04_input.png"}]),
+            encoding="utf-8",
+        )
 
         with (
             patch.object(lab_manager, "TEST_LAB_DIR", tl_dir),
@@ -82,6 +90,8 @@ class TestTestLabManagerAndExports:
             patch.object(lab_manager, "SNAPSHOTS_DIR", snaps_dir),
             patch.object(lab_manager, "DATASET_PATH", tl_dir / "dataset.json"),
             patch.object(lab_manager, "RESULTS_PATH", tl_dir / "results.json"),
+            patch.object(lab_manager, "LEGACY_CASES_DIR", legacy_dir),
+            patch.object(lab_manager, "LEGACY_RESULTS_PATH", legacy_dir / "verification_results.json"),
         ):
             mgr = lab_manager.TestLabManager()
             state = mgr.get_state()

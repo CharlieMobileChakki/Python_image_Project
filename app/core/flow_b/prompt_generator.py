@@ -450,10 +450,15 @@ CRITICAL RULES:
    - Record embroidery technique (threadwork, zari, resham, sequins), thread colors, and density.
    - Reconstruct all visible floral motifs; NEVER replace embroidered fabric with plain solid fabric!
 
-16. MULTI-PIECE OUTFIT ENSEMBLE COHESION (SALWAR SUIT, SAREE SET, MALE KURTA PAJAMA, CHECKED & PRINTED PATTERNS):
-   - For Indian ethnic suits (Salwar Suit, Anarkali, Male Kurta Pajama):
+16. SINGLE ONE-PIECE OUTFIT WITH DUPATTA vs MULTI-PIECE OUTFIT ENSEMBLE COHESION:
+   - CASE A — SINGLE ONE-PIECE OUTFIT WITH DRAPED DUPATTA (e.g., Floor-Length Anarkali Gown / Maxi Dress / One-Piece Gown worn with a matching Dupatta or Stole, and NO separate visible trousers/salwar/palazzo/churidar/skirt):
+     * Output EXACTLY ONE SINGLE unified entry in "garments" (do NOT split the dupatta into a second standalone image!):
+       - Set "category": "dress", "includes_dupatta": true, "is_part_of_ensemble": false, "ensemble_role": "standalone".
+       - Set "box_2d" to frame the ENTIRE outfit from neckline/shoulders down to the floor hem INCLUDING the draped dupatta.
+       - Describe BOTH the complete full-length dress/Anarkali gown (bodice, sleeves, skirt flare, all-over embroidery/prints, bottom hem border) AND the matching draped dupatta + border trim together in `garment_description`!
+   - CASE B — MULTI-PIECE SUITS & ENSEMBLES (Kurta + Palazzo/Sharara/Salwar/Churidar/Pants + optional Dupatta, OR Lehenga Skirt + Choli + Dupatta, OR Saree + Blouse):
      Extract ONLY the genuinely visible components as separate entries in "garments" (DO NOT invent missing dupatta/bottoms if not visible!):
-     - Item 1: "upper_clothes" or "dress" for the Kurta/Kurti (box [ymin=100..200, ymax=680..800]).
+     - Item 1: "upper_clothes" for the Kurta/Kurti/Choli/Blouse (box [ymin=100..200, ymax=680..800]).
      - Item 2: Matching bottom garment — classify dynamically by visually observed cut & ankle cuffs: choose `"palazzo"`, `"sharara"`, `"salwar"`, `"churidar"`, or `"pants"`, set matching `trouser_fit`, AND inspect ankle cuffs (`y = 0.78..0.98`) to record any hem embroidery/zari border in `pattern_and_embroidery.regions.bottom_border` (box [ymin=550..720, ymax=970..1000]). Never default wide palazzo pants to "churidar"!
      - Item 3 (ONLY if visibly worn/draped): "dupatta" for the matching Dupatta / Scarf (box tightly framing the dupatta drape).
      Set `is_part_of_ensemble: true`, `ensemble_role` ("upper_garment" | "lower_garment" | "dupatta" | "saree_body" | "blouse"), and shared `matching_set_id`.
@@ -596,6 +601,8 @@ def _build_final_prompt(
     cuff_design: str | None = None,
     garment_length: str | None = None,
     negative_constraints: str | None = None,
+    includes_dupatta: bool = False,
+    dupatta_description: str | None = None,
     **kwargs: Any,
 ) -> str:
     # Unpack nested schema dicts if supplied
@@ -969,15 +976,26 @@ def _build_final_prompt(
         )
     )
 
+    _NON_DUPATTA_CATEGORIES = {
+        "dress", "gown", "evening_gown", "ball_gown", "maxi_dress", "sundress", "frock", "robe",
+        "upper_clothes", "kurta", "kurti", "pants", "palazzo", "sharara", "gharara", "salwar",
+        "churidar", "skirt", "saree", "sari", "lehenga", "pyjama", "pajama",
+    }
     is_dupatta_or_scarf = (
         cat in ("dupatta", "scarf", "stole", "shawl", "wrap")
-        or any(k in label_clean.lower() for k in ("dupatta", "scarf", "stole", "chunni", "odhni"))
         or (
-            any(k in full_text for k in ("dupatta", "scarf", "stole", "chunni", "odhni"))
-            and not any(k in full_text for k in ("jacket", "blazer", "coat", "suit jacket"))
-        )
-        or (
-            "shawl" in full_text and not any(k in full_text for k in ("shawl lapel", "shawl collar", "jacket", "blazer", "coat"))
+            cat not in _NON_DUPATTA_CATEGORIES
+            and (
+                any(k in label_clean.lower() for k in ("dupatta", "scarf", "stole", "chunni", "odhni"))
+                or (
+                    any(k in full_text for k in ("dupatta", "scarf", "stole", "chunni", "odhni"))
+                    and not any(k in full_text for k in ("jacket", "blazer", "coat", "suit jacket", "dress", "gown", "anarkali", "kurta", "lehenga", "saree"))
+                )
+                or (
+                    "shawl" in full_text
+                    and not any(k in full_text for k in ("shawl lapel", "shawl collar", "jacket", "blazer", "coat", "dress", "gown", "anarkali", "kurta", "lehenga", "saree"))
+                )
+            )
         )
     )
 
@@ -1138,9 +1156,25 @@ def _build_final_prompt(
         )
 
     if is_dress_or_gown:
-        sil_type = (silhouette or "evening ball gown").lower()
+        has_combined_dupatta = bool(includes_dupatta) or (
+            any(k in full_text for k in ("anarkali", "gown", "maxi dress", "floor-length dress", "one-piece dress"))
+            and any(k in full_text for k in ("with dupatta", "draped dupatta", "and dupatta", "paired dupatta", "matching dupatta"))
+        )
+        is_ethnic_gown = any(
+            k in full_text for k in ("anarkali", "kalidar", "ethnic", "zari", "booti", "bootis", "indian", "dupatta")
+        )
+        sil_type = (silhouette or ("flared ethnic anarkali gown" if is_ethnic_gown else "evening ball gown")).lower()
         neck_shape = (neckline_shape or "authentic neckline").lower()
-        slv_len = (sleeve_length or "sleeveless").lower()
+        slv_len = (sleeve_length or "").strip().lower()
+        if not slv_len:
+            if any(k in full_text for k in ("sleeveless", "strapless", "off-shoulder", "off shoulder", "spaghetti strap")):
+                slv_len = "sleeveless"
+            elif any(k in full_text for k in ("3/4", "three-quarter", "three quarter", "elbow sleeve")):
+                slv_len = "three_quarter"
+            elif any(k in full_text for k in ("short sleeve", "short sleeves", "cap sleeve", "half sleeve")):
+                slv_len = "short"
+            elif any(k in full_text for k in ("long sleeve", "long sleeves", "full sleeve", "full-length sleeve")):
+                slv_len = "long"
 
         # Neckline & Bodice construction
         if any(k in neck_shape for k in ("off_shoulder", "off-shoulder", "off shoulder", "bardot", "cold shoulder")):
@@ -1160,10 +1194,17 @@ def _build_final_prompt(
                 "AUTHENTIC V-NECKLINE BODICE: "
                 "Reconstruct the clean V-shaped neckline opening directly matching the reference photo. "
             )
+        elif has_collar is False:
+            slit_txt = f" with {slit_opening.replace('_', ' ')}" if slit_opening and slit_opening != "none" else ""
+            neck_item = (
+                f"AUTHENTIC COLLARLESS NECKLINE ({neck_shape.replace('_', ' ')}{slit_txt}): "
+                "Reconstruct the clean flat collarless neckline directly from the reference photo. "
+                "ABSOLUTELY DO NOT invent a standing mandarin collar or folded shirt collar! "
+            )
         else:
             neck_item = f"AUTHENTIC BODICE ARCHITECTURE: Reconstruct the clean {neck_shape} neckline directly matching reference. "
 
-        # Sleeve construction for gowns
+        # Sleeve construction for gowns / dresses
         if any(k in slv_len for k in ("sleeveless", "strapless", "zero", "none", "off-shoulder", "off_shoulder", "tube")):
             sleeve_item = (
                 "CRITICAL SLEEVELESS / STRAPLESS CONSTRUCTION: "
@@ -1174,22 +1215,23 @@ def _build_final_prompt(
             sleeve_item = (
                 "CRITICAL SHORT-SLEEVE LOCK: Reconstruct authentic short/cap sleeves. ABSOLUTELY DO NOT generate full-length long sleeves! "
             )
-        elif any(k in slv_len for k in ("3/4", "three_quarter", "elbow")):
-            sleeve_item = "CRITICAL 3/4 SLEEVE LOCK: Reconstruct authentic three-quarter sleeves ending at the forearm. "
+        elif any(k in slv_len for k in ("3/4", "three_quarter", "quarter", "elbow")):
+            sleeve_item = "CRITICAL 3/4 SLEEVE LOCK: Reconstruct authentic three-quarter sleeves ending cleanly below the elbow matching reference sleeve borders. "
+        elif any(k in slv_len for k in ("long", "full")):
+            sleeve_item = "CRITICAL LONG-SLEEVE LOCK: Reconstruct authentic full-length sleeves extending smoothly down to matching embroidered/clean cuffs. "
         else:
-            sleeve_item = "Reconstruct authentic sleeve construction matching reference photo. "
+            sleeve_item = "Reconstruct authentic sleeve length and cuff design directly matching the reference photo. "
 
         # Skirt & Train Architecture
-        if any(k in sil_type for k in ("ball_gown", "ballgown", "voluminous", "flare", "puff", "princess")):
+        if any(k in sil_type for k in ("ball_gown", "ballgown", "voluminous", "flare", "flared", "anarkali", "kalidar", "puff", "princess")):
             skirt_item = (
-                "CRITICAL BALL GOWN SKIRT & EXTENDED TRAIN ARCHITECTURE: "
-                "Reconstruct the dramatic, voluminous, floor-length flared skirt with deep sculptural fabric folds and an extended train pooling gracefully at the baseline! "
-                "The skirt flares generously outward from the cinched waistline in a majestic bell/dome silhouette. "
-                "ABSOLUTELY DO NOT narrow, flatten, shorten, or amputate the voluminous ball gown skirt! "
+                "CRITICAL FULL-LENGTH FLARED / BALL GOWN SKIRT ARCHITECTURE: "
+                "Reconstruct the dramatic, wide, full-length flared skirt with deep symmetrical vertical pleats/kalidar panels cascading generously outward from the cinched waistline down to the floor hemline! "
+                "ABSOLUTELY DO NOT narrow, collapse, shorten, or amputate the full flared skirt sweep! "
             )
-        elif any(k in sil_type for k in ("a_line", "a-line", "flared")):
+        elif any(k in sil_type for k in ("a_line", "a-line", "maxi")):
             skirt_item = (
-                "CRITICAL FULL-LENGTH A-LINE SKIRT: "
+                "CRITICAL FULL-LENGTH A-LINE / MAXI SKIRT: "
                 "Reconstruct the elegant floor-length A-line skirt flowing smoothly outward from the natural waistline down to the floor. "
                 "ABSOLUTELY DO NOT truncate or remove the skirt! "
             )
@@ -1205,28 +1247,74 @@ def _build_final_prompt(
                 "ABSOLUTELY DO NOT crop, truncate, or remove the lower half of the dress! "
             )
 
-        # Bodice & Skirt Embellishments
+        # Multi-zone Bodice, Skirt & Hem Embellishments
         pe_dict = pattern_and_embroidery if isinstance(pattern_and_embroidery, dict) else {}
         pe_regions = pe_dict.get("regions", {}) if isinstance(pe_dict.get("regions"), dict) else {}
         has_emb = pe_dict.get("has_embroidery") if "has_embroidery" in pe_dict else any(
-            k in full_text for k in ("embroidery", "embroidered", "sequin", "beadwork", "lace", "applique", "floral")
+            k in full_text for k in ("embroidery", "embroidered", "sequin", "beadwork", "lace", "applique", "floral", "zari", "booti", "bootis")
         )
         if has_emb:
-            bodice_emb = pe_regions.get("neckline_yoke") or "intricate decorative floral embroidery and beadwork across the fitted bodice and waistline"
-            emb_item = f"CRITICAL BODICE EMBROIDERY & DETAILING: Faithfully preserve the {bodice_emb} at its exact density, motif shapes, and placement without simplifying into plain fabric! "
+            emb_parts: list[str] = []
+            bodice_emb = pe_regions.get("neckline_yoke") or "intricate decorative floral embroidery and yoke detailing across the fitted bodice"
+            emb_parts.append(f"BODICE & YOKE: Faithfully preserve the {bodice_emb}")
+            if pe_regions.get("body_motifs") or is_ethnic_gown:
+                skirt_motifs = pe_regions.get("body_motifs") or "continuous vertical floral / embroidered motifs distributed evenly across the entire flared skirt panels"
+                emb_parts.append(f"SKIRT & ALL-OVER MOTIFS: Reconstruct {skirt_motifs}")
+            if pe_regions.get("bottom_border") or is_ethnic_gown:
+                hem_b = pe_regions.get("bottom_border") or "the decorative embroidered border band along the wide bottom hemline"
+                emb_parts.append(f"BOTTOM HEM BORDER: Faithfully preserve {hem_b}")
+            if pe_regions.get("sleeves_cuffs"):
+                emb_parts.append(f"SLEEVE DETAIL: Reconstruct {pe_regions['sleeves_cuffs']}")
+            emb_item = (
+                "CRITICAL MULTI-ZONE EMBROIDERY & PATTERN PRESERVATION: "
+                + "; ".join(emb_parts)
+                + " — at exact density, scale, and thread colors without simplifying into plain solid fabric! "
+            )
         else:
             emb_item = ""
 
-        isolation_header = (
-            "Generate a pristine luxury 3D ghost-mannequin e-commerce studio catalog product photograph "
-            "(Net-a-Porter / Vogue / Zara Eveningwear fashion hero shot) showing EXCLUSIVELY the complete "
-            "standalone one-piece dress / evening gown / ball gown floating upright in a direct 0-degree straight front-facing view on a pure solid white background (#FFFFFF). "
-            "CRITICAL FULL-LENGTH ONE-PIECE GOWN MANDATE: "
-            "Reconstruct the COMPLETE unbroken one-piece garment from the neckline/bodice, through the waist, down the ENTIRE full-length skirt and train cascading down to the bottom hemline! "
-            "ABSOLUTELY DO NOT crop, truncate, or remove the bottom half or skirt! "
-            "ABSOLUTELY DO NOT convert, alter, or redesign this dress into an Indian kurta, kurti, shirt, blouse, tunic, or separate top! "
-            "No human body, NO head, NO face, NO hair, NO neck, NO skin, NO arms, NO hands, NO legs, NO feet, NO jewelry."
-        )
+        if has_combined_dupatta:
+            dup_hint = (dupatta_description or "").strip() or "the matching embroidered/sheer dupatta with contrast border trim"
+            isolation_header = (
+                "Generate a pristine luxury 3D ghost-mannequin e-commerce studio catalog product photograph "
+                "(Myntra / Sabhyasachi / Zara Eveningwear fashion hero shot) showing ONE COMPLETE SINGLE-OUTFIT STUDIO SET "
+                "consisting of BOTH the full-length one-piece dress / flared Anarkali gown AND its matching draped dupatta together in ONE cohesive image on a pure solid white background (#FFFFFF). "
+                "CRITICAL ONE-PIECE OUTFIT + DRAPED DUPATTA MANDATE: "
+                "1. THE FULL-WIDTH DRESS / ANARKALI GOWN IS THE HERO CENTERPIECE: Reconstruct the complete, symmetrical, wide flared gown/dress on the central invisible 3D ghost mannequin from shoulders, sleeves, embroidered bodice, and cinched waist all the way down the wide floor-length flared skirt to the decorative bottom hemline! "
+                f"2. COHESIVE DRAPED DUPATTA TOGETHER IN SAME IMAGE: Drape {dup_hint} gracefully over one shoulder and flowing naturally down beside the gown silhouette (NOT replacing the gown!), preserving the dupatta's sheer/woven fabric, gold/contrast border trim, and motifs. "
+                "CRITICAL ANTI-COLLAPSE RULE: ABSOLUTELY DO NOT generate only a narrow standalone folded dupatta cone! The wide flared Anarkali gown/dress silhouette MUST remain completely visible and dominant across the center of the image, with the dupatta draped elegantly over one shoulder! "
+                "No human body, NO head, NO face, NO hair, NO neck, NO skin, NO arms, NO hands, NO legs, NO feet, NO jewelry."
+            )
+            neg_clause = (
+                "STRICT NEGATIVE CONSTRAINTS (MANDATORY EXCLUSIONS): "
+                "standalone folded dupatta without dress, missing gown skirt, collapsed narrow cone silhouette, "
+                "pants, trousers, churidar, salwar, mandarin collar, stand collar, truncated skirt, amputated skirt, "
+                "cropped bottom, masculine boxy cut, simplified plain fabric, human skin, human face, human hair, mannequin body, shadows, background."
+            )
+            combined_dupatta_rule = (
+                "SINGLE-OUTFIT WITH DRAPED DUPATTA PRESENTATION LOCK: "
+                "This SKU is a single unified outfit sold/displayed with its matching dupatta in ONE studio photo. "
+                "Keep the full flared gown silhouette wide, open, and unobstructed in the center while draping the dupatta cleanly over one shoulder down one side with zero occlusion of the central bodice and skirt embroidery. "
+            )
+        else:
+            isolation_header = (
+                "Generate a pristine luxury 3D ghost-mannequin e-commerce studio catalog product photograph "
+                "(Net-a-Porter / Vogue / Zara Eveningwear fashion hero shot) showing EXCLUSIVELY the complete "
+                "standalone one-piece dress / evening gown / ball gown floating upright in a direct 0-degree straight front-facing view on a pure solid white background (#FFFFFF). "
+                "CRITICAL FULL-LENGTH ONE-PIECE GOWN MANDATE: "
+                "Reconstruct the COMPLETE unbroken one-piece garment from the neckline/bodice, through the waist, down the ENTIRE full-length skirt and train cascading down to the bottom hemline! "
+                "ABSOLUTELY DO NOT crop, truncate, or remove the bottom half or skirt! "
+                "ABSOLUTELY DO NOT convert, alter, or redesign this dress into an Indian kurta, kurti, shirt, blouse, tunic, or separate top! "
+                "No human body, NO head, NO face, NO hair, NO neck, NO skin, NO arms, NO hands, NO legs, NO feet, NO jewelry."
+            )
+            neg_clause = (
+                "STRICT NEGATIVE CONSTRAINTS (MANDATORY EXCLUSIONS): "
+                "kurta, kurti, tunic, shirt, blouse, t-shirt, pants, trousers, churidar, salwar, dupatta, "
+                "side slits, chaak, daaman, mandarin collar, stand collar, band collar, folded shirt collar, "
+                "truncated skirt, amputated skirt, missing train, cropped bottom, masculine boxy cut, "
+                "human skin, human face, human hair, mannequin body, shadows, carpet background, bedsheet."
+            )
+            combined_dupatta_rule = ""
 
         closure_item = f"3. {neck_item} {sleeve_item} {skirt_item} {emb_item}"
         studio_rules_to_use = DRESS_AND_GOWN_STUDIO_RULES
@@ -1234,32 +1322,34 @@ def _build_final_prompt(
         pose_rectification = (
             "MANDATORY E-COMMERCE POSE STRAIGHTENING: "
             "1. Centered upright, perfectly straight 0-degree direct frontal shot facing the camera straight-on. "
-            "2. Symmetrical bodice architecture with level horizontal shoulders and clean hollow armhole apertures. "
+            "2. Symmetrical bodice architecture with level horizontal shoulders and matching sleeves/armholes. "
             f"{closure_item} "
-            "4. Symmetrical full-length skirt drape cascading with authentic fabric weight and train volume down to the bottom baseline. "
+            "4. Symmetrical full-length skirt drape cascading with authentic fabric weight, wide flared panels, and hem border down to the bottom baseline. "
             "5. Empty hollow 3D inner neckline/bodice aperture and open bottom hem with zero human body inside."
         )
 
         sil_clause = (
-            "AUTHENTIC LUXURY GOWN SILHOUETTE LOCK: Reconstruct authentic female evening gown proportions: "
-            "sculpted bodice, cinched natural waistline, and voluminous floor-length skirt sweep. "
-            "ABSOLUTELY DO NOT boxify into a straight shirt or convert into a traditional kurta!"
-        )
-
-        neg_clause = (
-            "STRICT NEGATIVE CONSTRAINTS (MANDATORY EXCLUSIONS): "
-            "kurta, kurti, tunic, shirt, blouse, t-shirt, pants, trousers, churidar, salwar, dupatta, "
-            "side slits, chaak, daaman, mandarin collar, stand collar, band collar, folded shirt collar, "
-            "truncated skirt, amputated skirt, missing train, cropped bottom, masculine boxy cut, "
-            "human skin, human face, human hair, mannequin body, shadows, carpet background, bedsheet."
+            (
+                "AUTHENTIC ETHNIC ANARKALI / ONE-PIECE GOWN SILHOUETTE LOCK: Reconstruct authentic feminine flared Anarkali gown proportions: "
+                "fitted embroidered bodice, cinched waist seam, and voluminous wide floor-length kalidar skirt sweep! "
+                "ABSOLUTELY DO NOT boxify into a straight shirt or collapse into a standalone dupatta!"
+            )
+            if is_ethnic_gown
+            else (
+                "AUTHENTIC LUXURY GOWN SILHOUETTE LOCK: Reconstruct authentic female evening gown proportions: "
+                "sculpted bodice, cinched natural waistline, and voluminous floor-length skirt sweep. "
+                "ABSOLUTELY DO NOT boxify into a straight shirt or convert into a traditional kurta!"
+            )
         )
 
         garment_lock = (
             "STRICT AUTHENTICITY & DESIGN CLONING (DRESS WAHI REHNA CHAHIYE): "
-            "While straightening into the e-commerce studio pose, you MUST preserve the EXACT gown design, silhouette, neckline, cut, and fabric texture from the reference photo without altering it! "
+            "While straightening into the e-commerce studio pose, you MUST preserve the EXACT gown/dress design, silhouette, neckline, cut, and fabric texture from the reference photo without altering it! "
             f"{fabric_clause}"
+            f"{pattern_lock_clause}"
             f"{logo_clause}"
             f"{distinctive_clause}"
+            f"{combined_dupatta_rule}"
         )
 
         return (
@@ -1269,7 +1359,7 @@ def _build_final_prompt(
             f"{garment_lock} "
             f"{surface_rejection} "
             f"{neg_clause} "
-            f"Exact standalone one-piece dress/gown to isolate and faithfully reconstruct from reference photo: {desc_clean}. "
+            f"Exact standalone {'one-piece outfit with draped dupatta' if has_combined_dupatta else 'one-piece dress/gown'} to isolate and faithfully reconstruct from reference photo: {desc_clean}. "
             f"{studio_rules_to_use}"
         )
 
@@ -2020,6 +2110,122 @@ def _fallback_garment_plan(target_garment: str = "all") -> list[dict[str, Any]]:
     ]
 
 
+def _consolidate_single_outfit_with_dupatta(
+    items: list[dict[str, Any]],
+    target_norm: str = "all",
+) -> list[dict[str, Any]]:
+    """Keep single full-length one-piece outfits (e.g. Anarkali/gown/maxi dress) paired with a dupatta
+    as ONE unified studio item so both the outfit and draped dupatta render together in a single image.
+
+    Multi-piece sets that also include separate lower garments (palazzo, salwar, churidar, pants, skirt,
+    or lehenga skirt) stay split into separate items.
+    """
+    if target_norm not in ("all", "dress") or len(items) < 2:
+        return items
+
+    dupatta_cats = {"dupatta", "stole", "scarf", "shawl", "wrap"}
+    apparel_cats = {
+        "dress", "gown", "evening_gown", "ball_gown", "maxi_dress", "sundress", "frock", "robe",
+        "upper_clothes", "kurta", "kurti", "pants", "skirt", "saree", "sari", "lehenga", "tie",
+        "dupatta", "scarf", "stole", "shawl", "wrap", "churidar", "salwar", "palazzo",
+        "sharara", "gharara", "pyjama", "pajama",
+    }
+
+    dupattas: list[dict[str, Any]] = []
+    other_apparel: list[dict[str, Any]] = []
+    ignored: list[dict[str, Any]] = []
+
+    for it in items:
+        c = str(it.get("category", "")).strip().lower()
+        if c in dupatta_cats:
+            dupattas.append(it)
+        elif c in apparel_cats:
+            other_apparel.append(it)
+        else:
+            ignored.append(it)
+
+    if len(dupattas) < 1 or len(other_apparel) != 1:
+        return items
+
+    primary = dict(other_apparel[0])
+    p_cat = str(primary.get("category", "")).strip().lower()
+    sil_raw = primary.get("silhouette")
+    p_sil = str(sil_raw.get("silhouette_type", "") if isinstance(sil_raw, dict) else (sil_raw or "")).lower()
+    p_len = str(sil_raw.get("garment_length", "") if isinstance(sil_raw, dict) else primary.get("garment_length", "")).lower()
+    p_text = (
+        f"{primary.get('recognized_label', '')} {primary.get('garment_description', '')} "
+        f"{primary.get('garment_subtype', '')} {p_sil} {p_len}"
+    ).lower()
+
+    is_single_full_outfit = (
+        p_cat in ("dress", "gown", "evening_gown", "ball_gown", "maxi_dress", "sundress", "frock", "robe")
+        or (
+            p_cat in ("upper_clothes", "kurta", "kurti")
+            and any(k in p_len for k in ("floor_length", "floor-length", "maxi", "full_length"))
+        )
+        or (
+            p_cat in ("upper_clothes", "kurta", "kurti")
+            and any(k in p_text for k in ("anarkali", "gown", "maxi dress", "floor-length", "floor length"))
+        )
+    )
+    if not is_single_full_outfit:
+        return items
+
+    dup_descriptions: list[str] = []
+    for d in dupattas:
+        d_txt = str(d.get("garment_description") or d.get("recognized_label") or "").strip()
+        if d_txt:
+            dup_descriptions.append(d_txt)
+    dup_desc_joined = "; ".join(dup_descriptions) or "matching draped dupatta with border trim"
+
+    # Compute union bounding box across primary dress and dupatta(s) so neither skirt nor drape is cropped
+    valid_boxes = [
+        [float(v) for v in it["box_2d"]]
+        for it in ([primary] + dupattas)
+        if isinstance(it.get("box_2d"), (list, tuple)) and len(it["box_2d"]) == 4
+    ]
+    if valid_boxes:
+        is_unit_scale = all(0.0 <= v <= 1.0 for b in valid_boxes for v in b)
+        if is_unit_scale:
+            valid_boxes = [[v * 1000.0 for v in b] for b in valid_boxes]
+        merged_box = [
+            int(round(min(b[0] for b in valid_boxes))),
+            int(round(min(b[1] for b in valid_boxes))),
+            int(round(max(b[2] for b in valid_boxes))),
+            int(round(max(b[3] for b in valid_boxes))),
+        ]
+        primary["box_2d"] = merged_box
+
+    base_label = str(primary.get("recognized_label") or "Full-Length Outfit").strip()
+    if "dupatta" not in base_label.lower() and "stole" not in base_label.lower():
+        base_label = f"{base_label} with Draped Dupatta"
+
+    base_desc = str(primary.get("garment_description") or base_label).strip().rstrip(".")
+    if "dupatta" not in base_desc.lower():
+        base_desc = (
+            f"{base_desc}. Paired together in this single unified outfit look with its matching draped dupatta: "
+            f"{dup_desc_joined}."
+        )
+    else:
+        base_desc = f"{base_desc}. Draped dupatta detail: {dup_desc_joined}."
+
+    primary["category"] = "dress"
+    primary["recognized_label"] = base_label
+    primary["garment_description"] = base_desc
+    primary["includes_dupatta"] = True
+    primary["dupatta_description"] = dup_desc_joined
+    primary["is_part_of_ensemble"] = False
+    primary["ensemble_role"] = "standalone"
+    primary["matching_set_id"] = None
+
+    logger.info(
+        "Consolidated single-piece outfit '%s' + %d dupatta item(s) into ONE unified studio item.",
+        base_label,
+        len(dupattas),
+    )
+    return [primary] + ignored
+
+
 def analyze_garment_and_build_prompts(
     image_rgb: Image.Image,
     target_garment: str = "all",
@@ -2099,11 +2305,14 @@ def analyze_garment_and_build_prompts(
             "     - Entry 1: category 'upper_clothes', recognized_label: 'Formal Black Suit Jacket' (or 'Studio Blazer'). "
             "     - Entry 2: category 'upper_clothes', recognized_label: 'White Dress Shirt'. "
             "     - Entry 3: category 'tie', recognized_label: 'Red Silk Necktie' (or 'Red Tie'). "
-            "   CRITICAL ETHNIC SUIT / ENSEMBLE EXTRACTION MANDATE: For Indian ethnic suits or 2/3-piece sets (e.g. Anarkali Suit, Salwar Kameez, Kurta Set with Dupatta): "
-            "   extract each distinct piece separately with its OWN PRECISE bounding box: "
-            "     - Entry 1: Kurta / Anarkali (category 'upper_clothes' or 'dress'), box_2d tightly around the kurta/torso [e.g. ymin=100..200, ymax=700..800]. "
-            "     - Entry 2: Churidar / Salwar / Pants (category 'pants'), box_2d tightly around the visible lower legs and hem [e.g. ymin=650..750, ymax=950..1000]! "
-            "     - Entry 3: Dupatta / Scarf (category 'dupatta'), box_2d tightly around the draped dupatta fabric [e.g. ymin=150..200, ymax=850..950]! "
+            "   CRITICAL ETHNIC SUIT / SINGLE OUTFIT EXTRACTION MANDATE: "
+            "   - CASE A (Single One-Piece Outfit with Draped Dupatta — e.g. Floor-Length Anarkali Gown / Maxi Dress + Dupatta with NO separate pants/palazzo/salwar/skirt): "
+            "     Emit ONE SINGLE entry ONLY: category 'dress', includes_dupatta: true, is_part_of_ensemble: false, box_2d framing BOTH the entire full-length outfit AND draped dupatta together! Describe both the gown/dress and the draped dupatta in garment_description. "
+            "   - CASE B (Multi-Piece Indian Ethnic Suit — Kurta/Kameez + Palazzo/Sharara/Salwar/Churidar/Pants + optional Dupatta, OR Lehenga + Choli + Dupatta, OR Saree + Blouse): "
+            "     Extract each distinct visible piece separately with its OWN PRECISE bounding box: "
+            "       * Entry 1: Kurta / Tunic (category 'upper_clothes'), box_2d tightly around the kurta/torso [e.g. ymin=100..200, ymax=700..800]. "
+            "       * Entry 2: Matching Bottom (category 'palazzo' | 'sharara' | 'salwar' | 'churidar' | 'pants'), box_2d tightly around the lower legs and ankle hems [e.g. ymin=550..720, ymax=960..1000]! "
+            "       * Entry 3 (if visibly worn): Dupatta / Scarf (category 'dupatta'), box_2d tightly around the draped dupatta fabric [e.g. ymin=150..200, ymax=850..950]! "
             "   STRICTLY IGNORE and DO NOT extract any casual/incidental jewelry (such as small rings on fingers, ear studs, thin bracelets, wrist threads) worn by the model. "
             "   Allowed categories: 'dress', 'upper_clothes', 'pants', 'saree', 'lehenga', 'skirt', 'tie', 'dupatta'. "
             "2. STANDALONE JEWELRY SHOWCASE: ONLY if the photo is a dedicated macro jewelry showcase (NOT a casual accessory on a clothed person): "
@@ -2159,6 +2368,7 @@ def analyze_garment_and_build_prompts(
             return _fallback_garment_plan(target_garment)
 
         target_norm = (target_garment or "all").strip().lower()
+        items = _consolidate_single_outfit_with_dupatta(items, target_norm=target_norm)
         results: list[dict[str, Any]] = []
 
         APPAREL_CATS = {"dress", "upper_clothes", "pants", "skirt", "saree", "lehenga", "tie", "dupatta", "scarf", "stole", "shawl", "churidar", "salwar", "palazzo", "sharara", "gharara", "pyjama", "pajama"}
@@ -2229,6 +2439,8 @@ def analyze_garment_and_build_prompts(
             visible_regions = item.get("visible_regions") if isinstance(item.get("visible_regions"), list) else []
             occluded_regions = item.get("occluded_regions") if isinstance(item.get("occluded_regions"), list) else []
             unknown_attributes = item.get("unknown_attributes") if isinstance(item.get("unknown_attributes"), list) else []
+            includes_dupatta = bool(item.get("includes_dupatta", False))
+            dupatta_description = str(item.get("dupatta_description", "")).strip() or None
 
             # Negative constraints assembled dynamically
             negative_constraints = str(item.get("negative_constraints", "")).strip() or (
@@ -2302,6 +2514,8 @@ def analyze_garment_and_build_prompts(
                 cuff_design=cuff_design,
                 garment_length=garment_length,
                 negative_constraints=negative_constraints,
+                includes_dupatta=includes_dupatta,
+                dupatta_description=dupatta_description,
             )
 
             results.append(
@@ -2350,6 +2564,8 @@ def analyze_garment_and_build_prompts(
                     "visible_regions": visible_regions,
                     "occluded_regions": occluded_regions,
                     "unknown_attributes": unknown_attributes,
+                    "includes_dupatta": includes_dupatta,
+                    "dupatta_description": dupatta_description or "",
                     "negative_constraints": negative_constraints,
                     "prompt": final_prompt_str,
                     "prompt_source": f"openai:{model_name}",
