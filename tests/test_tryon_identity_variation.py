@@ -35,3 +35,25 @@ def test_complete_gown_with_dupatta_stays_complete_outfit():
     assert "DEFAULT LOWER GARMENT" not in prompt
     assert "Do not add a handbag" in prompt
     assert "floor-length gown must not become a calf-length dress" in prompt
+
+
+def test_floor_length_gown_bag_and_shoes_have_explicit_reference_inventory():
+    garment = {
+        "role": "full_outfit", "title": "Peach embroidered gown with dupatta",
+        "garment_length": "floor_length", "colors": "peach",
+        "patterns_and_design": "gold floral embroidery and wide flared skirt",
+        "drape_details": "long sheer dupatta with gold border", "has_logo": False,
+    }
+    accessories = [
+        {"title": "Beige handbag", "accessory_type": "handbag", "body_placement": "on shoulder", "design_details": "gold chain strap"},
+        {"title": "Gold sandals", "accessory_type": "shoes", "body_placement": "on feet", "design_details": "embroidered straps"},
+    ]
+    prompt, count = build_qwen_tryon_prompt("Original person", [garment], accessories)
+    assert count == 4
+    assert "<image2>: wear Peach embroidered gown" in prompt
+    assert "hem level=floor_length" in prompt
+    assert "<image3>: MUST visibly wear/carry Beige handbag" in prompt
+    assert "<image4>: MUST visibly wear/carry Gold sandals" in prompt
+    assert "Do not shorten clothing to expose shoes" in prompt
+    assert "Unbranded does NOT mean plain fabric" in prompt
+    assert "no embroidery patch" not in prompt

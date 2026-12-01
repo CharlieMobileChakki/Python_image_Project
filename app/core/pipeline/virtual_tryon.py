@@ -389,7 +389,7 @@ def process_virtual_tryon_pipeline(
             if g.get("has_logo") and g.get("logo_and_graphics") and "strictly none" not in g.get("logo_and_graphics", "").lower():
                 parts.append(f"Logo/Marks: {g['logo_and_graphics']}")
             elif g.get("has_logo") is False:
-                parts.append("Logo/Marks: None (Solid Plain Unbranded)")
+                parts.append("Brand logos: None; preserve original decorative patterns and embroidery")
             return " | ".join(parts)
 
         garment_details = [

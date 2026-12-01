@@ -74,6 +74,8 @@ Inspect EVERY visual pixel with extreme precision:
    * If `has_logo` is false: Write "STRICTLY NONE: 100% plain, unbranded solid fabric with zero chest logos, zero crests, zero patches, and zero text".
 7. `stitching_and_hardware`: Seams, topstitching (e.g., "contrast golden-tan heavy topstitching along seams and pockets", "tonal single-needle clean stitching"), buttons (shank metal buttons, resin buttons), zippers, rivets, and cuffs.
 8. `patterns_and_design`: Exhaustive pixel-level description covering silhouette/fit:
+9. `garment_length`: observed hem level: floor_length, ankle_length, calf_length, knee_length, short, or unknown. Do not infer from the category name alone.
+10. `included_components`: list of visible pieces within THIS reference, including an accompanying dupatta. `drape_details`: its length, border, transparency and placement, or empty if absent.
    * For a complete dress or outfit photographed with its dupatta: use role full_outfit, describe BOTH the dress and included drape, never classify the whole image as only a drape. Record hem length, skirt flare, waist placement, sleeve length, neckline depth, border width and motif distribution. Preserve the reference's floor-length versus midi distinction. Do not replace a gown with a generic kurta template.
    * For Tops & Kurtas: exact cut and length (e.g., traditional knee-length or calf-length tunic with side chaak slits vs cropped shirt), neckline (round keyhole, mandarin collar, V-split with button placket), embroidery motifs (yoke embroidery, gota patti, zari work, threadwork), sleeve length and cuff trim.
    * For Bottoms: exact silhouette (e.g., fluid wide-leg palazzo, relaxed straight ethnic trousers, traditional salwar gathers, or tailored chinos/jeans; strictly note if loose fluid hem vs tight tapered).
@@ -706,7 +708,7 @@ def _analyze_garment_single(
             api_key,
             model_name,
             base_url,
-            max_tokens=650,
+            max_tokens=1200,
         )
         title = str(parsed.get("title") or fallback["title"]).strip()
         patterns = str(parsed.get("patterns_and_design") or fallback["patterns_and_design"]).strip()
@@ -725,6 +727,19 @@ def _analyze_garment_single(
 
         if fabric_tex and fabric_tex.lower() not in patterns.lower():
             patterns = f"{patterns}. Fabric: {fabric_tex}".strip(". ")
+
+        garment_length = str(parsed.get("garment_length") or "unknown").strip()
+        included_components = parsed.get("included_components", [])
+        if not isinstance(included_components, list):
+            included_components = []
+        included_components = [component for component in included_components if isinstance(component, str)]
+        drape_details = str(parsed.get("drape_details") or "").strip()
+        if garment_length != "unknown":
+            patterns += f". Observed hem level: {garment_length}."
+        if included_components:
+            patterns += f" Included pieces: {', '.join(included_components)}."
+        if drape_details:
+            patterns += f" Included drape: {drape_details}."
 
         role_raw = parsed.get("role")
         title_clean = re.sub(r'[^a-zA-Z0-9]+', ' ', title.lower())
@@ -751,6 +766,9 @@ def _analyze_garment_single(
             "logo_and_graphics": logo_graphics,
             "stitching_and_hardware": stitching,
             "patterns_and_design": patterns,
+            "garment_length": garment_length,
+            "included_components": included_components,
+            "drape_details": drape_details,
         }
     except Exception as exc:
         logger.warning("Isolated garment #%d Vision analysis failed (%s); using fallback.", idx, exc)
@@ -1354,8 +1372,8 @@ def build_qwen_tryon_prompt(
             )
         else:
             logo_instruction = (
-                f"STRICTLY ZERO LOGOS / UNBRANDED: This {g['title']} is completely plain and unbranded with ABSOLUTELY NO chest logo, "
-                f"no crest, no emblem, no brand mark, no embroidery patch, and no text anywhere. Do NOT add, invent, or hallucinate any logo or brand symbol on this garment."
+                f"STRICTLY ZERO LOGOS / UNBRANDED: Do NOT add, invent, or hallucinate any logo or brand text on {g['title']}. "
+                "Unbranded does NOT mean plain fabric: preserve all observed embroidery, woven motifs, prints and decorative borders."
             )
 
         extra_layer_note = ""
@@ -1574,4 +1592,28 @@ def build_qwen_tryon_prompt(
     if custom_prompt and custom_prompt.strip():
         sections.append(f"Additional styling instruction: {custom_prompt.strip()}")
 
-    return " ".join(sections), next_tag_idx - 1
+    inventory = []
+    for reference_index, garment in enumerate(selected_garments, start=2):
+        inventory.append(
+            f"<image{reference_index}>: wear {garment.get('title', 'garment')}; "
+            f"hem level={garment.get('garment_length', 'follow visible reference')}; "
+            f"construction={garment.get('patterns_and_design', '')}; "
+            f"included drape={garment.get('drape_details') or 'retain any drape visible in this reference'}."
+        )
+    for reference_index, accessory in enumerate(selected_accessories, start=2 + len(selected_garments)):
+        if reference_index > MAX_TRYON_CONDITION_IMAGES:
+            break
+        inventory.append(
+            f"<image{reference_index}>: MUST visibly wear/carry {accessory.get('title', 'accessory')} "
+            f"{accessory.get('body_placement', '')}; do not omit or hide it behind the body."
+        )
+    priority = (
+        "REQUIRED SHOT: Same person as <image1>, wearing every selected reference below. "
+        + " ".join(inventory)
+        + " POSE: " + dynamic_pose_desc
+        + " Keep the full garment hem and included drape inside the frame. Do not shorten clothing to expose shoes. "
+        "For a supplied handbag, keep its body and strap visible beside the hip, with one hand naturally supporting "
+        "its handle or strap; keep the other elbow softly bent, shoulders relaxed and weight on one leg. "
+        "If no bag is supplied, do not create one. Garment fidelity and accessory presence take priority over styling. "
+    )
+    return priority + " ".join(sections), next_tag_idx - 1
