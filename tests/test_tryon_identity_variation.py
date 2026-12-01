@@ -53,7 +53,29 @@ def test_floor_length_gown_bag_and_shoes_have_explicit_reference_inventory():
     assert "<image2>: wear Peach embroidered gown" in prompt
     assert "hem level=floor_length" in prompt
     assert "<image3>: MUST visibly wear/carry Beige handbag" in prompt
-    assert "<image4>: MUST visibly wear/carry Gold sandals" in prompt
+    assert "<image4>: wear Gold sandals beneath the floor-length hem" in prompt
+    assert "fully visible on both feet" not in prompt
+    assert "chin gently lowered" in prompt
     assert "Do not shorten clothing to expose shoes" in prompt
     assert "Unbranded does NOT mean plain fabric" in prompt
     assert "no embroidery patch" not in prompt
+
+
+def test_knee_length_dress_does_not_hide_shoes_or_assume_floor_length():
+    from app.core.flow_b.tryon_stylist import _has_floor_length_garment
+
+    garment = {"role": "full_outfit", "title": "Anarkali dress", "garment_length": "knee_length",
+               "colors": "blue", "patterns_and_design": "knee-length flared dress", "has_logo": False}
+    assert not _has_floor_length_garment([garment])
+    prompt, _ = build_qwen_tryon_prompt("Person", [garment], [])
+    assert "FLOOR-LENGTH HEM PRIORITY" not in prompt
+    assert "Complete the look with clean understated" in prompt
+
+
+def test_floor_length_text_fallback_and_expression_variations():
+    garment = {"title": "Floor-length evening dress", "role": "full_outfit"}
+    poses = [_determine_dynamic_pose("female", "formal", [garment], [], pose_variant=index)
+             for index in range(4)]
+    assert len(set(poses)) == 4
+    assert any("downward gaze" in pose for pose in poses)
+    assert all("preserving facial structure" in pose for pose in poses)

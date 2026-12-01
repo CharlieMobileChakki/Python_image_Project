@@ -1041,6 +1041,19 @@ def _describe_model_gender(avatar_gender: str) -> str:
     return "the same person with their original build, age and natural proportions"
 
 
+def _has_floor_length_garment(selected_garments: list[dict[str, Any]]) -> bool:
+    for garment in selected_garments:
+        length = str(garment.get("garment_length") or "unknown").strip().lower()
+        if length in ("floor_length", "floor-length", "floor length"):
+            return True
+        if length not in ("", "unknown"):
+            continue
+        description = f"{garment.get('title', '')} {garment.get('patterns_and_design', '')}".lower()
+        if re.search(r"\b(?:floor[- ]length|floor[- ]sweeping|hem touching (?:the )?floor)\b", description):
+            return True
+    return False
+
+
 def _determine_dynamic_pose(
     avatar_gender: str,
     occasion: str,
@@ -1060,13 +1073,21 @@ def _determine_dynamic_pose(
             "A quiet three-quarter stance, one foot slightly forward, hands loosely relaxed at different heights.",
             "A relaxed front-facing stance with a subtle hip weight shift and a soft bend in one elbow.",
         )
+        if _has_floor_length_garment(selected_garments):
+            variations = (
+                "A gentle three-quarter torso turn, weight on the back leg, one forearm softly raised to guide the supplied drape if present, the other elbow relaxed; chin gently lowered with a soft smile.",
+                "An elegant stationary weight shift, one hand resting lightly beside the waist and the other relaxed away from the skirt; head gently turned with a calm, warm expression.",
+                "A poised slight torso turn with relaxed shoulders and asymmetric elbows; a subtle downward gaze and gentle closed-lip smile while the skirt falls naturally to the floor.",
+                "A relaxed editorial stance with one elbow softly bent and the other hand beside the hip, a small head tilt and natural smile; preserve the full skirt spread.",
+            )
         garment_context = "; ".join(str(garment.get("title", "")) for garment in selected_garments)
         accessory_context = "; ".join(str(accessory.get("title", "")) for accessory in selected_accessories)
         return (
             f"Natural living-human fashion pose: {variations[pose_variant % len(variations)]} "
             f"Adapt movement to the actual cut and mobility of these garments: {garment_context}. "
             f"Only interact with accessories actually supplied: {accessory_context or 'none'}. "
-            "Keep face near frontal, eyes visible and expression close to the identity reference. "
+            "Keep face near frontal with only a small head turn; allow subtle gaze and smile changes, "
+            "while preserving facial structure, age, eye shape, lip anatomy and skin tone. "
             "Keep hands away from the face and important garment motifs. Use a pocket only if visibly present; "
             "otherwise relax the hand beside the body. Support a supplied bag strap or drape naturally, "
             "without inventing props. Respect narrow skirts, long hems and layered clothing when stepping. "
@@ -1181,7 +1202,7 @@ def _determine_photography_style(
             "High-End Fashion Editorial",
             "Editorial studio photography shot on Hasselblad H6D-100c with 85mm portrait prime lens at f/3.2. "
             "Sculptural three-point lighting: large diffused key octabox from high 45-degree angle creating flattering facial bone structure definition, "
-            "gentle ambient fill light, subtle rim light separating hair from background, and natural soft grounding floor shadows beneath both shoes "
+            "gentle ambient fill light, subtle rim light separating hair from background, and natural soft grounding floor shadows beneath the subject "
             "against a spotless seamless warm alabaster infinity cyclorama backdrop (#F4F1EC) with zero wall seams, zero panel grooves, and zero vertical lines."
         )
 
@@ -1205,7 +1226,7 @@ def _determine_photography_style(
         "Premium Studio Catalog Lookbook",
         "Commercial fashion catalog photograph shot with an 85mm portrait lens with edge-to-edge optical sharpness. "
         "Flattering large softbox key lighting providing even, soft illumination across the entire body, "
-        "crisp micro-textures on skin pores and textile fibers, realistic floor contact shadows under both shoes, "
+        "crisp micro-textures on skin pores and textile fibers, realistic floor contact shadows beneath the subject, "
         "and spotless seamless warm alabaster infinity cyclorama backdrop (#F4F1EC) with zero wall seams, zero panel grooves, and zero vertical lines."
     )
 
@@ -1462,7 +1483,12 @@ def build_qwen_tryon_prompt(
             f"DEFAULT LOWER GARMENT (NO BOTTOM UPLOADED): Dress the lower body cleanly in {bottom_desc}."
         )
 
+    floor_length = _has_floor_length_garment(selected_garments)
     extra_footwear_hint = (
+        "FLOOR-LENGTH HEM PRIORITY: The skirt reaches the floor and may naturally cover both shoes. "
+        "Do not expose ankles, lift the hem, shorten the skirt or force footwear into view. "
+        "Any supplied shoes stay underneath the garment with only physically natural visibility."
+        if floor_length else
         "Complete the look with clean understated neutral/black footwear matching the outfit."
         if not has_shoes
         else "Keep the exact footwear from its reference accessory image fully visible on both feet planted naturally on the studio floor."
@@ -1516,7 +1542,7 @@ def build_qwen_tryon_prompt(
     sections = [
         (
             "REFERENCE AUTHORITY: Image1 supplies only the person's identity; garment images supply clothing. "
-            "Preserve facial width, cheek volume, eye spacing, smile shape and visible tooth arrangement, "
+            "Preserve facial width, cheek volume, eye spacing, lip anatomy and visible tooth arrangement; allow subtle expression changes, "
             "including natural asymmetry and skin undertone. Do not substitute a similar-looking model. "
             "PRODUCT LOCK: Preserve each garment's hem length, sleeve coverage, neckline, waist placement, "
             "skirt flare, border width and motif layout. A floor-length gown must not become a calf-length dress. "
@@ -1558,7 +1584,7 @@ def build_qwen_tryon_prompt(
             f"Full-length fashion photography of {model_gender_phrase}. "
             f"{biometric_proportions_directive} "
             f"{dynamic_pose_desc} "
-            "The model fills roughly 86-90% of the vertical frame height from top of hair near upper edge down to shoes on the studio floor. "
+            "Frame the complete person and garment from hair to the lowest hem or train with comfortable margins. Footwear need not be visible beneath long clothing. "
             f"{posture_hand_mandate}"
         ),
         (
@@ -1587,7 +1613,7 @@ def build_qwen_tryon_prompt(
     sections.append(
         f"PHOTOGRAPHY DIRECTION ({style_label}): "
         f"{photo_direction} "
-        f"{extra_footwear_hint} Realistic grounding contact shadows on the clean studio floor under both shoes. Sharp 8K skin pores, authentic individual hair strands, and realistic textile weave. Anatomically accurate hands with natural relaxed fingers."
+        f"{extra_footwear_hint} Realistic grounding contact shadows beneath the person and garment hem. Natural skin texture, authentic individual hair strands, and realistic textile weave. Anatomically accurate hands with natural relaxed fingers."
     )
     if custom_prompt and custom_prompt.strip():
         sections.append(f"Additional styling instruction: {custom_prompt.strip()}")
@@ -1603,6 +1629,10 @@ def build_qwen_tryon_prompt(
     for reference_index, accessory in enumerate(selected_accessories, start=2 + len(selected_garments)):
         if reference_index > MAX_TRYON_CONDITION_IMAGES:
             break
+        is_footwear = any(word in str(accessory.get("accessory_type", "")).lower() for word in ("shoe", "heel", "sandal", "boot", "sneaker", "footwear"))
+        if floor_length and is_footwear:
+            inventory.append(f"<image{reference_index}>: wear {accessory.get('title', 'footwear')} beneath the floor-length hem; natural occlusion is required, visible shoes are not required.")
+            continue
         inventory.append(
             f"<image{reference_index}>: MUST visibly wear/carry {accessory.get('title', 'accessory')} "
             f"{accessory.get('body_placement', '')}; do not omit or hide it behind the body."
@@ -1612,6 +1642,7 @@ def build_qwen_tryon_prompt(
         + " ".join(inventory)
         + " POSE: " + dynamic_pose_desc
         + " Keep the full garment hem and included drape inside the frame. Do not shorten clothing to expose shoes. "
+        + extra_footwear_hint + " "
         "For a supplied handbag, keep its body and strap visible beside the hip, with one hand naturally supporting "
         "its handle or strap; keep the other elbow softly bent, shoulders relaxed and weight on one leg. "
         "If no bag is supplied, do not create one. Garment fidelity and accessory presence take priority over styling. "
