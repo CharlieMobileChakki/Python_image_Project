@@ -204,7 +204,7 @@ def create_parent_outfit_from_items(
             role = EnsembleRole.DUPATTA
         elif "kurta" in cat or "kurti" in cat or "anarkali" in cat or "kurta" in lbl_low or "top" in cat:
             role = EnsembleRole.UPPER_GARMENT
-        elif any(k in cat for k in ("pant", "churidar", "salwar", "palazzo", "trousers", "pajama")):
+        elif any(k in cat for k in ("pant", "churidar", "salwar", "palazzo", "sharara", "gharara", "trousers", "pajama")):
             role = EnsembleRole.LOWER_GARMENT
         elif "waistcoat" in cat or "waistcoat" in lbl_low:
             role = EnsembleRole.WAISTCOAT

@@ -300,7 +300,15 @@ CRITICAL RULES:
      * Extract `button_arrangement`: exact visible buttons (e.g. 'full vertical center button line with metal shank buttons', '2-button single breasted', 'none')
      * Extract `hem_style`: 'straight hem', 'curved shirt hem', 'elastic hem'
      * Extract `outerwear_type`: 'work_jacket', 'blazer_suit', 'bomber', 'chore_coat', 'casual_jacket', 'none'
-     * Extract `trouser_fit`: 'roomy wide-leg', 'relaxed fit', 'straight-leg', 'slim-fit', 'bootcut'
+     * Extract `trouser_fit`: visually observed cut & fit (`wide_leg_palazzo`, `flared_sharara`, `pleated_salwar`, `skinny_churidar_gathers`, `straight_tailored`, `roomy wide-leg`, `bell_bottom`, `relaxed fit`, `straight-leg`, `slim-fit`, `bootcut`) — NEVER hardcode one fit across different outfits
+     * LOWER-GARMENT SILHOUETTE & HEM BORDER DISCRIMINATION (MANDATORY):
+       - Inspect the ACTUAL lower-leg & ankle width from knee to hem before naming ethnic or western pants:
+         * `palazzo` (`trouser_fit: "wide_leg_palazzo"`): Loose, flowing wide legs falling generously to wide open horizontal ankle hems (`hem width >= knee width`). NEVER label wide palazzo pants as `churidar`!
+         * `sharara` / `gharara` (`trouser_fit: "flared_sharara"`): Fitted at upper thigh/knee then generously flared into wide pleated panels below the knee.
+         * `churidar` (`trouser_fit: "skinny_churidar_gathers"`): ONLY if tight/fitted all down the calves WITH tight horizontal bangle-like ankle gathers (`churis`).
+         * `salwar` / `patiala` (`trouser_fit: "pleated_salwar"`): Pleated hip/thigh volume tapering into structured ankle cuffs (`poncha`).
+         * `pants` / `straight_suit_pants` (`trouser_fit: "straight_tailored"` or `"slim-fit"`): Clean straight or gently tapered suit trouser legs without churidar gathers.
+       - ALWAYS inspect bottom ankle cuffs (`y = 0.78..0.98`) of pants/palazzo/sharara/salwar! If floral embroidery, zari work, gota, scalloped lace, or woven borders are visible along the bottom cuffs of the pants, set `pattern_and_embroidery.has_embroidery = true` and record exact border width, motifs, and colors in `pattern_and_embroidery.regions.bottom_border` AND in `garment_description`!
      * Extract `wash_and_finish`: e.g. 'vintage stone wash with localized knee/thigh fading and whiskering', 'uniform raw indigo'
      * Extract `distinctive_details`: structured dict with badges (count, text, side), sleeve_stripes, loops (carpenter loop color/side), reinforcement_panels (knee panels), pockets, stitching
      * Extract `asymmetric_features`: list of one-sided features kept strictly on the observed side
@@ -446,14 +454,14 @@ CRITICAL RULES:
    - For Indian ethnic suits (Salwar Suit, Anarkali, Male Kurta Pajama):
      Extract ONLY the genuinely visible components as separate entries in "garments" (DO NOT invent missing dupatta/bottoms if not visible!):
      - Item 1: "upper_clothes" or "dress" for the Kurta/Kurti (box [ymin=100..200, ymax=680..800]).
-     - Item 2: "pants" for matching Trousers / Salwar / Churidar / Pajama (box [ymin=600..720, ymax=960..1000]).
+     - Item 2: Matching bottom garment — classify dynamically by visually observed cut & ankle cuffs: choose `"palazzo"`, `"sharara"`, `"salwar"`, `"churidar"`, or `"pants"`, set matching `trouser_fit`, AND inspect ankle cuffs (`y = 0.78..0.98`) to record any hem embroidery/zari border in `pattern_and_embroidery.regions.bottom_border` (box [ymin=550..720, ymax=970..1000]). Never default wide palazzo pants to "churidar"!
      - Item 3 (ONLY if visibly worn/draped): "dupatta" for the matching Dupatta / Scarf (box tightly framing the dupatta drape).
      Set `is_part_of_ensemble: true`, `ensemble_role` ("upper_garment" | "lower_garment" | "dupatta" | "saree_body" | "blouse"), and shared `matching_set_id`.
    - For Checked, Gingham, Plaid, Tartan, Striped, or Floral Printed Garments:
      Explicitly populate `pattern_and_embroidery` with `pattern_type`, `check_size` (micro / small / medium / large), `grid_orientation` (orthogonal / diagonal_bias), and `pattern_colors`, PLUS pocket pattern placement, spread/button-down collar, cuffs, and full vertical button placket.
 
 17. Allowed category values:
-   - For Apparel: "upper_clothes", "pants", "dress", "skirt", "saree", "lehenga", "dupatta", "churidar", "salwar", "palazzo"
+   - For Apparel: "upper_clothes", "pants", "dress", "skirt", "saree", "lehenga", "dupatta", "churidar", "salwar", "palazzo", "sharara"
    - For Neckwear / Accessories: "tie", "scarf", "stole", "shawl"
    - For Jewelry: "necklace", "ring", "earrings", "bangles"
 
@@ -1590,23 +1598,85 @@ def _build_final_prompt(
     elif cat in ("pants", "skirt", "churidar", "salwar", "palazzo", "sharara", "pyjama", "pajama"):
         is_ethnic_bottom = (
             cat in ("salwar", "churidar", "palazzo", "sharara", "pyjama", "pajama")
-            or any(k in label_clean.lower() for k in ("churidar", "salwar", "palazzo", "sharara", "pyjama", "pajama", "ethnic pant", "anarkali pant", "suit pant", "kurta pant", "dhoti"))
-            or any(k in full_text for k in ("churidar", "salwar", "palazzo", "sharara", "pyjama", "pajama", "ethnic pant", "anarkali pant", "kurti pant", "kurta pant", "dhoti", "anarkali suit", "salwar suit", "punjabi suit"))
+            or any(k in label_clean.lower() for k in ("churidar", "salwar", "palazzo", "sharara", "gharara", "pyjama", "pajama", "ethnic pant", "anarkali pant", "suit pant", "kurta pant", "dhoti"))
+            or any(k in full_text for k in ("churidar", "salwar", "palazzo", "sharara", "gharara", "pyjama", "pajama", "ethnic pant", "anarkali pant", "kurti pant", "kurta pant", "dhoti", "anarkali suit", "salwar suit", "punjabi suit"))
         )
 
         if is_ethnic_bottom:
-            is_churidar = "churidar" in full_text or "churidar" in label_clean.lower()
-            is_salwar = "salwar" in full_text or "salwar" in label_clean.lower()
-            is_palazzo = "palazzo" in full_text or "palazzo" in label_clean.lower() or "sharara" in full_text
+            # Dynamic subtype classification from observed category, label, trouser_fit & silhouette (NEVER hardcode churidar!)
+            fit_norm = (trouser_fit or "").strip().lower()
+            sil_norm = str(silhouette or "").strip().lower()
+            primary_cues = f"{cat} {label_clean.lower()} {fit_norm} {sil_norm}"
+            pe_dict = pattern_and_embroidery if isinstance(pattern_and_embroidery, dict) else {}
+            pe_regions = pe_dict.get("regions", {}) if isinstance(pe_dict.get("regions"), dict) else {}
+            hem_border_desc = (
+                pe_regions.get("bottom_border")
+                or (hem_style if hem_style and any(k in hem_style.lower() for k in ("embroid", "zari", "border", "lace", "scallop", "gota")) else None)
+            )
+            has_bottom_emb = (
+                bool(pe_dict.get("has_embroidery"))
+                or bool(hem_border_desc)
+                or any(k in full_text for k in ("embroid", "zari", "border", "gota", "motif", "sequin", "mirror", "floral hem", "ankle border"))
+            )
 
-            if is_churidar:
-                ethnic_cut_desc = "traditional Indian churidar pants (tapered slim cut along calves with authentic soft ankle gathers / churis at the bottom cuffs)"
-            elif is_salwar:
-                ethnic_cut_desc = "traditional Indian salwar (generous pleated ethnic volume through hips and thighs with tapered ankle cuffs)"
+            is_sharara = any(k in primary_cues for k in ("sharara", "gharara")) or any(k in full_text for k in ("sharara", "gharara"))
+            is_palazzo = (not is_sharara) and (
+                any(k in primary_cues for k in ("palazzo", "wide_leg", "wide-leg", "wide leg", "flared", "culotte", "baggy"))
+                or (any(k in full_text for k in ("palazzo", "wide-leg pant", "wide leg pant", "flared ethnic pant")) and "churidar" not in primary_cues)
+            )
+            is_salwar = (not is_sharara and not is_palazzo) and (
+                any(k in primary_cues for k in ("salwar", "patiala", "afghani", "dhoti", "pleated"))
+                or any(k in full_text for k in ("patiala", "afghani salwar", "dhoti pant"))
+            )
+            is_churidar = (not is_sharara and not is_palazzo and not is_salwar) and (
+                "churidar" in primary_cues
+                or ("churis" in full_text or "ankle gather" in full_text)
+                or ("churidar" in full_text and not any(k in full_text for k in ("straight", "palazzo", "sharara", "wide")))
+            )
+
+            if is_sharara:
+                ethnic_cut_desc = (
+                    "traditional Indian sharara / gharara (fitted cleanly from waist to upper knee, then generously flared "
+                    "into voluminous flowing wide-leg pleated lower panels down to wide ankle hems)"
+                )
+                neg_cut_str = "skinny legs, tight calves, churidar ankle gathers, slim straight trousers, pencil cut"
             elif is_palazzo:
-                ethnic_cut_desc = "traditional Indian palazzo / flared ethnic pants with wide fluid drape"
+                ethnic_cut_desc = (
+                    "traditional Indian wide-leg palazzo pants (generous, relaxed, straight-to-flared wide-cut legs falling "
+                    "smoothly down from waist/hips to wide, open horizontal ankle hems)"
+                )
+                neg_cut_str = "skinny legs, tight calves, tapered ankles, churidar ankle gathers, slim cigarette pants"
+            elif is_salwar:
+                ethnic_cut_desc = (
+                    "traditional Indian salwar (generous pleated ethnic volume through hips and thighs tapering neatly into "
+                    "structured bottom ankle cuffs/poncha)"
+                )
+                neg_cut_str = "skinny jeans, western dress trousers, narrow tight churidar calves"
+            elif is_churidar:
+                ethnic_cut_desc = (
+                    "traditional Indian churidar pants (tapered slim cut along calves with authentic soft ankle gathers / churis at the bottom cuffs)"
+                )
+                neg_cut_str = "wide flared palazzo legs, baggy trousers"
             else:
-                ethnic_cut_desc = "traditional Indian ethnic suit pants / straight-cut cigarette pants with clean fluid drape"
+                ethnic_cut_desc = (
+                    "traditional Indian straight-cut suit pants / ethnic pajama trousers with clean plumb vertical legs, "
+                    "matched leg opening width, and authentic fluid drape"
+                )
+                neg_cut_str = "skinny churidar ankle gathers (unless visible), extreme flare (unless visible)"
+
+            if has_bottom_emb:
+                b_txt = hem_border_desc or "dense decorative floral/zari border embroidery along both bottom ankle hems"
+                hem_emb_clause = (
+                    f"CRITICAL LOWER-HEM EMBROIDERY & BORDER PRESERVATION: Faithfully reconstruct the {b_txt} along BOTH bottom leg cuffs "
+                    "at its exact border height, motif pattern, scalloped/straight edge shape, and thread colors matching the reference photo! "
+                    "ABSOLUTELY DO NOT erase, simplify, or strip this ankle-hem embroidery into plain solid pants!"
+                )
+                hem_summary_txt = "with exact observed bottom-hem embroidery/border preserved identically"
+            else:
+                hem_emb_clause = (
+                    "Preserve the clean, solid, unembellished bottom ankle hems matching the reference photo without adding any invented embroidery or trim."
+                )
+                hem_summary_txt = "clean seamless hem finish"
 
             isolation_header = (
                 "Generate an empty 3D ghost-mannequin e-commerce studio catalog product photograph (Myntra / FabIndia / Ajio Fashion hero shot) showing EXCLUSIVELY the standalone "
@@ -1617,7 +1687,7 @@ def _build_final_prompt(
                 "The waistband is a clean, smooth ethnic waistband (concealed elasticated waistband or internal drawstring/nada). "
                 "ABSOLUTELY DO NOT generate, paint, or add any belt loops, NO waist belt, NO front fly button, NO metal shank button, NO zipper fly placket, and NO pressed vertical suiting creases! "
                 "This is NOT a pair of Western formal office trousers or business suit pants! "
-                "Reconstruct clean, authentic Indian ethnic tailoring: seamless smooth front waist, authentic fluid fabric drape, and clean hem finish. "
+                f"Reconstruct clean, authentic Indian ethnic tailoring: seamless smooth front waist, exact leg width and cut from reference, authentic fluid fabric drape, and {hem_summary_txt}. "
                 "CRITICAL ISOLATION RULE: ABSOLUTELY DO NOT GENERATE ANY KURTA, ANARKALI, TOP, DUPATTA, SHIRT, SLEEVES, CHEST, TORSO, OR UPPER BODY! "
                 "Generate EXCLUSIVELY the standalone ethnic pants by themselves with NO upper body garment attached! "
                 "No human body, NO head, NO face, NO hair, NO neck, NO skin, NO arms, NO hands, NO legs, NO feet."
@@ -1626,18 +1696,26 @@ def _build_final_prompt(
             pose_rectification = (
                 "MANDATORY E-COMMERCE POSE STRAIGHTENING: "
                 "1. Symmetrical upright presentation: Both pant legs hang straight and symmetrically down along the vertical plumb axis with horizontally level waistband across the top (open 3D hollow waistband aperture) and both ankle cuffs aligned at the exact same horizontal baseline height. "
-                f"2. {ethnic_cut_desc}: Smooth natural 3D depth on an invisible 3D ghost mannequin. "
-                "3. Clean smooth fabric drape: Zero western ironed suit creases, zero belt loops, zero front button fly. "
-                "4. Empty hollow 3D waistband aperture at top and open bottom ankle leg cuffs showing hollow interior with zero human body inside."
+                f"2. {ethnic_cut_desc}: Smooth natural 3D depth on an invisible 3D ghost mannequin strictly preserving the observed leg volume and hem width without narrowing or exaggerating. "
+                f"3. {hem_emb_clause} "
+                "4. Clean smooth fabric drape: Zero western ironed suit creases, zero belt loops, zero front button fly. "
+                "5. Empty hollow 3D waistband aperture at top and open bottom ankle leg cuffs showing hollow interior with zero human body inside."
             )
 
             garment_lock = (
                 "STRICT AUTHENTICITY & DESIGN CLONING (DRESS WAHI REHNA CHAHIYE): "
                 "While straightening the pose into the e-commerce studio display, you MUST preserve the EXACT ethnic bottom wear from the reference photo! "
                 f"{fabric_clause}"
+                f"{pattern_lock_clause}"
                 f"{logo_clause}"
                 f"{distinctive_clause}"
-                "Faithfully replicate the identical real-world dye color, hue, lightness, smooth fabric weave (silk, cotton, crepe, or rayon), clean seamless front, and authentic ethnic silhouette directly from the reference photo without changing the garment into Western formal trousers."
+                "Faithfully replicate the identical real-world dye color, hue, lightness, smooth fabric weave (silk, cotton, crepe, or rayon), clean seamless front, ankle hem borders/embroidery, and authentic ethnic silhouette directly from the reference photo without altering its cut."
+            )
+
+            neg_ethnic_bot = (
+                f"STRICT NEGATIVE CONSTRAINTS (MANDATORY EXCLUSIONS): "
+                f"{neg_cut_str}, kurta, anarkali, dupatta, shirt, belt loops, waist belt, front fly button, zipper fly, "
+                "western formal suit creases, human skin, human legs, feet, shoes, background shadows."
             )
 
             return (
@@ -1645,6 +1723,7 @@ def _build_final_prompt(
                 f"{pose_rectification} "
                 f"{garment_lock} "
                 f"{surface_rejection} "
+                f"{neg_ethnic_bot} "
                 f"Exact standalone ethnic bottom wear to isolate and faithfully reconstruct from reference photo: {desc_clean}. "
                 f"{ETHNIC_BOTTOM_STUDIO_RULES}"
             )
@@ -2082,7 +2161,9 @@ def analyze_garment_and_build_prompts(
         target_norm = (target_garment or "all").strip().lower()
         results: list[dict[str, Any]] = []
 
-        APPAREL_CATS = {"dress", "upper_clothes", "pants", "skirt", "saree", "lehenga", "tie", "dupatta", "scarf", "stole", "shawl", "churidar", "salwar", "palazzo"}
+        APPAREL_CATS = {"dress", "upper_clothes", "pants", "skirt", "saree", "lehenga", "tie", "dupatta", "scarf", "stole", "shawl", "churidar", "salwar", "palazzo", "sharara", "gharara", "pyjama", "pajama"}
+        LOWER_CAT_FAMILY = {"pants", "churidar", "salwar", "palazzo", "sharara", "gharara", "pyjama", "pajama", "skirt"}
+        UPPER_CAT_FAMILY = {"upper_clothes", "kurta", "kurti", "shirt", "jacket", "coat", "blazer", "top", "blouse"}
         JEWELRY_CATS = {"necklace", "ring", "earrings", "bangles"}
         has_apparel = any(str(it.get("category", "")).strip().lower() in APPAREL_CATS for it in items)
 
@@ -2131,6 +2212,10 @@ def analyze_garment_and_build_prompts(
             silhouette_type = str(silhouette_data.get("silhouette_type", "") or item.get("silhouette", "")).strip().lower() or None
             if not gender_category and silhouette_data.get("gender_category"):
                 gender_category = str(silhouette_data["gender_category"]).strip().lower() or None
+            if not trouser_fit and garment_subtype:
+                trouser_fit = garment_subtype
+            if not silhouette_type and garment_subtype:
+                silhouette_type = garment_subtype.lower()
             side_slits = str(silhouette_data.get("side_slits", "") or item.get("side_slits", "")).strip().lower() or None
             garment_length = str(silhouette_data.get("garment_length", "") or item.get("garment_length", "")).strip().lower() or None
 
@@ -2173,8 +2258,15 @@ def analyze_garment_and_build_prompts(
 
             if not desc:
                 continue
-            if target_norm != "all" and cat != target_norm:
-                continue
+            if target_norm != "all":
+                target_match = (
+                    cat == target_norm
+                    or (target_norm == "pants" and cat in LOWER_CAT_FAMILY)
+                    or (target_norm == "upper_clothes" and cat in UPPER_CAT_FAMILY)
+                    or (target_norm == "saree" and cat in {"saree", "sari", "lehenga"})
+                )
+                if not target_match:
+                    continue
             final_prompt_str = _build_final_prompt(
                 garment_description=desc,
                 category=cat,

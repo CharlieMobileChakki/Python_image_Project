@@ -179,6 +179,10 @@ def get_optimal_item_reference_crop(
                 logger.info("Extending crop bottom for full-length garment '%s' to protect skirt/drape/train.", cat_str)
                 bottom = max(bottom, int(h * 0.98))
                 box_h = bottom - top
+            elif is_lower_body and norm_ymax >= 0.72 and h > w * 1.1:
+                # Protect ankle cuffs and hem embroidery/zari borders on floor-grazing palazzo/sharara/trousers
+                bottom = max(bottom, int(h * 0.97))
+                box_h = bottom - top
             elif is_ethnic_kurta_dress and norm_ymax <= 0.70 and h > w * 1.1:
                 logger.info(
                     "Extending crop bottom for ethnic garment '%s' (norm_ymax=%.2f) to protect hem border.",

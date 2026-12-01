@@ -241,6 +241,31 @@ class TestMultiPieceEnsemblesAndSmartRouting:
         assert "CRITICAL SAREE PRESERVATION" in saree_prompt
         assert "STRICTLY ZERO ADDED LOGOS / UNBRANDED" in saree_prompt
 
+    def test_dynamic_ethnic_bottom_palazzo_vs_sharara_vs_churidar(self):
+        palazzo_prompt = _build_final_prompt(
+            garment_description="Black wide-leg palazzo pants with heavy gold floral embroidery border along ankle hems",
+            category="palazzo",
+            recognized_label="Black Embroidered Palazzo Pants",
+            trouser_fit="wide_leg_palazzo",
+            pattern_and_embroidery={
+                "has_embroidery": True,
+                "regions": {"bottom_border": "heavy gold floral border along wide ankle hems"},
+            },
+        )
+        assert "wide-leg palazzo pants" in palazzo_prompt.lower()
+        assert "heavy gold floral border along wide ankle hems" in palazzo_prompt.lower()
+        assert "churidar ankle gathers" in palazzo_prompt.lower()  # In STRICT NEGATIVE CONSTRAINTS!
+        assert "CRITICAL LOWER-HEM EMBROIDERY & BORDER PRESERVATION" in palazzo_prompt
+
+        churidar_prompt = _build_final_prompt(
+            garment_description="Maroon fitted churidar pants with ankle churis",
+            category="churidar",
+            recognized_label="Maroon Fitted Churidar",
+            trouser_fit="skinny_churidar_gathers",
+        )
+        assert "soft ankle gathers / churis" in churidar_prompt.lower()
+        assert "wide flared palazzo legs" in churidar_prompt.lower()  # In negative constraints!
+
     def test_real_studio_kurta_image_routing_if_present(self):
         kp_path = Path("input/wwwwwwwwwww.jpg")
         if kp_path.exists():
