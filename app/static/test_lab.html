@@ -79,8 +79,8 @@
     <!-- Execution Controls -->
     <div class="lab-toolbar">
       <div class="lab-group">
-        <button id="btnRunGate" class="btn-lab primary" onclick="startRun('priority_gate_then_all')">⚡ Run Priority 5 Gate → All</button>
-        <button id="btnRunAll" class="btn-lab" onclick="startRun('all')">▶ Run All</button>
+        <button id="btnRunGate" class="btn-lab primary" onclick="startRun('real_priority_gate')">⚡ Run Real Priority Gate</button>
+        <button id="btnRunAll" class="btn-lab" onclick="startRun('all')">▶ Run All Real Photos</button>
         <button id="btnRunSelected" class="btn-lab" onclick="startSelectedRun()">☑ Run Selected</button>
         <button id="btnRunFailed" class="btn-lab warn" onclick="startRun('failed_only')">↻ Run Failed / Uncertain</button>
         <button id="btnStop" class="btn-lab danger" onclick="stopRun()" disabled>■ Stop</button>
@@ -131,13 +131,13 @@
       </div>
     </div>
 
-    <!-- Separate Automated vs Manual Summary Counters -->
+    <!-- Separate Real-Photo Acceptance vs Missing/Synthetic & Manual Summary Counters -->
     <div class="stat-strip">
-      <div class="stat-card"><small>Total Dataset Cases</small><strong id="statTotal">0</strong></div>
-      <div class="stat-card"><small>Automated Passed</small><strong id="statPassed" style="color:#16D6A0;">0</strong></div>
-      <div class="stat-card"><small>Automated Needs Review</small><strong id="statReview" style="color:#FBBF24;">0</strong></div>
-      <div class="stat-card"><small>Automated Failed</small><strong id="statFailed" style="color:#F87171;">0</strong></div>
-      <div class="stat-card"><small>Pending / Not Run</small><strong id="statPending" style="color:#CBD5E1;">0</strong></div>
+      <div class="stat-card"><small>Real Photos (Acceptance Pool)</small><strong id="statTotal">0</strong></div>
+      <div class="stat-card"><small>Real Passed (Rate)</small><strong id="statPassed" style="color:#16D6A0;">0</strong></div>
+      <div class="stat-card"><small>Real Needs Review</small><strong id="statReview" style="color:#FBBF24;">0</strong></div>
+      <div class="stat-card"><small>Real Failed</small><strong id="statFailed" style="color:#F87171;">0</strong></div>
+      <div class="stat-card"><small>Missing Orig / Synthetic Excl.</small><strong id="statPending" style="color:#CBD5E1;">0 / 0</strong></div>
       <div class="stat-card"><small>Manual Visual Approved</small><strong id="statManualApp" style="color:#38BDF8;">0</strong></div>
       <div class="stat-card"><small>Manual Visual Rejected</small><strong id="statManualRej" style="color:#F87171;">0</strong></div>
       <div class="stat-card"><small>GPU Usage / Est. Cost</small><strong id="statGpuCost" style="font-size:16px;">0s / $0.0000</strong></div>
@@ -155,15 +155,15 @@
     <!-- Filters & Selection -->
     <div class="filter-bar">
       <div class="lab-group" id="filterPills">
-        <button class="filter-pill active" onclick="setFilter('all', this)">All</button>
-        <button class="filter-pill" onclick="setFilter('passed', this)">Automated Passed</button>
-        <button class="filter-pill" onclick="setFilter('failed', this)">Automated Failed</button>
-        <button class="filter-pill" onclick="setFilter('needs_review', this)">Uncertain / Needs Review</button>
-        <button class="filter-pill" onclick="setFilter('pending', this)">Pending</button>
-        <button class="filter-pill" onclick="setFilter('priority', this)">Priority 5 Gate</button>
-        <button class="filter-pill" onclick="setFilter('cached', this)">Cached Reuse</button>
-        <button class="filter-pill" onclick="setFilter('fresh', this)">Fresh GPU Runs</button>
-        <button class="filter-pill" onclick="setFilter('manual_unreviewed', this)">Manual Unreviewed</button>
+        <button class="filter-pill active" onclick="setFilter('real_all', this)">Real Photos Only</button>
+        <button class="filter-pill" onclick="setFilter('real_regression', this)">Real Priority Gate</button>
+        <button class="filter-pill" onclick="setFilter('real_unseen', this)">Unseen Real</button>
+        <button class="filter-pill" onclick="setFilter('passed', this)">Passed</button>
+        <button class="filter-pill" onclick="setFilter('failed', this)">Failed</button>
+        <button class="filter-pill" onclick="setFilter('needs_review', this)">Uncertain / Review</button>
+        <button class="filter-pill" onclick="setFilter('missing_real', this)">Missing Real Input</button>
+        <button class="filter-pill" onclick="setFilter('synthetic', this)">Synthetic Quarantined</button>
+        <button class="filter-pill" onclick="setFilter('all', this)">All Entries</button>
       </div>
       <div class="lab-group">
         <button class="btn-lab" onclick="toggleSelectAll(true)">Select Visible</button>
@@ -177,7 +177,7 @@
 
   <script>
     let labState = null;
-    let currentFilter = 'all';
+    let currentFilter = 'real_all';
     let selectedIds = new Set();
     let pollHandle = null;
 
@@ -224,15 +224,16 @@
       return labState.items.filter(m => {
         const c = m.case;
         const r = m.result;
-        const st = r ? r.automated_status : 'pending';
-        if (currentFilter === 'passed') return st === 'passed';
-        if (currentFilter === 'failed') return st === 'failed';
-        if (currentFilter === 'needs_review') return st === 'needs_review';
-        if (currentFilter === 'pending') return !r || st === 'pending';
-        if (currentFilter === 'priority') return Boolean(c.priority_gate);
-        if (currentFilter === 'cached') return Boolean(r && r.is_cached);
-        if (currentFilter === 'fresh') return Boolean(r && !r.is_cached && r.gpu_invoked);
-        if (currentFilter === 'manual_unreviewed') return !r || (r.manual_status || 'unreviewed') === 'unreviewed';
+        const tier = c.dataset_tier || 'real_unseen';
+        const st = c.missing_real_input ? 'missing_real_input' : (r ? r.automated_status : 'pending');
+        if (currentFilter === 'real_all') return tier === 'real_regression' || tier === 'real_unseen';
+        if (currentFilter === 'real_regression') return tier === 'real_regression';
+        if (currentFilter === 'real_unseen') return tier === 'real_unseen';
+        if (currentFilter === 'missing_real') return tier === 'missing_real_input';
+        if (currentFilter === 'synthetic') return tier === 'synthetic_fixture';
+        if (currentFilter === 'passed') return st === 'passed' && tier !== 'synthetic_fixture';
+        if (currentFilter === 'failed') return st === 'failed' && tier !== 'synthetic_fixture';
+        if (currentFilter === 'needs_review') return st === 'needs_review' && tier !== 'synthetic_fixture';
         return true;
       });
     }
@@ -240,14 +241,14 @@
     function renderLab() {
       if (!labState) return;
       const sig = labState.pipeline_signature || {};
-      document.getElementById('sigText').textContent = `v${sig.backend_version || '4.1'} | ${sig.model_checkpoint || ''} | #${sig.config_hash || ''}`;
+      document.getElementById('sigText').textContent = `v${sig.backend_version || '4.1'} | Worker ${sig.worker_version || ''} | ds ${sig.dataset_version || ''} | #${sig.config_hash || ''}`;
 
       const s = labState.summary || {};
       document.getElementById('statTotal').textContent = s.total ?? 0;
-      document.getElementById('statPassed').textContent = s.passed ?? 0;
+      document.getElementById('statPassed').textContent = `${s.passed ?? 0} (${s.acceptance_rate_pct ?? 0}%)`;
       document.getElementById('statReview').textContent = s.needs_review ?? 0;
       document.getElementById('statFailed').textContent = s.failed ?? 0;
-      document.getElementById('statPending').textContent = s.pending ?? 0;
+      document.getElementById('statPending').textContent = `${s.missing_real_input ?? 0} / ${s.synthetic_quarantined ?? 0}`;
       document.getElementById('statManualApp').textContent = s.manual_approved ?? 0;
       document.getElementById('statManualRej').textContent = s.manual_rejected ?? 0;
 
@@ -281,67 +282,81 @@
 
       grid.innerHTML = items.map(m => {
         const c = m.case;
-        const r = m.result || {};
-        const st = r.automated_status || 'pending';
-        const man = r.manual_status || 'unreviewed';
-        const val = r.validation || {};
+        const r = m.result || null;
+        const isMissing = Boolean(c.missing_real_input);
+        const st = isMissing ? 'missing_real_input' : (r ? r.automated_status : 'pending');
+        const man = (r && r.manual_status) ? r.manual_status : 'unreviewed';
+        const val = (r && r.validation) ? r.validation : {};
         const det = val.detailed_metrics || {};
-        const diag = r.diagnosis || null;
+        const cs = (r && r.component_summary) ? r.component_summary : null;
+        const diag = (r && r.diagnosis) ? r.diagnosis : null;
         const isChecked = selectedIds.has(c.case_id) ? 'checked' : '';
 
         let originBadge = '<span class="badge pending">NOT EXECUTED</span>';
-        if (m.is_running) originBadge = '<span class="badge needs_review">⏳ RUNNING LIVE</span>';
-        else if (r.is_cached) originBadge = '<span class="badge cached">♻ CACHED (Reused)</span>';
-        else if (r.execution_origin === 'fresh_gpu_inference') originBadge = '<span class="badge fresh">⚡ FRESH GPU</span>';
-        else if (r.execution_origin === 'direct_pixel_preservation') originBadge = '<span class="badge cached">🛡 ROUTE A DIRECT</span>';
+        if (isMissing) originBadge = '<span class="badge failed">NO REAL PHOTO ON DISK</span>';
+        else if (m.is_running) originBadge = '<span class="badge needs_review">⏳ RUNNING LIVE</span>';
+        else if (r && r.is_cached) originBadge = '<span class="badge cached">♻ CACHED (Reused)</span>';
+        else if (r && r.execution_origin === 'fresh_gpu_inference') originBadge = '<span class="badge fresh">⚡ FRESH GPU</span>';
+        else if (r && r.execution_origin === 'direct_pixel_preservation') originBadge = '<span class="badge cached">🛡 ROUTE A DIRECT</span>';
 
         const fidTxt = val.garment_fidelity_score !== undefined && val.garment_fidelity_score !== null ? `${Math.round(val.garment_fidelity_score * 100)}%` : 'N/A';
+        const covTxt = val.validation_coverage !== undefined && val.validation_coverage !== null ? `${Math.round(val.validation_coverage * 100)}%` : 'N/A';
         const deTxt = val.delta_e !== undefined && val.delta_e !== null ? Number(val.delta_e).toFixed(2) : 'N/A';
         const patTxt = det.pattern_fidelity !== undefined && det.pattern_fidelity !== null ? `${Math.round(det.pattern_fidelity * 100)}%` : 'N/A';
-        const geomTxt = val.geometry_verified === false ? 'FAILED' : (det.silhouette_fidelity !== undefined ? `${Math.round(det.silhouette_fidelity * 100)}%` : 'OK');
-        const compTxt = val.count_status || 'N/A';
-        const jobId = r.runpod_job_id || r.gpu_job_id || (r.gpu_invoked === false ? 'Route A Bypass' : 'N/A');
+        const compTxt = cs ? `${cs.verified_garments}/${cs.detected_garments} (${cs.reconstructed_garments} rec)` : 'N/A';
+        const jobId = !r ? 'Not Executed' : (r.runpod_job_id || r.gpu_job_id || (r.gpu_invoked === false ? 'Route A Bypass' : 'N/A'));
+        const stBadgeCls = st === 'passed' ? 'passed' : (st === 'needs_review' ? 'needs_review' : (st === 'pending' ? 'pending' : 'failed'));
 
         const manColor = man === 'approved' ? 'passed' : (man === 'rejected' ? 'failed' : 'pending');
-        const outUrl = r.complete_outfit_preview_url || r.generated_image_url;
+        const outUrl = r ? (r.complete_outfit_preview_url || r.generated_image_url) : null;
+        const compsRow = (r && r.garments && r.garments.length > 1) ? `
+          <div style="display:flex;gap:8px;flex-wrap:wrap;background:#0B1020;padding:8px;border-radius:8px;border:1px solid var(--border);">
+            ${r.garments.map(g => {
+              const gvm = g.validation_metrics || {};
+              return `<div style="flex:1;min-width:135px;text-align:center;">
+                <img src="${esc(g.output_png_url)}" style="height:105px;width:100%;object-fit:contain;background:#fff;border-radius:6px;" loading="lazy"/>
+                <div style="font-size:10.5px;color:var(--text-secondary);margin-top:4px;">${esc(g.recognized_label)} (${esc((gvm.quality_tier || 'unknown').toUpperCase())}, dE=${gvm.delta_e ?? 'N/A'})</div>
+              </div>`;
+            }).join('')}
+          </div>` : '';
 
         return `
-          <div class="case-card auto-${esc(st)}">
+          <div class="case-card auto-${esc(stBadgeCls)}">
             <div class="case-top">
               <div class="case-title">
-                <input type="checkbox" ${isChecked} onchange="toggleCaseSelect('${esc(c.case_id)}', this.checked)" style="margin-top:4px;" />
+                <input type="checkbox" ${isChecked} ${isMissing ? 'disabled' : ''} onchange="toggleCaseSelect('${esc(c.case_id)}', this.checked)" style="margin-top:4px;" />
                 <div>
                   <h3>${esc(c.case_id)} · ${esc(c.title)}</h3>
-                  <small style="color:var(--text-secondary);">Category: <b>${esc(c.category)}</b> ${r.detected_label ? `→ Detected: <b>${esc(r.detected_label)}</b>` : ''}</small>
+                  <small style="color:var(--text-secondary);">Tier: <b>${esc(c.dataset_tier)}</b> | Expected: <b>${esc(c.expected_category)}</b> ${r && r.detected_label ? `→ Vision: <b>${esc(r.detected_label)} (${esc(r.detected_category)})</b>` : ''}</small>
                 </div>
               </div>
               <div class="case-badges">
-                ${c.priority_gate ? '<span class="badge pri">★ PRIORITY 5</span>' : ''}
+                ${c.priority_gate ? '<span class="badge pri">★ PRIORITY</span>' : ''}
                 ${originBadge}
-                <span class="badge ${esc(st)}">AUTO: ${esc(st.toUpperCase())}</span>
+                <span class="badge ${esc(stBadgeCls)}">AUTO: ${esc(st.toUpperCase())}</span>
               </div>
             </div>
 
             <div class="compare-imgs">
               <div class="img-box">
-                <label><span>Original Input</span><span>${esc(c.target_garment || 'all')}</span></label>
-                <img src="${esc(c.input_image_url)}" alt="Input" loading="lazy" />
+                <label><span>Original Input</span><span>src: ${esc((c.image_sha256 || 'missing').slice(0, 10))}</span></label>
+                ${c.input_image_url ? `<img src="${esc(c.input_image_url)}" alt="Input" loading="lazy" />` : `<div style="height:270px; display:flex; align-items:center; justify-content:center; color:#F87171; font-size:12px;">MISSING REAL INPUT FILE</div>`}
               </div>
               <div class="img-box">
-                <label><span>Actual Generated Output</span><span>${r.mask_image_url ? `<a href="${esc(r.mask_image_url)}" target="_blank" style="color:#38BDF8;">Mask ↗</a>` : ''}</span></label>
-                ${outUrl ? `<img src="${esc(outUrl)}" alt="Output" loading="lazy" />` : `<div style="height:270px; display:flex; align-items:center; justify-content:center; color:var(--text-muted); font-size:12px;">Pending Execution</div>`}
+                <label><span>Generated / Ensemble</span><span>${r && r.mask_image_url ? `<a href="${esc(r.mask_image_url)}" target="_blank" style="color:#38BDF8;">Mask ↗</a>` : ''}</span></label>
+                ${outUrl ? `<img src="${esc(outUrl)}" alt="Output" loading="lazy" />` : `<div style="height:270px; display:flex; align-items:center; justify-content:center; color:var(--text-muted); font-size:12px;">${isMissing ? 'Excluded (No Original Photo)' : 'Pending Execution'}</div>`}
               </div>
             </div>
+            ${compsRow}
 
             <div class="metrics-strip">
-              <div><span>Fidelity Score</span><strong>${fidTxt}</strong></div>
+              <div><span>Fidelity / Coverage</span><strong>${fidTxt} / ${covTxt}</strong></div>
               <div><span>Colour ΔE₀₀</span><strong>${deTxt}</strong></div>
-              <div><span>Geometry</span><strong>${geomTxt}</strong></div>
               <div><span>Pattern</span><strong>${patTxt}</strong></div>
               <div><span>Components</span><strong>${esc(compTxt)}</strong></div>
-              <div><span>Route</span><strong>${esc(r.processing_route || 'Pending')}</strong></div>
+              <div><span>Route</span><strong>${esc((r && r.processing_route) || 'Not Executed')}</strong></div>
               <div><span>GPU Job ID</span><strong style="font-size:11px;">${esc(jobId)}</strong></div>
-              <div><span>Duration</span><strong>${r.duration_ms ? (r.duration_ms / 1000).toFixed(2) + 's' : '—'}</strong></div>
+              <div><span>Duration</span><strong>${r && r.duration_ms ? (r.duration_ms / 1000).toFixed(2) + 's' : '--'}</strong></div>
             </div>
 
             ${diag ? `
@@ -355,23 +370,24 @@
             <div class="manual-bar">
               <div class="lab-group">
                 <span class="badge ${manColor}">MANUAL VISUAL: ${esc(man.toUpperCase())}</span>
-                <button class="btn-lab" style="padding:5px 10px;" onclick="setManual('${esc(c.case_id)}','approved')">✓ Approve</button>
-                <button class="btn-lab" style="padding:5px 10px;" onclick="setManual('${esc(c.case_id)}','rejected')">✗ Reject</button>
-                <button class="btn-lab" style="padding:5px 10px;" onclick="setManual('${esc(c.case_id)}','unreviewed')">↺ Reset</button>
+                <button class="btn-lab" style="padding:5px 10px;" ${isMissing ? 'disabled' : ''} onclick="setManual('${esc(c.case_id)}','approved')">✓ Approve</button>
+                <button class="btn-lab" style="padding:5px 10px;" ${isMissing ? 'disabled' : ''} onclick="setManual('${esc(c.case_id)}','rejected')">✗ Reject</button>
+                <button class="btn-lab" style="padding:5px 10px;" ${isMissing ? 'disabled' : ''} onclick="setManual('${esc(c.case_id)}','unreviewed')">↺ Reset</button>
               </div>
               <div class="lab-group">
-                <button class="btn-lab" style="padding:5px 10px;" onclick="runSingle('${esc(c.case_id)}')">▶ Run Single</button>
+                <button class="btn-lab" style="padding:5px 10px;" ${isMissing ? 'disabled' : ''} onclick="runSingle('${esc(c.case_id)}')">▶ Run Single</button>
               </div>
             </div>
 
             <details>
-              <summary style="cursor:pointer; font-size:12px; color:var(--accent-cyan); font-weight:600;">🔍 Expand Technical Debugging Details (Vision JSON, Prompt, Crops, Logs &amp; Versions)</summary>
+              <summary style="cursor:pointer; font-size:12px; color:var(--accent-cyan); font-weight:600;">🔍 Expand Checksums, Metric States, Vision JSON, Prompt &amp; Conditioning</summary>
               <div style="margin-top:8px; display:flex; flex-direction:column; gap:8px;">
-                <div style="font-size:11px; color:var(--text-secondary);">Backend v${esc(r.backend_version || 'N/A')} | Model: ${esc(r.model_version || 'N/A')} | Hash: ${esc(r.pipeline_config_hash || 'N/A')} | Cost: $${Number(r.estimated_cost_usd || 0).toFixed(5)}</div>
-                <div><strong style="font-size:11px;">Reference Conditioning:</strong><pre class="debug-pre">${esc(JSON.stringify(r.reference_conditioning || null, null, 2))}</pre></div>
-                <div><strong style="font-size:11px;">ChatGPT Vision JSON:</strong><pre class="debug-pre">${esc(JSON.stringify(r.vision_json || null, null, 2))}</pre></div>
-                <div><strong style="font-size:11px;">Final Generation Prompt:</strong><pre class="debug-pre">${esc(r.final_prompt || 'N/A')}</pre></div>
-                <div><strong style="font-size:11px;">Captured Runtime Logs:</strong><pre class="debug-pre">${esc((r.captured_logs || (diag && diag.captured_logs) || []).join('\n') || 'None captured')}</pre></div>
+                <div style="font-size:11px; color:var(--text-secondary);">Run: ${esc((r && r.run_id) || 'N/A')} | Worker: ${esc((r && r.worker_version) || 'N/A')} | src=${esc((r && r.source_image_sha256) || 'N/A').slice(0,12)} | crop=${esc((r && r.reference_crop_sha256) || 'N/A').slice(0,12)} | out=${esc((r && r.output_image_sha256) || 'N/A').slice(0,12)}</div>
+                <div><strong style="font-size:11px;">Metric States:</strong><pre class="debug-pre">${esc(JSON.stringify(val.metric_states || null, null, 2))}</pre></div>
+                <div><strong style="font-size:11px;">Reference Conditioning:</strong><pre class="debug-pre">${esc(JSON.stringify((r && r.reference_conditioning) || null, null, 2))}</pre></div>
+                <div><strong style="font-size:11px;">ChatGPT Vision JSON:</strong><pre class="debug-pre">${esc(JSON.stringify((r && r.vision_json) || null, null, 2))}</pre></div>
+                <div><strong style="font-size:11px;">Final Generation Prompt:</strong><pre class="debug-pre">${esc((r && r.final_prompt) || 'N/A')}</pre></div>
+                <div><strong style="font-size:11px;">Captured Runtime Logs:</strong><pre class="debug-pre">${esc(((r && r.captured_logs) || (diag && diag.captured_logs) || []).join('\n') || 'None captured')}</pre></div>
               </div>
             </details>
           </div>

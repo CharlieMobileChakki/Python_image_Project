@@ -17,8 +17,8 @@ test_lab_router = APIRouter(prefix="/test-lab", tags=["Developer Test Lab"])
 
 class StartRunRequest(BaseModel):
     mode: str = Field(
-        default="priority_gate_then_all",
-        description="priority_gate_then_all | all | selected | failed_only | priority_only",
+        default="real_priority_gate",
+        description="real_priority_gate | priority_gate_then_all | all | selected | failed_only | priority_only",
     )
     case_ids: list[str] = Field(default_factory=list)
     concurrency: int | str = Field(default="auto")
@@ -142,33 +142,38 @@ async def submit_manual_review(case_id: str, req: ManualReviewRequest) -> dict[s
 
 
 @test_lab_router.get("/export/json")
-async def export_verification_json() -> FileResponse:
-    """Download structured technical verification_results.json."""
+async def export_verification_json(refresh_snapshot: bool = Query(True)) -> FileResponse:
+    """Download structured technical verification_results.json from an immutable snapshot."""
     mgr = get_test_lab_manager()
-    path = mgr.export_results_json()
+    snap = mgr.get_export_snapshot(refresh=refresh_snapshot)
+    path = mgr.export_results_json(snapshot=snap)
     return FileResponse(path=path, media_type="application/json", filename="verification_results.json")
 
 
 @test_lab_router.get("/export/html")
-async def export_verification_html() -> FileResponse:
-    """Download complete self-contained verification_report.html."""
+async def export_verification_html(refresh_snapshot: bool = Query(True)) -> FileResponse:
+    """Download complete self-contained verification_report.html from an immutable snapshot."""
     mgr = get_test_lab_manager()
-    path = mgr.generate_html_report()
+    snap = mgr.get_export_snapshot(refresh=refresh_snapshot)
+    path = mgr.generate_html_report(snapshot=snap)
     return FileResponse(path=path, media_type="text/html", filename="verification_report.html")
 
 
 @test_lab_router.get("/export/visual-summary/pages")
-async def list_visual_summary_pages() -> dict[str, Any]:
-    """Generate and list paginated compact visual_summary.png URLs."""
+async def list_visual_summary_pages(refresh_snapshot: bool = Query(True)) -> dict[str, Any]:
+    """Generate and list paginated compact visual_summary.png URLs from one immutable snapshot."""
     mgr = get_test_lab_manager()
-    pages = mgr.generate_visual_summary_pages()
+    snap = mgr.get_export_snapshot(refresh=refresh_snapshot)
+    pages = mgr.generate_visual_summary_pages(snapshot=snap)
     return {
+        "run_id": snap["run_id"],
+        "snapshot_timestamp": snap["snapshot_timestamp"],
         "total_pages": len(pages),
         "pages": [
             {
                 "page": i + 1,
                 "filename": p.name,
-                "url": f"/api/test-lab/export/visual-summary?page={i + 1}",
+                "url": f"/api/test-lab/export/visual-summary?page={i + 1}&refresh_snapshot=false",
             }
             for i, p in enumerate(pages)
         ],
@@ -179,10 +184,12 @@ async def list_visual_summary_pages() -> dict[str, Any]:
 async def export_visual_summary(
     page: int = Query(1, ge=1),
     bundle_zip: bool = Query(False, description="If true and multiple pages exist, bundle all pages in a single ZIP"),
+    refresh_snapshot: bool = Query(True),
 ) -> Response:
     """Download compact visual_summary.png (specific page) or ZIP archive of all summary pages."""
     mgr = get_test_lab_manager()
-    pages = mgr.generate_visual_summary_pages()
+    snap = mgr.get_export_snapshot(refresh=refresh_snapshot)
+    pages = mgr.generate_visual_summary_pages(snapshot=snap)
     if bundle_zip and len(pages) > 1:
         buf = BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:

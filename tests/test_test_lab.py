@@ -1,9 +1,10 @@
-"""Unit & Integration Tests for Arangtik Test Lab Dashboard, Diagnosis Engine, Cache, and Exports."""
+"""Unit & Integration Tests for Arangtik Test Lab Dataset Separation,
+Checksum Integrity, Failure Diagnosis, Smart Cache, and Immutable Snapshot Exports.
+"""
 from __future__ import annotations
 
 import io
 import json
-from pathlib import Path
 from unittest.mock import patch
 
 from PIL import Image
@@ -66,29 +67,39 @@ class TestFailureDiagnosisEngine:
 
 
 class TestTestLabManagerAndExports:
-    def test_dataset_seeding_smart_cache_manual_review_and_exports(self, tmp_path):
-        # Isolate TestLab paths inside tmp_path so real workspace outputs/test_lab stays untouched
+    def test_dataset_separation_checksums_cache_manual_review_and_snapshot_exports(self, tmp_path):
         tl_dir = tmp_path / "test_lab"
         inputs_dir = tl_dir / "inputs"
         runs_dir = tl_dir / "runs"
         exports_dir = tl_dir / "exports"
+        snaps_dir = tl_dir / "snapshots"
 
         with (
             patch.object(lab_manager, "TEST_LAB_DIR", tl_dir),
             patch.object(lab_manager, "INPUTS_DIR", inputs_dir),
             patch.object(lab_manager, "RUNS_DIR", runs_dir),
             patch.object(lab_manager, "EXPORTS_DIR", exports_dir),
+            patch.object(lab_manager, "SNAPSHOTS_DIR", snaps_dir),
             patch.object(lab_manager, "DATASET_PATH", tl_dir / "dataset.json"),
             patch.object(lab_manager, "RESULTS_PATH", tl_dir / "results.json"),
         ):
             mgr = lab_manager.TestLabManager()
             state = mgr.get_state()
-            # Existing 14 regression cases (+ Black Formal Trousers if present) should auto-seed cleanly
-            assert state["summary"]["total"] >= 14
-            pri_cases = [m["case"] for m in state["items"] if m["case"].get("priority_gate")]
-            assert len(pri_cases) >= 4
 
-            # Add an isolated white-bg garment and verify Route A executes once then caches on 2nd run
+            # Real photos only in summary['total']; missing & synthetic separated strictly!
+            real_reg = [m["case"] for m in state["items"] if m["case"]["dataset_tier"] == "real_regression"]
+            missing_real = [m["case"] for m in state["items"] if m["case"]["dataset_tier"] == "missing_real_input"]
+            assert len(real_reg) >= 5
+            assert len(missing_real) == 2
+            assert any(c["case_id"] == "real_02_black_embroidered_suit" and c["source_path"] == "input/bvv.jfif" for c in real_reg)
+            assert state["summary"]["missing_real_input"] == 2
+            assert state["summary"]["synthetic_quarantined"] >= 1
+            # Missing originals must return missing_real_input rather than synthetic pass
+            sig = lab_manager.compute_pipeline_signature()
+            miss_res = mgr._run_single_case(missing_real[0], sig, use_cache=True, run_id="r1")
+            assert miss_res["automated_status"] == "missing_real_input"
+
+            # Add an isolated white-bg real-tier test garment and verify SHA-256 checksums + caching
             garment_img = Image.new("RGB", (256, 256), (255, 255, 255))
             for y in range(40, 220):
                 for x in range(85, 175):
@@ -103,36 +114,32 @@ class TestTestLabManagerAndExports:
                 category="pants",
                 target_garment="pants",
             )
-            sig = lab_manager.compute_pipeline_signature()
-            res1 = mgr._run_single_case(uploaded, sig, use_cache=True)
+            res1 = mgr._run_single_case(uploaded, sig, use_cache=True, run_id="r1")
             assert res1["is_cached"] is False
-            assert res1["gpu_invoked"] is False  # Route A bypassed GPU cleanly
+            assert res1["gpu_invoked"] is False
             assert res1["execution_origin"] == "direct_pixel_preservation"
+            assert len(res1["source_image_sha256"]) == 64
+            assert len(res1["output_image_sha256"]) == 64
+            assert len(res1["reference_crop_sha256"]) == 64
 
-            # Second run with identical signature must return Cached Reuse
-            res2 = mgr._run_single_case(uploaded, sig, use_cache=True)
+            res2 = mgr._run_single_case(uploaded, sig, use_cache=True, run_id="r2")
             assert res2["is_cached"] is True
             assert res2["execution_origin"] == "cached_reuse"
 
-            # Manual review remains strictly independent from automated score
             rev = mgr.set_manual_review(uploaded["case_id"], "rejected", "Dev spotted subtle hem crease")
             assert rev["manual_status"] == "rejected"
-            assert rev["automated_status"] in ("passed", "failed", "needs_review")
 
-            # Verify all 3 1-click export artifacts build cleanly
-            json_path = mgr.export_results_json()
-            assert json_path.exists()
+            # Immutable snapshot guarantees identical run_id & counts across JSON, HTML, and paginated PNGs
+            snap = mgr.get_export_snapshot(refresh=True)
+            json_path = mgr.export_results_json(snapshot=snap)
+            html_path = mgr.generate_html_report(snapshot=snap)
+            pages = mgr.generate_visual_summary_pages(page_size=6, snapshot=snap)
+
             exported_json = json.loads(json_path.read_text(encoding="utf-8"))
-            assert exported_json["summary"]["total"] == len(mgr.get_state()["items"])
-
-            html_path = mgr.generate_html_report()
-            assert html_path.exists()
-            html_txt = html_path.read_text(encoding="utf-8")
-            assert "Arangtik Garment AI" in html_txt
-            assert "MANUAL:" in html_txt
-
-            pages = mgr.generate_visual_summary_pages(page_size=6)
-            assert len(pages) >= 3  # 15-16 cases paginated at 6 per page -> 3 pages
+            assert exported_json["run_id"] == snap["run_id"]
+            assert exported_json["summary"]["passed"] == snap["real_summary"]["passed"]
+            assert snap["run_id"] in html_path.read_text(encoding="utf-8")
+            assert len(pages) >= 2
             assert all(p.exists() for p in pages)
             assert (exports_dir / "visual_summary.png").exists()
 
@@ -155,5 +162,5 @@ class TestTestLabManagerAndExports:
         idx_html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
         assert 'href="/test-lab"' in idx_html
         lab_html = (STATIC_DIR / "test_lab.html").read_text(encoding="utf-8")
-        assert "Run Priority 5 Gate" in lab_html
+        assert "Run Real Priority Gate" in lab_html
         assert "/api/test-lab/export/visual-summary" in lab_html

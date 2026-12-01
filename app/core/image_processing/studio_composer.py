@@ -400,13 +400,29 @@ def validate_product_output(
             border_score = 1.0
 
         # Category Classification
-        cat_str = str((plan or {}).get("category") or "").lower()
-        trouser_fit_str = str((plan or {}).get("trouser_fit") or "").lower()
+        plan_dict = plan or {}
+        cat_str = str(plan_dict.get("category") or "").lower()
+        label_str = str(plan_dict.get("recognized_label") or plan_dict.get("label") or "").lower()
+        pe_obj = plan_dict.get("pattern_and_embroidery")
+        pe_dict = pe_obj if isinstance(pe_obj, dict) else {}
+        pe_text = str(pe_obj or "").lower()
+        full_plan_text = f"{cat_str} {label_str} {pe_text}"
+
+        trouser_fit_str = str(plan_dict.get("trouser_fit") or "").lower()
         is_trouser_item = any(k in cat_str for k in ("pant", "jean", "trouser", "churidar", "salwar", "bottom", "cargo", "denim")) or any(k in trouser_fit_str for k in ("flare", "skinny", "wide", "bootcut", "baggy", "straight", "bell_bottom"))
-        is_dress = any(k in cat_str for k in ("dress", "maxi", "bodycon", "gown", "frock", "wrap dress"))
-        has_plan_embroidery = bool((plan or {}).get("has_embroidery")) or any(k in cat_str for k in ("embroid", "zari", "chikan", "phulkari"))
-        is_ethnic = not is_dress and (any(k in cat_str for k in ("kurta", "kurti", "salwar", "saree", "sari", "lehenga", "sherwani", "anarkali", "dupatta")) or (has_plan_embroidery and any(k in cat_str for k in ("desi", "indian", "ethnic", "traditional"))))
-        is_shirt = any(k in cat_str for k in ("shirt", "blouse", "top", "tee", "t-shirt", "polo", "jacket", "coat"))
+        is_dress = any(k in full_plan_text for k in ("dress", "maxi", "bodycon", "gown", "frock", "wrap dress"))
+        has_plan_embroidery = (
+            bool(plan_dict.get("has_embroidery"))
+            or bool(pe_dict.get("has_embroidery"))
+            or bool(plan_dict.get("embroidery_details"))
+            or any(k in full_plan_text for k in ("embroid", "zari", "chikan", "phulkari", "threadwork", "sequin", "booti"))
+        )
+        has_plan_pattern = (
+            any(k in full_plan_text for k in ("check", "plaid", "gingham", "tartan", "stripe", "floral", "print", "polka", "pattern"))
+            or str(pe_dict.get("pattern_type") or "").lower() not in ("", "solid", "none", "plain")
+        )
+        is_ethnic = not is_dress and (any(k in full_plan_text for k in ("kurta", "kurti", "salwar", "saree", "sari", "lehenga", "sherwani", "anarkali", "dupatta")) or (has_plan_embroidery and any(k in full_plan_text for k in ("desi", "indian", "ethnic", "traditional"))))
+        is_shirt = any(k in full_plan_text for k in ("shirt", "blouse", "top", "tee", "t-shirt", "polo", "jacket", "coat"))
 
         # Neckline / Collar Verification:
         # Check if plan requested collarless / round neck with slit vs accidental high collar
@@ -459,10 +475,18 @@ def validate_product_output(
                     neckline_verified = False
                     neckline_fidelity = 0.20
 
-        # Mid-body interior texture preservation (small motifs / checks / bootis), excluding outer silhouette edge
+        # Mid-body interior texture preservation (small motifs / checks / bootis), excluding outer silhouette edge.
+        # Fill internal bright holes (white check grid lines / zari highlights) before eroding exterior boundary.
         def _interior_lap_var(gray_img: np.ndarray, fg_bool: np.ndarray, y0: int, y1: int) -> float:
+            full_fg = cv2.morphologyEx(fg_bool.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
+            contours, _ = cv2.findContours(full_fg, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            filled_fg = np.zeros_like(full_fg)
+            if contours:
+                cv2.drawContours(filled_fg, contours, -1, 1, thickness=cv2.FILLED)
+            else:
+                filled_fg = full_fg
             sub_gray = gray_img[y0:y1, :]
-            sub_fg = fg_bool[y0:y1, :].astype(np.uint8)
+            sub_fg = filled_fg[y0:y1, :]
             eroded = cv2.erode(sub_fg, np.ones((7, 7), np.uint8)) > 0
             lap = cv2.Laplacian(sub_gray, cv2.CV_64F)
             if int(np.sum(eroded)) >= 400:
@@ -506,11 +530,17 @@ def validate_product_output(
         pattern_fidelity = round(min(1.0, out_mid_var / max(1.0, src_mid_var * 0.8)), 3)
         component_completeness = 1.0 if count_matched else round(float(detected_count) / max(1, expected_count), 2)
 
-        # Category-Specific Dynamic Metric Availability & Calibration
+        # Category-Specific Dynamic Metric Availability, States & Coverage
+        is_identical_copy = src_rgb.shape == out_rgb.shape and bool(np.array_equal(src_rgb, out_rgb))
         neckline_applicable = (not is_trouser_item) and (bool(plan_collar) or bool(plan_neckline) or is_ethnic or is_shirt or is_dress)
-        border_applicable = (is_ethnic or "embroid" in cat_str or has_plan_embroidery) and (src_bot_edge_density > 0.04)
-        embroidery_applicable = has_plan_embroidery or (src_mid_var > 12.0 and (is_ethnic or "embroid" in cat_str))
-        pattern_applicable = any(k in cat_str for k in ("check", "stripe", "floral", "print", "polka", "pattern")) or src_mid_var > 22.0
+        border_expected = (is_ethnic or "border" in full_plan_text) and not is_trouser_item and not is_dress and "dupatta" not in full_plan_text
+        border_applicable = (border_expected or has_plan_embroidery) and (src_bot_edge_density > 0.04)
+        if src_mid_var <= 12.0 and border_applicable:
+            embroidery_preservation = border_score
+        embroidery_expected = has_plan_embroidery or (src_mid_var > 12.0 and (is_ethnic or "embroid" in full_plan_text))
+        embroidery_applicable = embroidery_expected and (src_mid_var > 12.0 or border_applicable or is_dress or is_identical_copy)
+        pattern_expected = has_plan_pattern or src_mid_var > 22.0
+        pattern_applicable = pattern_expected and (src_mid_var > 12.0 or is_identical_copy)
 
         metric_availability = {
             "silhouette": True,
@@ -521,6 +551,35 @@ def validate_product_output(
             "pattern": pattern_applicable,
             "component_completeness": True,
         }
+
+        def _score_state(expected: bool, measured: bool, val: float, pass_th: float = 0.60, fail_th: float = 0.35) -> str:
+            if not expected:
+                return "not_applicable"
+            if not measured:
+                return "unavailable"
+            if val >= pass_th:
+                return "verified"
+            if val >= fail_th:
+                return "uncertain"
+            return "failed"
+
+        metric_states = {
+            "silhouette": "verified" if ((not is_trouser_item or geometry_verified) and silhouette_fidelity >= 0.72) else "failed",
+            "color": "verified" if delta_e <= 7.0 else ("uncertain" if delta_e <= 10.0 else "failed"),
+            "border": _score_state(border_expected, border_applicable, border_score, pass_th=0.70, fail_th=0.35),
+            "embroidery": _score_state(embroidery_expected, embroidery_applicable, embroidery_preservation, pass_th=0.60, fail_th=0.35),
+            "neckline": "not_applicable" if not neckline_applicable else ("verified" if neckline_verified else "failed"),
+            "pattern": _score_state(pattern_expected, pattern_applicable, pattern_fidelity, pass_th=0.60, fail_th=0.35),
+            "component_completeness": "verified" if count_matched else "failed",
+        }
+
+        expected_keys = [k for k, st in metric_states.items() if st != "not_applicable"]
+        measured_ok_keys = [k for k in expected_keys if metric_states[k] in ("verified", "uncertain", "failed")]
+        validation_coverage = round(len(measured_ok_keys) / max(1, len(expected_keys)), 2)
+        unavailable_critical = [
+            k for k in ("border", "embroidery", "pattern", "neckline", "silhouette", "color")
+            if metric_states.get(k) == "unavailable"
+        ]
 
         # Category-Specific Calibrated Weight Dictionaries
         raw_weights = {}
@@ -608,11 +667,18 @@ def validate_product_output(
         # Separate visual image quality (aesthetics/rendering) from physical garment fidelity
         visual_image_quality = round(min(1.0, max(0.85, 1.0 - (delta_e / 100.0))), 2)
 
-        # Enforce strict classification tiers with ZERO fallthrough for critical failures
+        # Enforce strict classification tiers with ZERO fallthrough for critical failures or unavailable critical checks
         if rejection_reasons:
             quality_tier = "rejected"
             is_verified = False
             garment_fidelity_score = round(min(0.40, garment_fidelity_score * 0.5), 2)
+        elif unavailable_critical:
+            quality_tier = "needs_review"
+            is_verified = False
+            errors.append(
+                f"Critical metrics unavailable for verification: {', '.join(unavailable_critical)} (coverage {validation_coverage:.0%})"
+            )
+            garment_fidelity_score = round(min(0.75, garment_fidelity_score * max(0.55, validation_coverage)), 2)
         elif (
             delta_e <= 4.0
             and (not border_applicable or border_score >= 0.70)
@@ -682,6 +748,8 @@ def validate_product_output(
                 "component_completeness": component_completeness,
             },
             "metric_availability": metric_availability,
+            "metric_states": metric_states,
+            "validation_coverage": validation_coverage,
             "metric_confidence": metric_confidence,
             "active_weights": active_weights,
             "errors": errors,

@@ -113,6 +113,24 @@ class TestCheckedGarmentAndColorValidation:
         assert res["verified"] is True
         assert res["delta_e"] <= 4.0
 
+    def test_unavailable_embroidery_blocks_auto_approval_and_reports_coverage(self):
+        # Source image has smooth flat fabric (border/embroidery unmeasurable), yet plan explicitly expects embroidery
+        src = Image.new("RGB", (512, 512), (255, 255, 255))
+        ImageDraw.Draw(src).rectangle([140, 60, 372, 460], fill=(35, 95, 140))
+        out = Image.new("RGB", (512, 512), (255, 255, 255))
+        ImageDraw.Draw(out).rectangle([140, 60, 372, 460], fill=(36, 97, 142))
+
+        res = validate_product_output(
+            src,
+            out,
+            expected_count=1,
+            plan={"category": "kurta", "recognized_label": "Blue Embroidered Kurta", "has_embroidery": True},
+        )
+        assert res["verified"] is False
+        assert res["quality_tier"] == "needs_review"
+        assert res["metric_states"]["embroidery"] == "unavailable"
+        assert res["validation_coverage"] < 1.0
+
     def test_burgundy_satin_sheen_passes_while_real_dye_shift_rejects(self):
         src_dark = _make_burgundy_gown((98, 22, 38), with_specular=False)
         out_lit_satin = _make_burgundy_gown((112, 28, 46), with_specular=True)
@@ -284,12 +302,11 @@ class TestProductionWebUIApiIntegration:
             },
         ]
 
-        call_idx = {"n": 0}
-
         def fake_gpu(**kwargs):
-            idx = call_idx["n"]
-            call_idx["n"] += 1
-            out = src_shirt.resize((1024, 1024)) if idx == 0 else src_pajama.resize((1024, 1024))
+            prompt_txt = str(kwargs.get("prompt") or "").lower()
+            is_kurta = "kurta" in prompt_txt
+            idx = 0 if is_kurta else 1
+            out = src_shirt.resize((1024, 1024)) if is_kurta else src_pajama.resize((1024, 1024))
             return out, {
                 "runpod_job_id": f"rp-live-test-{idx + 1}",
                 "model": "Qwen/Qwen-Image-2.1-Turbo",

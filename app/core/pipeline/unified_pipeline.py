@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import logging
 import os
 import time
@@ -37,6 +38,14 @@ from app.schemas.outfit_grouping import create_parent_outfit_from_items
 
 
 logger = logging.getLogger(__name__)
+
+
+def _sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _sha256_pil_rgb(img: Image.Image) -> str:
+    return hashlib.sha256(img.convert("RGB").tobytes()).hexdigest()
 
 _JEWELRY_STAND_MAP = {
     "earrings": "beige_velvet_brass_t_bar_stand",
@@ -411,6 +420,14 @@ def _process_single_planned_garment(
             "vision_reasoning": plan.get("vision_reasoning"),
             "vision_plan": {k: v for k, v in plan.items() if k not in ("prompt", "negative_constraints")},
             "model_version": gpu_meta.get("model", "Qwen/Qwen-Image-2.1-Turbo"),
+            "worker_version": gpu_meta.get("worker_version"),
+            "pipeline_class": gpu_meta.get("pipeline_class"),
+            "conditioning_supported": gpu_meta.get("conditioning_supported"),
+            "conditioning_applied": gpu_meta.get("conditioning_applied"),
+            "conditioning_mode": gpu_meta.get("conditioning_mode"),
+            "vision_input_sha256": _sha256_pil_rgb(image_rgb),
+            "reference_crop_sha256": _sha256_pil_rgb(item_ref_image),
+            "output_image_sha256": _sha256_bytes((OUTPUT_DIR / out_filename).read_bytes()) if (OUTPUT_DIR / out_filename).exists() else None,
             "negative_constraints": negative_prompt_val,
             "prompt": qwen_prompt,
         },
@@ -509,6 +526,23 @@ def execute_studio_generation(
                 item["is_part_of_ensemble"] = False
                 item["parent_outfit_id"] = None
 
+    verified_cnt = sum(1 for it in processed_items if bool((it.get("validation_metrics") or {}).get("verified")))
+    failed_cnt = sum(1 for it in processed_items if str((it.get("validation_metrics") or {}).get("quality_tier", "")).lower() == "rejected")
+    review_cnt = max(0, len(processed_items) - verified_cnt - failed_cnt)
+    component_summary = {
+        "detected_garments": len(planned_garments),
+        "reconstructed_garments": len(processed_items),
+        "verified_garments": verified_cnt,
+        "failed_garments": failed_cnt,
+        "needs_review_garments": review_cnt,
+        "outfit_groups": 1 if parent_outfit else 0,
+        "missing_or_uncertain_components": [
+            it.get("recognized_label") or it.get("category")
+            for it in processed_items
+            if not bool((it.get("validation_metrics") or {}).get("verified"))
+        ],
+    }
+
     return {
         "success": True,
         "status": "success",
@@ -517,20 +551,23 @@ def execute_studio_generation(
         "mode": "studio_generation",
         "processing_route": active_route,
         "outfit_group": parent_outfit.model_dump() if parent_outfit else None,
+        "component_summary": component_summary,
         "scene_type": "studio",
         "execution_time_ms": total_time_ms,
         "total_garments": len(processed_items),
-        "total_detected": len(processed_items),
+        "total_detected": len(planned_garments),
         "total_extracted": len(processed_items),
         "garments_found": len(processed_items),
         "garments": processed_items,
         "diagnostics": {
             "original_width": orig_w,
             "original_height": orig_h,
+            "vision_input_sha256": _sha256_pil_rgb(image_rgb),
             "prompt_time_ms": prompt_time_ms,
             "gpu_generation_time_ms": gpu_time_ms,
             "postprocess_time_ms": postprocess_time_ms,
             "outfit_grouped": parent_outfit is not None,
+            "component_summary": component_summary,
         },
     }
 
@@ -730,7 +767,22 @@ def process_garment_pipeline(
                 "crop_dimensions": list(final_output.size),
                 "processing_route": "Route A (Direct Catalogue Pixel Preservation)",
                 "preservation_guarantee": "Original pixels preserved 100% without generative diffusion",
+                "vision_input_sha256": _sha256_pil_rgb(primary_image),
+                "reference_crop_sha256": _sha256_pil_rgb(primary_image),
+                "output_image_sha256": _sha256_bytes((OUTPUT_DIR / out_filename).read_bytes()),
             },
+        }
+
+        route_a_verified = 1 if val_res.get("verified") else 0
+        route_a_failed = 1 if str(val_res.get("quality_tier", "")).lower() == "rejected" else 0
+        route_a_summary = {
+            "detected_garments": 1,
+            "reconstructed_garments": 1,
+            "verified_garments": route_a_verified,
+            "failed_garments": route_a_failed,
+            "needs_review_garments": 1 - route_a_verified - route_a_failed,
+            "outfit_groups": 0,
+            "missing_or_uncertain_components": [] if route_a_verified else [tax_node.display_name],
         }
 
         return {
@@ -741,6 +793,7 @@ def process_garment_pipeline(
             "mode": "route_a_isolated_catalogue",
             "processing_route": ProcessingRoute.ROUTE_A_ISOLATED_CATALOGUE.value,
             "outfit_group": None,
+            "component_summary": route_a_summary,
             "scene_type": "studio",
             "execution_time_ms": round((time.perf_counter() - t_start) * 1000, 2),
             "total_garments": 1,

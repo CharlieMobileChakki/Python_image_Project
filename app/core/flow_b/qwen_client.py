@@ -555,6 +555,11 @@ def generate_garment_via_gpu(
                 raw_meta = output.get("metadata") or {}
                 meta = {
                     "model": raw_meta.get("model", "Qwen/Qwen-Image-2.1-Turbo"),
+                    "worker_version": raw_meta.get("worker_version", "remote_container_pre_telemetry"),
+                    "pipeline_class": raw_meta.get("pipeline_class", "unreported_by_remote_worker"),
+                    "conditioning_supported": raw_meta.get("conditioning_supported"),
+                    "conditioning_applied": raw_meta.get("conditioning_applied"),
+                    "conditioning_mode": raw_meta.get("conditioning_mode", "image_payload_sent_unconfirmed_by_remote"),
                     "gpu_name": raw_meta.get("gpu_name", "RunPod Serverless GPU"),
                     "vram_gb": str(raw_meta.get("vram_total_gb", "48.0")),
                     "inference_time_sec": str(raw_meta.get("inference_time_sec", "0")),

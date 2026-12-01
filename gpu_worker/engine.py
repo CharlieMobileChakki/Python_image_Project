@@ -31,6 +31,7 @@ load_dotenv()
 logger = logging.getLogger("qwen21-gpu-worker")
 
 MODEL_ID = os.getenv("QWEN_MODEL_ID", "Qwen/Qwen-Image-2.1-Turbo").strip()
+WORKER_VERSION = os.getenv("ARANGTIK_WORKER_VERSION", "4.1.0-qwen21").strip()
 API_KEY = os.getenv("QWEN_API_KEY", "").strip()
 PRELOAD_MODEL = os.getenv("PRELOAD_MODEL", "false").strip().lower() in ("1", "true", "yes")
 AUTO_WARMUP_QWEN = os.getenv("AUTO_WARMUP_QWEN", "true").strip().lower() in ("1", "true", "yes")
@@ -421,6 +422,9 @@ def run_inference_sync(
 
     headers = {
         "X-Model-Name": MODEL_ID,
+        "X-Worker-Version": WORKER_VERSION,
+        "X-Pipeline-Class": type(pipe).__name__,
+        "X-Conditioning-Applied": str("image" in pipe_kwargs and pipe_image is not None).lower(),
         "X-GPU-Name": str(gpu_info["gpu_name"]),
         "X-VRAM-GB": str(gpu_info["vram_total_gb"]),
         "X-Inference-Time-Sec": str(elapsed),
@@ -428,6 +432,11 @@ def run_inference_sync(
     }
     metadata = {
         "model": MODEL_ID,
+        "worker_version": WORKER_VERSION,
+        "pipeline_class": type(pipe).__name__,
+        "conditioning_supported": "image" in call_params,
+        "conditioning_applied": bool("image" in pipe_kwargs and pipe_image is not None),
+        "conditioning_mode": "image_and_prompt" if ("image" in call_params) else "text_to_image_only",
         "gpu_name": gpu_info["gpu_name"],
         "vram_total_gb": gpu_info["vram_total_gb"],
         "inference_time_sec": str(elapsed),

@@ -24,6 +24,7 @@ from engine import (
     MODEL_ID,
     OUTPUT_HEIGHT,
     OUTPUT_WIDTH,
+    WORKER_VERSION,
     get_gpu_info,
     is_pipeline_loaded,
     preload_models,
@@ -65,6 +66,9 @@ def handler(job: dict[str, Any]) -> dict[str, Any]:
         return {
             "status": "ok",
             "model_id": MODEL_ID,
+            "worker_version": WORKER_VERSION,
+            "pipeline_class": "QwenImage21Pipeline",
+            "conditioning_supported": True,
             "precision": "full_bfloat16",
             "model_loaded": is_pipeline_loaded(),
             "output_size": f"{OUTPUT_WIDTH}x{OUTPUT_HEIGHT}",

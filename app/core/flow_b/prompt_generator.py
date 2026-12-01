@@ -417,13 +417,14 @@ CRITICAL RULES:
    - ORIENTATION RECTIFICATION:
      * Regardless of whether the photo is rotated horizontally (90 degrees sideways), diagonally, or upside down, the output MUST be strictly upright facing forward (0-degree vertical alignment, neckline at top, hemline at bottom).
 
-13. GENDER CLASSIFICATION BY STRUCTURE (NOT WEARER APPEARANCE):
-   - Analyze actual garment construction:
+13. GENDER & FABRIC HONESTY RULES (STRICT EVIDENCE LOCK):
+   - NEVER infer garment gender solely from the human model/wearer's face or body; analyze physical garment construction:
      * "female": Fitted bust darts/waist taper, flared/A-line silhouette, feminine necklines (round with keyhole/front slit, sweetheart, scoop, boat), decorative hem borders, side slits, kurtis, anarkalis.
      * "male": Broad shoulder construction, straight boxy cut, button-down collars, traditional male kurtas, suiting.
      * "unisex": Straight t-shirts, hoodies, straight jeans, relaxed outerwear.
-     * "unknown": When structural gender cannot be confirmed.
-   - STRICT RULE: NEVER convert a female garment into a masculine straight boxy cut or vice-versa!
+     * "uncertain": When structural garment gender cannot be visually confirmed (do NOT guess from wearer alone).
+   - STRICT FABRIC RULE: NEVER claim exact fiber composition percentages or unobservable trade names (e.g. do NOT claim "100% pure mulberry silk" or "70/30 wool-cashmere") when only a photograph is visible unless a garment label is legible. Describe visual fabric appearance instead (e.g. "lustrous satin-like fluid drape", "textured slub matte woven appearance", "diagonal twill denim texture") and list uncertain composition inside `unknown_attributes`!
+   - NEVER convert a female garment silhouette into a masculine straight boxy cut or override original garment construction with a generic kurta/shirt/dress template!
 
 14. FORENSIC NECKLINE, COLLAR & OPENING AUDIT (ZERO INVENTED MANDARIN COLLARS):
    - Accurately determine whether the neckline has an elevated/standing collar (has_collar: true) or is completely FLAT AND COLLARLESS (has_collar: false).
@@ -461,9 +462,11 @@ Return strictly valid JSON format (populate all applicable structured keys accur
   "garments": [
     {
       "category": "upper_clothes",
+      "garment_subtype": "work_jacket",
       "recognized_label": "Navy Blue Pointed-Collar Work Jacket with Sleeve Stripes and Badges",
       "gender_category": "male",
-      "fabric_texture": "rugged 12oz cotton canvas twill weave with matte finish",
+      "fabric_texture": "rugged matte cotton-canvas-like heavy twill weave appearance",
+      "fabric_appearance": "heavy matte twill weave (exact fiber blend unverified from photo)",
       "surface_finish": "matte rugged canvas finish",
       "collar_style": "pointed fold-over work collar",
       "neckline": {
@@ -473,9 +476,11 @@ Return strictly valid JSON format (populate all applicable structured keys accur
         "collar_style": "pointed fold-over work collar"
       },
       "sleeves": {
+        "shape": "set_in_straight",
         "length": "long",
         "cuff_design": "buttoned barrel cuffs"
       },
+      "waistband": null,
       "silhouette": {
         "silhouette_type": "straight_workwear",
         "garment_length": "waist_length",
@@ -2090,7 +2095,9 @@ def analyze_garment_and_build_prompts(
             item_cnt = int(item.get("item_count", 0) or 0) or None
             piece_desc = str(item.get("piece_descriptor", "")).strip() or None
             form_fact = str(item.get("form_factor", "")).strip() or None
-            fabric_tex = str(item.get("fabric_texture", "")).strip() or None
+            fabric_tex = str(item.get("fabric_texture", "") or item.get("fabric_appearance", "")).strip() or None
+            fabric_appearance = str(item.get("fabric_appearance", "") or fabric_tex or "").strip() or None
+            garment_subtype = str(item.get("garment_subtype", "")).strip() or None
             surf_finish = str(item.get("surface_finish", "")).strip() or None
             has_logo_val = bool(item.get("has_logo", False)) if "has_logo" in item else None
             logo_gfx = str(item.get("logo_and_graphics", "")).strip() or None
@@ -2208,6 +2215,7 @@ def analyze_garment_and_build_prompts(
             results.append(
                 {
                     "category": cat,
+                    "garment_subtype": garment_subtype,
                     "recognized_label": label,
                     "garment_description": desc,
                     "metal_type": metal or "",
@@ -2216,6 +2224,7 @@ def analyze_garment_and_build_prompts(
                     "piece_descriptor": piece_desc,
                     "form_factor": form_fact,
                     "fabric_texture": fabric_tex or "",
+                    "fabric_appearance": fabric_appearance or "",
                     "surface_finish": surf_finish or "",
                     "has_logo": has_logo_val,
                     "logo_and_graphics": logo_gfx or "",
@@ -2235,7 +2244,9 @@ def analyze_garment_and_build_prompts(
                     "has_collar": has_collar,
                     "slit_opening": slit_opening,
                     "pattern_and_embroidery": pattern_and_embroidery,
+                    "has_embroidery": bool((pattern_and_embroidery or {}).get("has_embroidery") or item.get("has_embroidery")),
                     "colour_palette": colour_palette,
+                    "waistband": item.get("waistband"),
                     "silhouette": silhouette_type,
                     "side_slits": side_slits,
                     "sleeve_length": sleeve_length,
