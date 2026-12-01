@@ -74,17 +74,27 @@ def _run_qwen_pipeline_sync(
         }
         return buf.getvalue(), meta
 
+    from app.core.image_processing import validate_product_output
+    from app.core.pipeline.unified_pipeline import get_optimal_item_reference_crop
+
     plans = analyze_garment_and_build_prompts(
         image_rgb=original_pil,
         target_garment=target_garment,
         custom_prompt=custom_prompt,
     )
     primary = plans[0]
+    ref_crop = get_optimal_item_reference_crop(
+        image=original_pil,
+        category=primary.get("category", "dress"),
+        box_2d=primary.get("box_2d"),
+        total_items=len(plans),
+    )
 
     apparel_size = max(512, int(os.getenv("QWEN_APPAREL_SIZE", "1024")))
     generated_raw, gpu_meta = generate_garment_via_gpu(
-        reference_image=original_pil,
+        reference_image=ref_crop,
         prompt=primary["prompt"],
+        negative_prompt=primary.get("negative_constraints"),
         steps=steps,
         guidance_scale=guidance_scale,
         seed=seed,
@@ -96,6 +106,8 @@ def _run_qwen_pipeline_sync(
     if direct_img.size != (1024, 1024):
         direct_img = direct_img.resize((1024, 1024), Image.Resampling.LANCZOS)
 
+    val_res = validate_product_output(ref_crop, direct_img, expected_count=1, plan=primary)
+
     buf = io.BytesIO()
     direct_img.save(buf, format="PNG", compress_level=1)
     meta = {
@@ -106,6 +118,8 @@ def _run_qwen_pipeline_sync(
         "prompt_source": primary.get("prompt_source", "default"),
         "category": primary.get("category", "dress"),
         "recognized_label": primary.get("recognized_label", "Studio Garment"),
+        "processing_route": route_info.route.value,
+        "quality_tier": str(val_res.get("quality_tier", "needs_review")),
     }
     return buf.getvalue(), meta
 

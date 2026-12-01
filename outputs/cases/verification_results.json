@@ -940,5 +940,153 @@
         "Critical Attribute Failure: Missing outfit components (1/2)"
       ]
     }
+  },
+  {
+    "case_id": 13,
+    "title": "P0 Case A: White Athletic Sports Jersey (Short Sleeves & V-Neck Trim)",
+    "category": "upper_clothes / sportswear",
+    "description": "White athletic jersey with short sleeves, dark green V-neck trim, dark green sleeve cuffs, parallel maroon shoulder stripes, and chest crest.",
+    "input_image": "case_13_input.png",
+    "mask_image": "case_13_mask.png",
+    "reconstructed_image": "case_13_reconstructed.png",
+    "comparison_image": "case_13_comparison.png",
+    "route_selected": "route_c_human_worn",
+    "is_p0_regression": true,
+    "gpu_invoked": true,
+    "gpu_engine": "NVIDIA A40 (bfloat16)",
+    "gpu_job_id": "cb7f5e9a-0449-4cb8-a4d4-76842a7d5839-e2",
+    "processing_time_ms": 57528.6,
+    "validation": {
+      "verified": true,
+      "detected_count": 1,
+      "expected_count": 1,
+      "count_status": "1/1 Items Verified",
+      "delta_e": 4.8,
+      "color_status": "Good Match (\u0394E 4.8)",
+      "mask_quality": 0.92,
+      "garment_fidelity_score": 0.92,
+      "visual_image_quality": 0.95,
+      "geometry_verified": true,
+      "geometry_metrics": null,
+      "regional_delta_e": {
+        "upper": 8.46,
+        "middle": 2.13,
+        "lower": 4.6
+      },
+      "border_preservation_score": 0.18,
+      "neckline_verified": true,
+      "embroidery_preservation": 0.29,
+      "quality_tier": "silver",
+      "category_evaluation": "general_apparel",
+      "detailed_metrics": {
+        "silhouette_fidelity": 1.0,
+        "color_fidelity": 0.76,
+        "border_fidelity": null,
+        "embroidery_fidelity": null,
+        "neckline_fidelity": 1.0,
+        "pattern_fidelity": 0.292,
+        "component_completeness": 1.0
+      },
+      "metric_availability": {
+        "silhouette": true,
+        "color": true,
+        "border": false,
+        "embroidery": false,
+        "neckline": true,
+        "pattern": true,
+        "component_completeness": true
+      },
+      "metric_confidence": {
+        "silhouette": 0.9,
+        "color": 0.98,
+        "border": 0.0,
+        "embroidery": 0.0,
+        "neckline": 0.95,
+        "pattern": 0.88,
+        "component_completeness": 0.99
+      },
+      "active_weights": {
+        "silhouette": 0.35,
+        "color": 0.35,
+        "component_completeness": 0.3
+      },
+      "errors": []
+    }
+  },
+  {
+    "case_id": 14,
+    "title": "P0 Case B: Burgundy Evening Ball Gown (Zero Kurta Hijack & Full Skirt/Train)",
+    "category": "dresses / evening_gown",
+    "description": "Women's burgundy evening ball gown with off-shoulder neckline, fitted bodice, cinched waist, voluminous flared skirt, and extended train.",
+    "input_image": "case_14_input.png",
+    "mask_image": "case_14_mask.png",
+    "reconstructed_image": "case_14_reconstructed.png",
+    "comparison_image": "case_14_comparison.png",
+    "route_selected": "route_c_human_worn",
+    "is_p0_regression": true,
+    "gpu_invoked": true,
+    "gpu_engine": "NVIDIA A40 (bfloat16)",
+    "gpu_job_id": "22d42156-367f-4db1-bb74-e112ae1eb399-e2",
+    "processing_time_ms": 22133.6,
+    "validation": {
+      "verified": false,
+      "detected_count": 1,
+      "expected_count": 1,
+      "count_status": "1/1 Items Verified",
+      "delta_e": 11.15,
+      "color_status": "Moderate Shift (\u0394E 11.15)",
+      "mask_quality": 0.35,
+      "garment_fidelity_score": 0.35,
+      "visual_image_quality": 0.89,
+      "geometry_verified": true,
+      "geometry_metrics": null,
+      "regional_delta_e": {
+        "upper": 23.1,
+        "middle": 10.72,
+        "lower": 9.59
+      },
+      "border_preservation_score": 1.0,
+      "neckline_verified": true,
+      "embroidery_preservation": 0.26,
+      "quality_tier": "rejected",
+      "category_evaluation": "dresses",
+      "detailed_metrics": {
+        "silhouette_fidelity": 1.0,
+        "color_fidelity": 0.443,
+        "border_fidelity": null,
+        "embroidery_fidelity": null,
+        "neckline_fidelity": 1.0,
+        "pattern_fidelity": 0.265,
+        "component_completeness": 1.0
+      },
+      "metric_availability": {
+        "silhouette": true,
+        "color": true,
+        "border": false,
+        "embroidery": false,
+        "neckline": true,
+        "pattern": true,
+        "component_completeness": true
+      },
+      "metric_confidence": {
+        "silhouette": 0.9,
+        "color": 0.98,
+        "border": 0.0,
+        "embroidery": 0.0,
+        "neckline": 0.95,
+        "pattern": 0.88,
+        "component_completeness": 0.99
+      },
+      "active_weights": {
+        "silhouette": 0.3,
+        "color": 0.25,
+        "neckline": 0.15,
+        "pattern": 0.2,
+        "component_completeness": 0.1
+      },
+      "errors": [
+        "Critical Attribute Failure: Major color shift (\u0394E 11.2 > 10.0)"
+      ]
+    }
   }
 ]

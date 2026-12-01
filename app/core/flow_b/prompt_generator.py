@@ -322,12 +322,15 @@ CRITICAL RULES:
           - In `garment_description`, describe ONLY the standalone necktie (knot at top, plumb vertical blade drape, pointed arrowhead tip, silk weave and color).
           - Explicitly specify: "STANDALONE NECKTIE: Reconstruct ONLY the standalone necktie itself on pure white background. ABSOLUTELY NO shirt, NO collar, NO suit jacket, and NO sleeves."
        4. Lower garment (if present): Category "pants".
-   - IF AND ONLY IF the person is actually wearing contrasting separates (e.g. shirt + jeans) OR two distinct garments are clearly laid out:
-     Output separate entries for the upper garment ("upper_clothes") and lower garment ("pants").
+   - IF AND ONLY IF the person is actually wearing separates (e.g. jacket + jeans, shirt + jeans) OR multiple distinct garments are clearly laid out:
+     Output separate entries for each distinct item. If they are UNRELATED casual separates (e.g., a casual jacket + jeans, or two unrelated garments), set `is_part_of_ensemble: false`, `ensemble_role: "standalone"`, and `matching_set_id: null`! Do NOT force unrelated items into one outfit!
    - IF ONLY ONE GARMENT IS VISIBLE OR LAID OUT (e.g., a single kurta, a single dress, a single shirt):
-     Output ONLY that one garment! Do NOT invent a second garment.
-   - IF THE OUTFIT IS A ONE-PIECE ENSEMBLE (dress, gown, jumpsuit, saree, lehenga):
-     Output a single entry with category "dress", "saree", or "lehenga".
+     Output ONLY that one garment! Do NOT invent a second garment or missing dupatta!
+   - IF THE OUTFIT IS A ONE-PIECE ENSEMBLE (dress, gown, jumpsuit) with NO separate visible blouse/choli/bottom:
+     Output a single entry with category "dress".
+   - IF THE OUTFIT IS A SAREE WITH VISIBLE BLOUSE OR LEHENGA CHOLI SET:
+     * Saree + Blouse: Extract BOTH Entry 1 (`category: "saree"`, `ensemble_role: "saree_body"`, `is_part_of_ensemble: true`, boxing full saree drape & pallu border) AND Entry 2 (`category: "upper_clothes"`, `recognized_label: "... Saree Blouse"`, `ensemble_role: "blouse"`, `is_part_of_ensemble: true`, boxing the upper torso blouse)! Only omit the blouse if completely hidden.
+     * Lehenga Choli Set: Extract `lehenga` + `choli` (upper_clothes) + `dupatta` (only if visibly present).
 
 6. JEWELRY & PRECIOUS ORNAMENTS (FORENSIC GEMOLOGIST & OBJECT DECONSTRUCTION):
    - If the reference photograph shows JEWELRY (necklaces, earrings, rings, bangles, crystals, diamonds, gemstones):
@@ -438,28 +441,61 @@ CRITICAL RULES:
    - Record embroidery technique (threadwork, zari, resham, sequins), thread colors, and density.
    - Reconstruct all visible floral motifs; NEVER replace embroidered fabric with plain solid fabric!
 
-16. MULTI-PIECE OUTFIT ENSEMBLE COHESION (KURTA + TROUSERS + DUPATTA):
-   - For an Indian ethnic suit (Kurta set, Salwar suit, Anarkali suit):
-     Output all 3 components as separate entries in "garments":
-     - Item 1: "upper_clothes" or "dress" for the Kurta/Kurti (with tight upper body + torso box [ymin=100..200, ymax=750..820]).
-     - Item 2: "pants" for the matching Trousers / Salwar / Churidar (with tight lower leg box [ymin=650..750, ymax=980..1000]).
-     - Item 3: "dupatta" for the matching Dupatta / Scarf (with tight draped fabric box [ymin=150..200, ymax=850..950]).
-     Set is_part_of_ensemble: true and ensemble_role.
+16. MULTI-PIECE OUTFIT ENSEMBLE COHESION (SALWAR SUIT, SAREE SET, MALE KURTA PAJAMA, CHECKED & PRINTED PATTERNS):
+   - For Indian ethnic suits (Salwar Suit, Anarkali, Male Kurta Pajama):
+     Extract ONLY the genuinely visible components as separate entries in "garments" (DO NOT invent missing dupatta/bottoms if not visible!):
+     - Item 1: "upper_clothes" or "dress" for the Kurta/Kurti (box [ymin=100..200, ymax=680..800]).
+     - Item 2: "pants" for matching Trousers / Salwar / Churidar / Pajama (box [ymin=600..720, ymax=960..1000]).
+     - Item 3 (ONLY if visibly worn/draped): "dupatta" for the matching Dupatta / Scarf (box tightly framing the dupatta drape).
+     Set `is_part_of_ensemble: true`, `ensemble_role` ("upper_garment" | "lower_garment" | "dupatta" | "saree_body" | "blouse"), and shared `matching_set_id`.
+   - For Checked, Gingham, Plaid, Tartan, Striped, or Floral Printed Garments:
+     Explicitly populate `pattern_and_embroidery` with `pattern_type`, `check_size` (micro / small / medium / large), `grid_orientation` (orthogonal / diagonal_bias), and `pattern_colors`, PLUS pocket pattern placement, spread/button-down collar, cuffs, and full vertical button placket.
 
-12. Allowed category values:
+17. Allowed category values:
    - For Apparel: "upper_clothes", "pants", "dress", "skirt", "saree", "lehenga", "dupatta", "churidar", "salwar", "palazzo"
    - For Neckwear / Accessories: "tie", "scarf", "stole", "shawl"
    - For Jewelry: "necklace", "ring", "earrings", "bangles"
 
-Return strictly valid JSON format:
+Return strictly valid JSON format (populate all applicable structured keys accurately, setting null/false when absent):
 {
   "garments": [
     {
       "category": "upper_clothes",
       "recognized_label": "Navy Blue Pointed-Collar Work Jacket with Sleeve Stripes and Badges",
+      "gender_category": "male",
       "fabric_texture": "rugged 12oz cotton canvas twill weave with matte finish",
       "surface_finish": "matte rugged canvas finish",
       "collar_style": "pointed fold-over work collar",
+      "neckline": {
+        "shape": "collared",
+        "has_collar": true,
+        "slit_opening": "none",
+        "collar_style": "pointed fold-over work collar"
+      },
+      "sleeves": {
+        "length": "long",
+        "cuff_design": "buttoned barrel cuffs"
+      },
+      "silhouette": {
+        "silhouette_type": "straight_workwear",
+        "garment_length": "waist_length",
+        "side_slits": "none"
+      },
+      "pattern_and_embroidery": {
+        "has_embroidery": false,
+        "pattern_type": "solid",
+        "check_size": null,
+        "grid_orientation": null,
+        "pattern_colors": ["navy blue"],
+        "regions": {}
+      },
+      "colour_palette": {
+        "primary": "deep navy blue",
+        "accents": ["cream", "yellow"]
+      },
+      "is_part_of_ensemble": false,
+      "ensemble_role": "standalone",
+      "matching_set_id": null,
       "closure_state": "closed",
       "closure_type": "buttons",
       "button_arrangement": "full vertical front button placket with metal shank buttons",
@@ -489,6 +525,9 @@ Return strictly valid JSON format:
         "shoulder patch on image-right sleeve only (do NOT mirror to image-left)",
         "two horizontal stripes on image-left sleeve only (image-right sleeve is plain with zero stripes - do NOT mirror stripes onto image-right)"
       ],
+      "visible_regions": ["front_torso", "collar", "both_sleeves", "cuffs", "hem"],
+      "occluded_regions": [],
+      "unknown_attributes": [],
       "box_2d": [100, 200, 600, 800],
       "garment_description": "An authentic navy blue cotton canvas work jacket with a sharp pointed fold-over collar, buttoned completely closed down the plumb vertical front placket with straight hem, featuring both sleeve stripes and badges on the observed sides."
     }
@@ -643,6 +682,35 @@ def _build_final_prompt(
         if fabric_parts
         else ""
     )
+
+    # Pattern & Check Geometry Lock (Checked, Gingham, Plaid, Tartan, Stripes, Floral Prints)
+    pe_dict_top = pattern_and_embroidery if isinstance(pattern_and_embroidery, dict) else {}
+    pat_type = str(pe_dict_top.get("pattern_type") or "").strip().lower()
+    is_checked_or_plaid = any(k in pat_type for k in ("check", "gingham", "plaid", "tartan", "windowpane")) or any(
+        k in full_text for k in ("checked", "gingham", "plaid", "tartan", "checkered", "windowpane")
+    )
+    is_striped_or_printed = any(k in pat_type for k in ("stripe", "polka", "floral", "print", "ikat", "paisley")) or any(
+        k in full_text for k in ("striped", "pinstripe", "polka dot", "floral print", "block print")
+    )
+    pattern_lock_clause = ""
+    if is_checked_or_plaid:
+        c_size = str(pe_dict_top.get("check_size") or "observed").strip()
+        g_orient = str(pe_dict_top.get("grid_orientation") or "crisp orthogonal horizontal-vertical warp and weft").strip()
+        p_cols = pe_dict_top.get("pattern_colors") or []
+        col_part = f" preserving the exact intersection colors ({', '.join(str(x) for x in p_cols)})" if p_cols else ""
+        pattern_lock_clause = (
+            f"CRITICAL CHECKED / PLAID PATTERN GEOMETRY FIDELITY: Preserve the authentic {c_size} check scale, "
+            f"exact stripe spacing, and {g_orient} weave alignment{col_part} directly from the reference photo! "
+            "Keep the check grid continuous and properly aligned across the collar, center button placket, chest pocket(s), and sleeve cuffs. "
+            "ABSOLUTELY DO NOT blur checks into solid color, alter check square dimensions, change check colors, or convert checked fabric into plain solid fabric! "
+        )
+    elif is_striped_or_printed:
+        p_cols = pe_dict_top.get("pattern_colors") or []
+        col_part = f" with exact motif colors ({', '.join(str(x) for x in p_cols)})" if p_cols else ""
+        pattern_lock_clause = (
+            f"CRITICAL PATTERN & PRINT FIDELITY: Faithfully preserve the authentic {pat_type or 'woven/printed'} motif geometry, "
+            f"repeat scale, and orientation{col_part} across the entire garment without simplifying or dropping pattern elements. "
+        )
 
     # Dynamic logo & brand mark anti-hallucination clause
     has_explicit_logo = has_logo is True or any(
@@ -969,7 +1037,7 @@ def _build_final_prompt(
         or (
             cat in ("upper_clothes", "kurta", "kurti")
             and (
-                (pattern_and_embroidery and pattern_and_embroidery.get("has_embroidery"))
+                (isinstance(pattern_and_embroidery, dict) and pattern_and_embroidery.get("has_embroidery"))
                 or any(k in full_text for k in ("embroidery", "embroidered", "threadwork", "zari", "booti", "bootis", "motifs"))
             )
             and any(k in full_text for k in ("desi", "indian", "ethnic", "salwar", "kurta", "kurti", "kameez", "chaak", "dupatta"))
@@ -1496,6 +1564,7 @@ def _build_final_prompt(
             "STRICT AUTHENTICITY & DESIGN CLONING (DRESS WAHI REHNA CHAHIYE): "
             "While straightening into the e-commerce studio pose, you MUST preserve the EXACT garment design, silhouette, cut, and fabric texture from the reference photo without altering it! "
             f"{fabric_clause}"
+            f"{pattern_lock_clause}"
             f"{logo_clause}"
             f"{tailoring_clause}"
             f"{distinctive_clause}"
@@ -1703,6 +1772,37 @@ def _build_final_prompt(
             f"{LOWER_STUDIO_RULES}"
         )
 
+    elif cat in ("saree", "sari"):
+        isolation_header = (
+            "Generate a pristine e-commerce studio catalog product photograph (Myntra / Nalli / Sabhyasachi fashion hero shot) showing EXCLUSIVELY the standalone "
+            "traditional Indian Saree gracefully draped in a symmetrical vertical cascade on an invisible 3D ghost drape form on a pure solid white background (#FFFFFF). "
+            "CRITICAL SAREE PRESERVATION: Reconstruct the complete saree body, pleated lower fall, diagonal pallu drape, ornate zari/embroidered borders, and end pallu motifs directly from the reference photo! "
+            "ABSOLUTELY DO NOT convert the saree into a dress, lehenga, kurta, or pants. "
+            "No human body, NO head, NO face, NO hair, NO neck, NO skin, NO arms, NO hands, NO feet."
+        )
+        pose_rectification = (
+            "MANDATORY E-COMMERCE POSE STRAIGHTENING: "
+            "1. Centered upright symmetrical drape display facing the camera straight-on. "
+            "2. Sharp vertical pleats flowing smoothly to the floor hem and ornate pallu cascading gracefully with clear zari borders intact. "
+            "3. Floating standalone on pure white background (#FFFFFF) with zero human model."
+        )
+        garment_lock = (
+            "STRICT AUTHENTICITY & DESIGN CLONING: "
+            f"{fabric_clause}"
+            f"{logo_clause}"
+            f"{pattern_lock_clause}"
+            f"{distinctive_clause}"
+            "Faithfully replicate the identical base silk/georgette color, contrast border color, zari motifs, pallu detailing, and weave luster directly from the reference photo."
+        )
+        return (
+            f"{isolation_header} "
+            f"{pose_rectification} "
+            f"{garment_lock} "
+            f"{surface_rejection} "
+            f"Exact standalone saree to isolate and faithfully reconstruct from reference photo: {desc_clean}. "
+            f"{FULL_OUTFIT_STUDIO_RULES}"
+        )
+
     else:
         isolation_header = (
             "Generate a perfectly straight 0-degree direct front-facing empty 3D ghost-mannequin e-commerce studio product photograph (Zara / Myntra catalog hero shot) showing the standalone "
@@ -1718,6 +1818,7 @@ def _build_final_prompt(
             "While straightening into the e-commerce studio pose, you MUST preserve the EXACT garment from the reference photo without altering it! "
             f"{fabric_clause}"
             f"{logo_clause}"
+            f"{pattern_lock_clause}"
             f"{distinctive_clause}"
             "Faithfully replicate the identical real-world color, hue, fabric weave, textile texture, embroidery, prints, and construction directly from the reference photo without changing the garment."
         )

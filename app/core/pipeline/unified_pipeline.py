@@ -165,9 +165,9 @@ def get_optimal_item_reference_crop(
             box_w, box_h = right - left, bottom - top
 
             norm_ymax = ymax if is_norm_1 else (ymax / 1000.0)
-            is_full_length_dress = any(k in cat_str for k in ("dress", "gown", "maxi", "anarkali"))
+            is_full_length_dress = any(k in cat_str for k in ("dress", "gown", "maxi", "anarkali", "saree", "sari", "lehenga"))
             if is_full_length_dress and h > w * 1.1:
-                logger.info("Extending crop bottom for full-length dress/gown '%s' to protect skirt and train.", cat_str)
+                logger.info("Extending crop bottom for full-length garment '%s' to protect skirt/drape/train.", cat_str)
                 bottom = max(bottom, int(h * 0.98))
                 box_h = bottom - top
             elif is_ethnic_kurta_dress and norm_ymax <= 0.70 and h > w * 1.1:
@@ -213,6 +213,47 @@ def _save_jewelry_output(
     return hd_output
 
 
+def _compose_complete_outfit_preview(
+    processed_items: list[dict[str, Any]],
+    job_id: str,
+) -> str | None:
+    """Compose a 1024x1024 pure white studio preview grid showing all linked outfit components together."""
+    try:
+        loaded: list[Image.Image] = []
+        for g in processed_items:
+            fname = g.get("image")
+            if not fname:
+                continue
+            fpath = OUTPUT_DIR / fname
+            if fpath.exists():
+                loaded.append(Image.open(fpath).convert("RGB"))
+        if len(loaded) < 2:
+            return None
+
+        canvas = Image.new("RGB", (1024, 1024), (255, 255, 255))
+        n = len(loaded)
+        cols = 2 if n <= 4 else 3
+        rows = (n + cols - 1) // cols
+        pad = 24
+        cell_w = (1024 - pad * (cols + 1)) // cols
+        cell_h = (1024 - pad * (rows + 1)) // rows
+
+        for idx, im in enumerate(loaded):
+            r, c = divmod(idx, cols)
+            thumb = im.copy()
+            thumb.thumbnail((cell_w, cell_h), Image.Resampling.LANCZOS)
+            ox = pad + c * (cell_w + pad) + (cell_w - thumb.width) // 2
+            oy = pad + r * (cell_h + pad) + (cell_h - thumb.height) // 2
+            canvas.paste(thumb, (ox, oy))
+
+        preview_filename = f"{job_id}_outfit_preview.png"
+        canvas.save(OUTPUT_DIR / preview_filename, format="PNG", compress_level=1)
+        return f"/api/outputs/{preview_filename}"
+    except Exception as exc:
+        logger.warning("Failed to compose complete outfit preview (%s).", exc)
+        return None
+
+
 def _process_single_planned_garment(
     idx: int,
     plan: dict[str, Any],
@@ -221,6 +262,7 @@ def _process_single_planned_garment(
     job_id: str,
     include_base64: bool,
     item_count_override: int | None,
+    route_label: str = "route_c_human_worn",
 ) -> tuple[dict[str, Any], float, float]:
     """Generate a single planned apparel or jewelry item directly on remote GPU."""
     cat_key = plan["category"]
@@ -335,8 +377,11 @@ def _process_single_planned_garment(
         "image_dimensions": [2048, 2048] if is_jewelry else [1024, 1024],
         "output_png_base64": b64_data,
         "garment_preservation_status": "preserved" if val_res.get("verified", True) else "modified",
-        "validation_errors": [] if val_res.get("verified", True) else [val_res.get("count_status", "Check count")],
-        "processing_route": "route_c_human_worn",
+        "validation_errors": val_res.get("errors", []),
+        "processing_route": route_label,
+        "gender_category": plan.get("gender_category"),
+        "is_part_of_ensemble": bool(plan.get("is_part_of_ensemble", False)),
+        "ensemble_role": plan.get("ensemble_role"),
         "geometry_metrics": val_res.get("geometry_metrics"),
         "taxonomy": tax_node.model_dump(),
         "fabric_details": tax_node.fabric.model_dump(),
@@ -369,6 +414,7 @@ def execute_studio_generation(
     t_start: float | None = None,
     custom_prompt: str | None = None,
     item_count_override: int | None = None,
+    route_label: str | None = None,
 ) -> dict[str, Any]:
     """Execute Direct Studio Generation: ChatGPT Vision -> Remote GPU Qwen 2.1 -> 1024x1024 RGB PNG."""
     if t_start is None:
@@ -385,6 +431,9 @@ def execute_studio_generation(
     prompt_time_ms = round((time.perf_counter() - t_prompt_start) * 1000, 2)
 
     total_planned = len(planned_garments)
+    active_route = route_label or (
+        ProcessingRoute.ROUTE_D_MULTI_PIECE_OUTFIT.value if total_planned > 1 else ProcessingRoute.ROUTE_C_HUMAN_WORN.value
+    )
     worker_capacity = get_worker_capacity()
 
     if total_planned > 1 and worker_capacity > 1:
@@ -400,6 +449,7 @@ def execute_studio_generation(
                     job_id,
                     include_base64,
                     item_count_override,
+                    active_route,
                 )
                 for idx, plan in enumerate(planned_garments)
             ]
@@ -414,6 +464,7 @@ def execute_studio_generation(
                 job_id,
                 include_base64,
                 item_count_override,
+                active_route,
             )
             for idx, plan in enumerate(planned_garments)
         ]
@@ -423,7 +474,7 @@ def execute_studio_generation(
     postprocess_time_ms = round(sum(r[2] for r in item_results), 2)
     total_time_ms = round((time.perf_counter() - t_start) * 1000, 2)
 
-    # Multi-Piece Outfit Parent-Child Relationship System
+    # Multi-Piece Outfit Parent-Child Relationship System (only genuine ensembles, never unrelated separates)
     parent_outfit = None
     if len(processed_items) > 1:
         parent_outfit = create_parent_outfit_from_items(
@@ -431,11 +482,20 @@ def execute_studio_generation(
             garment_items=processed_items,
         )
         if parent_outfit:
+            preview_url = _compose_complete_outfit_preview(processed_items, job_id)
+            if preview_url:
+                parent_outfit.complete_outfit_preview = preview_url
+            active_route = ProcessingRoute.ROUTE_D_MULTI_PIECE_OUTFIT.value
             for idx, item in enumerate(processed_items):
                 item["parent_outfit_id"] = parent_outfit.parent_outfit_id
                 item["is_part_of_ensemble"] = True
+                item["processing_route"] = active_route
                 if idx < len(parent_outfit.components):
                     item["ensemble_role"] = parent_outfit.components[idx].role.value
+        else:
+            for item in processed_items:
+                item["is_part_of_ensemble"] = False
+                item["parent_outfit_id"] = None
 
     return {
         "success": True,
@@ -443,7 +503,7 @@ def execute_studio_generation(
         "message": "Studio image generated successfully",
         "job_id": job_id,
         "mode": "studio_generation",
-        "processing_route": "route_c_human_worn" if any(g.get("coverage_percentage", 100) < 95 for g in processed_items) else "route_d_multi_piece_outfit",
+        "processing_route": active_route,
         "outfit_group": parent_outfit.model_dump() if parent_outfit else None,
         "scene_type": "studio",
         "execution_time_ms": total_time_ms,
@@ -684,4 +744,5 @@ def process_garment_pipeline(
         t_start=t_start,
         custom_prompt=custom_prompt,
         item_count_override=item_count_override,
+        route_label=route_info.route.value,
     )

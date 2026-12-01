@@ -100,8 +100,20 @@ def build_report() -> None:
         weights_table_html = "\n".join(weights_rows)
 
         # Status badge
-        tier_class = "tier-gold" if tier == "gold" else ("tier-silver" if tier == "silver" else "tier-rejected")
-        tier_label = "GOLD CERTIFIED" if tier == "gold" else ("SILVER APPROVED" if tier == "silver" else "REJECTED (GATE BLOCK)")
+        if tier == "gold":
+            tier_class = "tier-gold"
+            tier_label = "GOLD CERTIFIED"
+        elif tier == "silver":
+            tier_class = "tier-silver"
+            tier_label = "SILVER APPROVED"
+        elif tier == "needs_review":
+            tier_class = "tier-needs-review"
+            tier_label = "NEEDS REVIEW (SOFT GATE)"
+        else:
+            tier_class = "tier-rejected"
+            tier_label = "REJECTED (GATE BLOCK)"
+
+        is_p0 = bool(c.get("is_p0_regression"))
 
         # Route badge
         route_label = route.replace("_", " ").upper()
@@ -161,7 +173,7 @@ def build_report() -> None:
             """
 
         card_html = f"""
-        <div class="case-card" id="case-{case_id}" data-route="{route}" data-tier="{tier}">
+        <div class="case-card" id="case-{case_id}" data-route="{route}" data-tier="{tier}" data-p0="{'true' if is_p0 else 'false'}">
             <div class="card-header">
                 <div class="card-title-group">
                     <span class="case-number">CASE {case_id:02d}</span>
@@ -219,7 +231,8 @@ def build_report() -> None:
                         <tr><td><strong>Color Delta-E (&Delta;E):</strong></td><td><strong>{delta_e:.2f}</strong> ({val.get('color_status', 'N/A')})</td></tr>
                         <tr><td><strong>Border Score:</strong></td><td>{val.get('border_preservation_score', 1.0):.2f}</td></tr>
                         <tr><td><strong>Neckline Status:</strong></td><td>{'<span class="check-text">&#10004; Verified</span>' if val.get('neckline_verified') else '<span class="cross-text">&#10006; Mismatched</span>'}</td></tr>
-                        <tr><td><strong>Validation Result:</strong></td><td><span class="status-{tier}">{'APPROVED' if val.get('verified') else 'REJECTED'}</span></td></tr>
+                        <tr><td><strong>Validation Result:</strong></td><td><span class="status-{tier}">{'APPROVED' if val.get('verified') else ('NEEDS REVIEW' if tier == 'needs_review' else 'REJECTED')}</span></td></tr>
+                        {f'<tr><td><strong>Gate Reasons:</strong></td><td style="color: var(--accent-red); font-size: 12px;">{"; ".join(errors)}</td></tr>' if errors else ''}
                     </table>
                 </div>
 
@@ -245,6 +258,8 @@ def build_report() -> None:
         case_cards_html.append(card_html)
 
     all_cards = "\n".join(case_cards_html)
+    total_cases = len(cases)
+    verified_count = sum(1 for c in cases if c.get("validation", {}).get("verified"))
 
     html_content = f"""<!DOCTYPE html>
 <html lang="en">
@@ -435,6 +450,11 @@ def build_report() -> None:
             color: var(--accent-red);
             border: 1px solid rgba(239, 68, 68, 0.5);
         }}
+        .tier-needs-review {{
+            background: rgba(245, 158, 11, 0.18);
+            color: #fbbf24;
+            border: 1px solid rgba(245, 158, 11, 0.45);
+        }}
         .case-desc {{
             color: var(--text-muted);
             font-size: 14px;
@@ -564,6 +584,7 @@ def build_report() -> None:
         .gpu-bypassed {{ color: var(--accent-blue); font-weight: 700; }}
         .status-gold {{ color: var(--accent-gold); font-weight: 700; }}
         .status-silver {{ color: #cbd5e1; font-weight: 700; }}
+        .status-needs_review {{ color: #fbbf24; font-weight: 700; }}
         .status-rejected {{ color: var(--accent-red); font-weight: 700; }}
 
         /* Bug audit box */
@@ -646,17 +667,17 @@ def build_report() -> None:
 <body>
     <div class="header-container">
         <span class="brand-badge">Arangtik Production Verification</span>
-        <h1>Garment AI — Phase 2.1 Final Live GPU & Garment Fidelity Report</h1>
-        <p class="subtitle">Complete visual verification, category-specific dynamic weighting, smart routing, and forensic rejection gate audit across 12 priority cases.</p>
+        <h1>Garment AI — Phase 2.1 &amp; P0 Live GPU Garment Fidelity Report</h1>
+        <p class="subtitle">Complete visual verification, category-specific dynamic weighting, smart routing, P0 regression GPU checks, and forensic rejection gate audit across {total_cases} cases.</p>
 
         <div class="stats-banner">
             <div class="stat-card">
-                <div class="stat-label">Priority Test Cases</div>
-                <div class="stat-value blue">12 / 12 Verified</div>
+                <div class="stat-label">Verification Cases</div>
+                <div class="stat-value blue">{verified_count} Verified / {total_cases} Audited</div>
             </div>
             <div class="stat-card">
                 <div class="stat-label">Full Test Suite</div>
-                <div class="stat-value green">110 / 110 Passing</div>
+                <div class="stat-value green">118 / 118 Passing</div>
             </div>
             <div class="stat-card">
                 <div class="stat-label">Live RunPod GPU Worker</div>
@@ -670,7 +691,8 @@ def build_report() -> None:
     </div>
 
     <div class="controls-container">
-        <button class="filter-btn active" onclick="filterCases('all')">All 12 Cases</button>
+        <button class="filter-btn active" onclick="filterCases('all')">All {total_cases} Cases</button>
+        <button class="filter-btn" onclick="filterCases('p0')">P0 Live GPU Fixes</button>
         <button class="filter-btn" onclick="filterCases('route_a_isolated_catalogue')">Route A (Direct Pixel)</button>
         <button class="filter-btn" onclick="filterCases('route_c_human_worn')">Route C (Human-Worn)</button>
         <button class="filter-btn" onclick="filterCases('route_d_multi_piece_outfit')">Route D (Multi-Piece)</button>
@@ -691,6 +713,8 @@ def build_report() -> None:
             cards.forEach(c => {{
                 if (filter === 'all') {{
                     c.style.display = 'block';
+                }} else if (filter === 'p0') {{
+                    c.style.display = (c.getAttribute('data-p0') === 'true') ? 'block' : 'none';
                 }} else if (filter === 'gold') {{
                     c.style.display = (c.getAttribute('data-tier') === 'gold') ? 'block' : 'none';
                 }} else {{

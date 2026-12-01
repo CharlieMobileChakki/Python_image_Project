@@ -1,0 +1,309 @@
+"""Phase 2.2 Verification & Regression Suite: Colour Calibration, Checked Patterns,
+Multi-Piece Ensembles, Unrelated Separates Guard, and Production Web UI/API Parity.
+"""
+from __future__ import annotations
+
+import io
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+import numpy as np
+from PIL import Image, ImageDraw
+import pytest
+
+from app.core.flow_b.prompt_generator import _build_final_prompt
+from app.core.image_processing.smart_router import (
+    ProcessingRoute,
+    classify_image_processing_route,
+    detect_multi_piece_studio_ensemble,
+)
+from app.core.image_processing.studio_composer import validate_product_output
+from app.core.pipeline.unified_pipeline import _compose_complete_outfit_preview
+from app.schemas.outfit_grouping import create_parent_outfit_from_items
+
+
+def _make_check_shirt_img(base_rgb: tuple[int, int, int], line_rgb: tuple[int, int, int]) -> Image.Image:
+    """Create a synthetic studio gingham/plaid shirt silhouette on pure white background."""
+    img = Image.new("RGB", (512, 512), (255, 255, 255))
+    draw = ImageDraw.Draw(img)
+    # Shirt torso + sleeves
+    draw.rectangle([150, 90, 362, 420], fill=base_rgb)
+    draw.polygon([(150, 90), (70, 175), (95, 215), (150, 155)], fill=base_rgb)
+    draw.polygon([(362, 90), (442, 175), (417, 215), (362, 155)], fill=base_rgb)
+
+    arr = np.array(img)
+    fg = (arr[:, :, 0] < 250) | (arr[:, :, 1] < 250) | (arr[:, :, 2] < 250)
+    # Add crisp high-contrast check lines (some white grid lines too, which previously broke component counting)
+    for y in range(90, 421, 16):
+        arr[y : y + 3, :, :] = np.where(fg[y : y + 3, :, None], line_rgb, arr[y : y + 3, :, :])
+    for x in range(70, 443, 16):
+        arr[:, x : x + 3, :] = np.where(fg[:, x : x + 3, None], line_rgb, arr[:, x : x + 3, :])
+    return Image.fromarray(arr)
+
+
+def _make_burgundy_gown(base_rgb: tuple[int, int, int], with_specular: bool = True) -> Image.Image:
+    """Create a synthetic burgundy satin evening gown with optional studio specular sheen."""
+    img = Image.new("RGB", (512, 512), (255, 255, 255))
+    draw = ImageDraw.Draw(img)
+    # Bodice + flared A-line skirt
+    draw.polygon([(205, 75), (307, 75), (290, 195), (222, 195)], fill=base_rgb)
+    draw.polygon([(222, 195), (290, 195), (415, 475), (97, 475)], fill=base_rgb)
+    if with_specular:
+        # Soft satin highlight folds along skirt
+        sheen = tuple(min(255, c + 48) for c in base_rgb)
+        draw.polygon([(245, 200), (262, 200), (285, 470), (242, 470)], fill=sheen)
+        draw.polygon([(275, 210), (288, 210), (345, 470), (318, 470)], fill=sheen)
+    return img
+
+
+class TestCheckedGarmentAndColorValidation:
+    """Covers Cases 6 (Checked Shirt) & 14 (Burgundy Evening Gown)."""
+
+    def test_checked_shirt_keeps_single_silhouette_and_validates_color(self):
+        # Light checks with near-white cross-lines used to fracture output into 9+ components
+        src = _make_check_shirt_img((55, 85, 145), (249, 249, 249))
+        out = _make_check_shirt_img((58, 88, 148), (249, 249, 249))
+
+        res = validate_product_output(
+            src,
+            out,
+            expected_count=1,
+            plan={
+                "category": "upper_clothes",
+                "recognized_label": "Navy Checked Formal Shirt",
+                "pattern_and_embroidery": "navy and white gingham check pattern",
+            },
+        )
+        assert res["detected_count"] == 1
+        assert res["count_status"] == "1/1 Items Verified"
+        assert res["delta_e"] <= 10.0
+        assert res["verified"] is True
+
+    def test_checked_shirt_rejects_genuine_color_shift(self):
+        src = _make_check_shirt_img((45, 80, 150), (235, 235, 235))
+        out = _make_check_shirt_img((175, 45, 45), (235, 235, 235))
+
+        res = validate_product_output(
+            src,
+            out,
+            expected_count=1,
+            plan={"category": "upper_clothes", "recognized_label": "Checked Formal Shirt"},
+        )
+        assert res["verified"] is False
+        assert res["quality_tier"] == "rejected"
+        assert res["delta_e"] > 10.0
+
+    def test_burgundy_satin_sheen_passes_while_real_dye_shift_rejects(self):
+        src_dark = _make_burgundy_gown((98, 22, 38), with_specular=False)
+        out_lit_satin = _make_burgundy_gown((112, 28, 46), with_specular=True)
+        out_navy_wrong = _make_burgundy_gown((28, 46, 120), with_specular=True)
+
+        pass_res = validate_product_output(
+            src_dark,
+            out_lit_satin,
+            expected_count=1,
+            plan={"category": "dress", "recognized_label": "Burgundy Evening Ball Gown"},
+        )
+        assert pass_res["verified"] is True
+        assert pass_res["delta_e"] <= 10.0
+        assert pass_res["chromatic_delta"] is not None
+
+        reject_res = validate_product_output(
+            src_dark,
+            out_navy_wrong,
+            expected_count=1,
+            plan={"category": "dress", "recognized_label": "Burgundy Evening Ball Gown"},
+        )
+        assert reject_res["verified"] is False
+        assert reject_res["quality_tier"] == "rejected"
+        assert reject_res["delta_e"] > 10.0
+
+
+class TestMultiPieceEnsemblesAndSmartRouting:
+    """Covers Cases 3, 4, 5 (Saree, Salwar Suit, Kurta Pajama), Case 12 (Unrelated), and Studio Ensemble Routing."""
+
+    def test_stacked_studio_kurta_pajama_detects_multi_piece_route_d(self):
+        # Vertical 512x800 studio image: wide kurta sleeves top, narrower trousers below
+        img = Image.new("RGB", (512, 800), (255, 255, 255))
+        draw = ImageDraw.Draw(img)
+        draw.rectangle([30, 60, 482, 470], fill=(215, 200, 175))   # wide sleeves + kurta body
+        draw.rectangle([175, 470, 337, 760], fill=(225, 215, 195)) # narrower pajama legs
+
+        is_multi, cnt, _ = detect_multi_piece_studio_ensemble(img)
+        assert is_multi is True
+        assert cnt == 2
+
+        route_info = classify_image_processing_route(img, target_garment="all")
+        assert route_info.route == ProcessingRoute.ROUTE_D_MULTI_PIECE_OUTFIT
+
+    def test_single_studio_flare_dress_does_not_false_trigger_route_d(self):
+        # Continuous flared A-line dress must stay Route A (single isolated garment)
+        img = Image.new("RGB", (512, 800), (255, 255, 255))
+        draw = ImageDraw.Draw(img)
+        draw.polygon([(190, 70), (322, 70), (455, 760), (57, 760)], fill=(120, 28, 45))
+
+        is_multi, cnt, _ = detect_multi_piece_studio_ensemble(img)
+        assert is_multi is False
+        assert cnt == 1
+
+    def test_outfit_grouping_separates_ethnic_sets_and_rejects_unrelated_items(self):
+        # 1. Saree + Blouse
+        saree_outfit = create_parent_outfit_from_items(
+            job_id="test_saree",
+            garment_items=[
+                {"id": "g1", "category": "saree", "recognized_label": "Kanjivaram Silk Saree", "is_part_of_ensemble": True},
+                {"id": "g2", "category": "upper_clothes", "recognized_label": "Matching Zari Blouse", "is_part_of_ensemble": True},
+            ],
+            complete_outfit_preview_url="/api/outputs/test_saree_outfit_preview.png",
+        )
+        assert saree_outfit is not None
+        assert saree_outfit.outfit_category == "saree_set"
+        assert saree_outfit.physical_garment_count == 2
+        assert saree_outfit.complete_outfit_preview == "/api/outputs/test_saree_outfit_preview.png"
+
+        # 2. Male Kurta + Pajama
+        kurta_outfit = create_parent_outfit_from_items(
+            job_id="test_kp",
+            garment_items=[
+                {"id": "g1", "category": "kurta", "recognized_label": "Cream Embroidered Men's Kurta", "gender_category": "male", "is_part_of_ensemble": True},
+                {"id": "g2", "category": "pants", "recognized_label": "White Cotton Pajama", "gender_category": "male", "is_part_of_ensemble": True},
+            ],
+        )
+        assert kurta_outfit is not None
+        assert kurta_outfit.outfit_category == "kurta_pajama"
+        assert kurta_outfit.gender_category == "male"
+
+        # 3. Unrelated Casual Work Jacket + Carpenter Jeans MUST NOT group into an outfit
+        unrelated = create_parent_outfit_from_items(
+            job_id="test_unrelated",
+            garment_items=[
+                {"id": "g1", "category": "upper_clothes", "recognized_label": "Forest Green Work Jacket", "is_part_of_ensemble": False},
+                {"id": "g2", "category": "pants", "recognized_label": "Baggy Indigo Carpenter Jeans", "is_part_of_ensemble": False},
+            ],
+        )
+        assert unrelated is None
+
+    def test_prompt_builder_locks_checks_and_saree_drape(self):
+        checked_prompt = _build_final_prompt(
+            garment_description="Brown and navy plaid long-sleeve button-down checked shirt",
+            category="upper_clothes",
+            recognized_label="Checked Formal Shirt",
+            pattern_and_embroidery="multi-color woven tartan plaid check pattern",
+            collar_style="spread",
+            closure_type="button-down",
+        )
+        assert "EXACT PATTERN & CHECK GEOMETRY LOCK" in checked_prompt
+
+        saree_prompt = _build_final_prompt(
+            garment_description="Crimson silk saree with golden zari pallu and wide temple border",
+            category="saree",
+            recognized_label="Crimson Zari Silk Saree",
+            has_logo=False,
+        )
+        assert "CRITICAL SAREE PRESERVATION" in saree_prompt
+        assert "STRICTLY ZERO ADDED LOGOS / UNBRANDED" in saree_prompt
+
+    def test_real_studio_kurta_image_routing_if_present(self):
+        kp_path = Path("input/wwwwwwwwwww.jpg")
+        if kp_path.exists():
+            img = Image.open(kp_path).convert("RGB")
+            route_info = classify_image_processing_route(img, target_garment="all")
+            assert route_info.route == ProcessingRoute.ROUTE_D_MULTI_PIECE_OUTFIT
+
+
+class TestProductionWebUIApiIntegration:
+    """Verifies FastAPI /api/background-removal, /api/qwen-image, and /ui without stale stubs."""
+
+    def test_background_removal_and_ui_expose_trace_job_ids_and_outfit_preview(self):
+        from app.main import app
+        from app.core.pipeline.pipeline_config import OUTPUT_DIR
+
+        src_shirt = _make_check_shirt_img((45, 85, 145), (249, 249, 249))
+        src_pajama = Image.new("RGB", (512, 512), (242, 240, 232))
+        buf = io.BytesIO()
+        src_shirt.save(buf, format="PNG")
+        img_bytes = buf.getvalue()
+
+        mock_plans = [
+            {
+                "category": "kurta",
+                "recognized_label": "Men's Checked Kurta",
+                "garment_description": "Navy checked kurta",
+                "item_count": 1,
+                "gender_category": "male",
+                "is_part_of_ensemble": True,
+                "ensemble_role": "upper_kurta",
+                "box_2d": [50, 80, 620, 920],
+                "prompt": "Navy checked kurta studio prompt",
+                "negative_constraints": "human skin",
+                "prompt_source": "test_vision",
+                "vision_reasoning": "Detected stacked 2-piece male kurta and pajama set",
+            },
+            {
+                "category": "pants",
+                "recognized_label": "Cream Cotton Pajama",
+                "garment_description": "Cream straight pajama",
+                "item_count": 1,
+                "gender_category": "male",
+                "is_part_of_ensemble": True,
+                "ensemble_role": "lower_pajama",
+                "box_2d": [520, 250, 960, 750],
+                "prompt": "Cream pajama studio prompt",
+                "negative_constraints": "human skin",
+                "prompt_source": "test_vision",
+                "vision_reasoning": "Lower pajama component",
+            },
+        ]
+
+        call_idx = {"n": 0}
+
+        def fake_gpu(**kwargs):
+            idx = call_idx["n"]
+            call_idx["n"] += 1
+            out = src_shirt.resize((1024, 1024)) if idx == 0 else src_pajama.resize((1024, 1024))
+            return out, {
+                "runpod_job_id": f"rp-live-test-{idx + 1}",
+                "model": "Qwen/Qwen-Image-2.1-Turbo",
+                "gpu_name": "NVIDIA A40",
+                "seed": 42 + idx,
+                "inference_time_sec": 3.5,
+            }
+
+        client = TestClient(app)
+
+        with (
+            patch("app.core.pipeline.unified_pipeline.analyze_garment_and_build_prompts", return_value=mock_plans),
+            patch("app.core.pipeline.unified_pipeline.generate_garment_via_gpu", side_effect=fake_gpu),
+        ):
+            resp = client.post(
+                "/api/background-removal",
+                files={"file": ("kurta_set.png", img_bytes, "image/png")},
+                data={"target_garment": "all"},
+            )
+
+        assert resp.status_code == 200
+        payload = resp.json()
+        assert len(payload["garments"]) == 2
+        g0 = payload["garments"][0]
+        assert g0["runpod_job_id"] == "rp-live-test-1"
+        assert g0["gpu_job_id"] == "rp-live-test-1"
+        assert g0["trace"]["prompt"] == "Navy checked kurta studio prompt"
+        assert "crop_dimensions" in g0["trace"]
+        assert payload["outfit_group"]["outfit_category"] == "kurta_pajama"
+        preview_url = payload["outfit_group"]["complete_outfit_preview"]
+        assert preview_url is not None
+        preview_file = OUTPUT_DIR / Path(preview_url).name
+        assert preview_file.exists()
+
+        # Cleanup generated test files in OUTPUT_DIR
+        for g in payload["garments"]:
+            (OUTPUT_DIR / Path(g["output_png_url"]).name).unlink(missing_ok=True)
+        preview_file.unlink(missing_ok=True)
+
+        ui_resp = client.get("/ui")
+        assert ui_resp.status_code == 200
+        html = ui_resp.text
+        assert "Complete Outfit Preview" in html
+        assert "GARMENT NEEDS REVIEW" in html
+        assert "Reconstruction Prompt:" in html

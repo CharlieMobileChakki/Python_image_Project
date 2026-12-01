@@ -21,6 +21,8 @@ class GarmentItem(BaseModel):
     validation_metrics: dict[str, Any] | None = Field(default=None, description="Output quality metrics (Delta-E, count match, sharpness)")
     engine: str | None = Field(default=None, description="GPU Engine used for synthesis")
     gpu_name: str | None = Field(default=None, description="Name of the GPU used")
+    gpu_job_id: str | None = Field(default=None, description="GPU execution job identifier")
+    runpod_job_id: str | None = Field(default=None, description="Remote RunPod Serverless job ID")
     views_analyzed: int | None = Field(default=1, description="Number of reference photos analyzed")
     parent_outfit_id: str | None = Field(default=None, description="Parent outfit container ID if part of an ensemble")
     ensemble_role: str | None = Field(default=None, description="Role within multi-piece ensemble e.g. upper_garment, lower_garment, dupatta")
@@ -29,6 +31,8 @@ class GarmentItem(BaseModel):
     geometry_metrics: dict[str, Any] | None = Field(default=None, description="Silhouette geometry metrics (knee-to-thigh, flare ratio)")
     fabric_details: dict[str, Any] | None = Field(default=None, description="Fabric characteristics and verified composition")
     taxonomy: dict[str, Any] | None = Field(default=None, description="Hierarchical fashion taxonomy classification node")
+    validation_errors: list[str] | None = Field(default=None, description="List of validation gate failure reasons if rejected")
+    trace: dict[str, Any] | None = Field(default=None, description="Forensic Vision extraction and prompt generation trace")
 
 
 class ProcessGarmentResponse(BaseModel):

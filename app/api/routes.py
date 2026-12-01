@@ -124,6 +124,8 @@ def _format_garment_items(
             "validation_metrics": g.get("validation_metrics"),
             "engine": g.get("engine"),
             "gpu_name": g.get("gpu_name"),
+            "gpu_job_id": g.get("gpu_job_id"),
+            "runpod_job_id": g.get("runpod_job_id"),
             "views_analyzed": g.get("views_analyzed", 1),
             "parent_outfit_id": g.get("parent_outfit_id"),
             "ensemble_role": g.get("ensemble_role"),
@@ -132,6 +134,8 @@ def _format_garment_items(
             "geometry_metrics": g.get("geometry_metrics"),
             "fabric_details": g.get("fabric_details"),
             "taxonomy": g.get("taxonomy"),
+            "validation_errors": g.get("validation_errors"),
+            "trace": g.get("trace"),
         })
     return formatted
 

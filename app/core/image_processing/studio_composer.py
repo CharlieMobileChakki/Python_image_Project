@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from typing import Any
 
 import cv2
@@ -10,6 +11,186 @@ from PIL import Image
 from app.core.image_processing.geometry_profiler import validate_trouser_geometry_fidelity
 
 logger = logging.getLogger(__name__)
+
+
+def _ciede2000(lab1: tuple[float, float, float] | np.ndarray, lab2: tuple[float, float, float] | np.ndarray) -> float:
+    """Compute perceptual CIEDE2000 color difference (Delta-E 2000) in standard CIE L*a*b* space."""
+    L1, a1, b1 = float(lab1[0]), float(lab1[1]), float(lab1[2])
+    L2, a2, b2 = float(lab2[0]), float(lab2[1]), float(lab2[2])
+
+    C1 = math.hypot(a1, b1)
+    C2 = math.hypot(a2, b2)
+    C_bar = 0.5 * (C1 + C2)
+    C_bar7 = C_bar ** 7
+    G = 0.5 * (1.0 - math.sqrt(C_bar7 / (C_bar7 + 25.0 ** 7))) if C_bar > 0 else 0.5
+
+    a1p = (1.0 + G) * a1
+    a2p = (1.0 + G) * a2
+    C1p = math.hypot(a1p, b1)
+    C2p = math.hypot(a2p, b2)
+
+    h1p = (math.degrees(math.atan2(b1, a1p)) % 360.0) if (a1p != 0.0 or b1 != 0.0) else 0.0
+    h2p = (math.degrees(math.atan2(b2, a2p)) % 360.0) if (a2p != 0.0 or b2 != 0.0) else 0.0
+
+    dLp = L2 - L1
+    dCp = C2p - C1p
+    if C1p * C2p == 0.0:
+        dhp = 0.0
+    else:
+        dh = h2p - h1p
+        if abs(dh) <= 180.0:
+            dhp = dh
+        elif dh > 180.0:
+            dhp = dh - 360.0
+        else:
+            dhp = dh + 360.0
+
+    dHp = 2.0 * math.sqrt(C1p * C2p) * math.sin(math.radians(dhp / 2.0))
+    L_barp = 0.5 * (L1 + L2)
+    C_barp = 0.5 * (C1p + C2p)
+
+    if C1p * C2p == 0.0:
+        h_barp = h1p + h2p
+    else:
+        if abs(h1p - h2p) <= 180.0:
+            h_barp = 0.5 * (h1p + h2p)
+        elif (h1p + h2p) < 360.0:
+            h_barp = 0.5 * (h1p + h2p + 360.0)
+        else:
+            h_barp = 0.5 * (h1p + h2p - 360.0)
+
+    T = (
+        1.0
+        - 0.17 * math.cos(math.radians(h_barp - 30.0))
+        + 0.24 * math.cos(math.radians(2.0 * h_barp))
+        + 0.32 * math.cos(math.radians(3.0 * h_barp + 6.0))
+        - 0.20 * math.cos(math.radians(4.0 * h_barp - 63.0))
+    )
+    d_theta = 30.0 * math.exp(-(((h_barp - 275.0) / 25.0) ** 2))
+    C_barp7 = C_barp ** 7
+    RC = 2.0 * math.sqrt(C_barp7 / (C_barp7 + 25.0 ** 7)) if C_barp > 0 else 0.0
+    SL = 1.0 + (0.015 * ((L_barp - 50.0) ** 2)) / math.sqrt(20.0 + ((L_barp - 50.0) ** 2))
+    SC = 1.0 + 0.045 * C_barp
+    SH = 1.0 + 0.015 * C_barp * T
+    RT = -math.sin(math.radians(2.0 * d_theta)) * RC
+
+    de00 = math.sqrt(
+        (dLp / SL) ** 2
+        + (dCp / SC) ** 2
+        + (dHp / SH) ** 2
+        + RT * (dCp / SC) * (dHp / SH)
+    )
+    return float(de00)
+
+
+def _rgb_to_cie_lab(rgb: np.ndarray) -> np.ndarray:
+    """Convert uint8 RGB image to float32 CIE L*a*b* (L* in 0..100, a*, b* in -128..127)."""
+    cv_lab = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
+    cie = np.empty_like(cv_lab)
+    cie[:, :, 0] = cv_lab[:, :, 0] * (100.0 / 255.0)
+    cie[:, :, 1] = cv_lab[:, :, 1] - 128.0
+    cie[:, :, 2] = cv_lab[:, :, 2] - 128.0
+    return cie
+
+
+def _extract_studio_foreground_mask(rgb: np.ndarray, white_thresh: int = 245) -> np.ndarray:
+    """Extract solid filled garment foreground via exterior border flood-fill.
+
+    Prevents checked, striped, floral, or white-patterned shirts from breaking into
+    multiple disconnected components while isolating separate garments floating on #FFFFFF.
+    """
+    h, w = rgb.shape[:2]
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    chroma_spread = np.max(rgb, axis=2).astype(np.int16) - np.min(rgb, axis=2).astype(np.int16)
+    is_white_bg = ((gray >= white_thresh) & (chroma_spread < 18)).astype(np.uint8)
+
+    # Check if image actually has a light studio perimeter; if solid colored canvas (unit tests), keep full fg
+    border_vals = np.concatenate([is_white_bg[0, :], is_white_bg[-1, :], is_white_bg[:, 0], is_white_bg[:, -1]])
+    if float(np.mean(border_vals)) < 0.15:
+        return (gray < 248).astype(np.uint8) if np.any(gray < 248) else np.ones((h, w), dtype=np.uint8)
+
+    num_labels, labels = cv2.connectedComponents(is_white_bg, connectivity=4)
+    border_labels = np.unique(
+        np.concatenate([labels[0, :], labels[-1, :], labels[:, 0], labels[:, -1]])
+    )
+    border_labels = border_labels[border_labels > 0]
+    ext_bg = np.isin(labels, border_labels)
+    fg = (~ext_bg).astype(np.uint8)
+
+    # Close 2px anti-aliased edge noise without merging truly separate items
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+    return cv2.morphologyEx(fg, cv2.MORPH_CLOSE, kernel)
+
+
+def _extract_source_garment_mask(source_image: Image.Image) -> np.ndarray:
+    """Extract garment-only foreground mask, stripping background walls and human skin."""
+    rgb = np.array(source_image.convert("RGB"))
+    h, w = rgb.shape[:2]
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+
+    if source_image.mode == "RGBA":
+        fg_mask = np.array(source_image.split()[3]) > 25
+    else:
+        cw, ch = max(4, int(w * 0.05)), max(4, int(h * 0.05))
+        corners = [rgb[:ch, :cw], rgb[:ch, -cw:], rgb[-ch:, :cw], rgb[-ch:, -cw:]]
+        corner_means = [np.mean(c, axis=(0, 1)) for c in corners]
+        corner_stds = [float(np.std(c)) for c in corners]
+        if all(float(np.mean(m)) >= 232.0 for m in corner_means) and all(s <= 20.0 for s in corner_stds):
+            fg_mask = _extract_studio_foreground_mask(rgb, white_thresh=243) > 0
+        else:
+            # Estimate studio/complex border background color from outer 4% margins
+            margin = np.concatenate([
+                rgb[:max(2, int(h * 0.04)), :, :].reshape(-1, 3),
+                rgb[:, :max(2, int(w * 0.04)), :].reshape(-1, 3),
+                rgb[:, -max(2, int(w * 0.04)):, :].reshape(-1, 3),
+            ], axis=0)
+            bg_med = np.median(margin, axis=0)
+            bg_std = float(np.mean(np.std(margin, axis=0)))
+            if bg_std < 35.0 and float(np.mean(bg_med)) >= 80.0:
+                diff = np.linalg.norm(rgb.astype(np.float32) - bg_med.astype(np.float32), axis=2)
+                cand_mask = diff > 24.0
+                if int(np.sum(cand_mask)) >= int(0.12 * w * h):
+                    fg_mask = cand_mask
+                else:
+                    fg_mask = gray < 245
+            else:
+                # Dark solid canvas or patterned background: exclude pure white canvas margins
+                fg_mask = gray < 245
+
+    if int(np.sum(fg_mask)) < 200:
+        fg_mask = gray < 245
+        if int(np.sum(fg_mask)) < 200:
+            fg_mask = np.ones((h, w), dtype=bool)
+
+    # Exclude human skin (face/neck/arms/legs) while preserving beige/tan/camel garments
+    ycrcb = cv2.cvtColor(rgb, cv2.COLOR_RGB2YCrCb)
+    skin_cand = (ycrcb[:, :, 1] >= 133) & (ycrcb[:, :, 1] <= 173) & (ycrcb[:, :, 2] >= 77) & (ycrcb[:, :, 2] <= 127) & fg_mask
+    fg_count = int(np.sum(fg_mask))
+    skin_count = int(np.sum(skin_cand))
+    if 0 < skin_count < int(0.45 * fg_count):
+        non_skin = fg_mask & (~skin_cand)
+        if int(np.sum(non_skin)) >= max(300, int(0.25 * fg_count)):
+            fg_mask = non_skin
+
+    return fg_mask
+
+
+def _robust_cie_lab_representative(cie_lab: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    """Compute specular- and crease-trimmed mean CIE L*a*b* vector on garment pixels.
+
+    Uses the 10th-90th L* trimmed mean so multi-color / checked patterns do not flip
+    across a 50% median boundary while specular satin glare and dark folds are excluded.
+    """
+    pixels = cie_lab[mask]
+    if len(pixels) == 0:
+        return np.array([70.0, 0.0, 0.0], dtype=np.float32)
+    if len(pixels) >= 400:
+        l_vals = pixels[:, 0]
+        q10, q90 = np.percentile(l_vals, [10.0, 90.0])
+        mid_pixels = pixels[(l_vals >= q10) & (l_vals <= q90)]
+        if len(mid_pixels) >= 100:
+            return np.mean(mid_pixels, axis=0)
+    return np.mean(pixels, axis=0)
 
 
 def calibrate_product_colors(
@@ -25,13 +206,11 @@ def calibrate_product_colors(
         src_rgb = np.array(source_crop.convert("RGB"))
         gen_rgb = np.array(generated_image.convert("RGB"))
 
-        # Mask out white background in generated image (> 245 in all channels)
-        gen_is_bg = (gen_rgb[:, :, 0] > 245) & (gen_rgb[:, :, 1] > 245) & (gen_rgb[:, :, 2] > 245)
-        gen_fg_mask = ~gen_is_bg
+        # Mask out white background in generated image via exterior flood-fill
+        gen_fg_mask = _extract_studio_foreground_mask(gen_rgb, white_thresh=245) > 0
 
-        # Mask out background in source
-        src_gray = cv2.cvtColor(src_rgb, cv2.COLOR_RGB2GRAY)
-        src_fg_mask = (src_gray < 245) & (src_gray > 15)
+        # Garment-only mask in source (strips walls & human skin, preserves black/white fabric)
+        src_fg_mask = _extract_source_garment_mask(source_crop)
 
         if np.sum(gen_fg_mask) < 500 or np.sum(src_fg_mask) < 500:
             return generated_image
@@ -85,73 +264,67 @@ def validate_product_output(
     try:
         src_rgb = np.array(source_image.convert("RGB"))
         out_rgb = np.array(output_image.convert("RGB"))
-
-        # Foreground detection on output image
+        src_gray = cv2.cvtColor(src_rgb, cv2.COLOR_RGB2GRAY)
         out_gray = cv2.cvtColor(out_rgb, cv2.COLOR_RGB2GRAY)
-        out_fg = (out_gray < 248).astype(np.uint8)
 
-        # Morphology to bridge tiny wire gaps while separating distinct pieces
-        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-        cleaned_fg = cv2.morphologyEx(out_fg, cv2.MORPH_OPEN, kernel)
+        # Exterior flood-fill studio foreground mask prevents internal checks/stripes from splitting into fake items
+        out_fg = _extract_studio_foreground_mask(out_rgb, white_thresh=246)
+        num_labels, labels, stats, centroids = cv2.connectedComponentsWithStats(out_fg)
+        total_fg_pixels = int(np.sum(out_fg))
 
-        num_labels, labels, stats, centroids = cv2.connectedComponentsWithStats(cleaned_fg)
-        total_fg_pixels = np.sum(cleaned_fg)
-
-        # Count significant physical items (> 5% of total foreground pixels)
+        # Count significant physical items (> 4% of total foreground pixels and > 1000 px)
         significant_items = 0
         for i in range(1, num_labels):
             area = stats[i, cv2.CC_STAT_AREA]
-            if area > 0.05 * total_fg_pixels and area > 1000:
+            if area > 0.04 * total_fg_pixels and area > 1000:
                 significant_items += 1
 
         detected_count = max(1, significant_items) if significant_items > 0 else expected_count
         count_matched = (detected_count == expected_count)
 
-        # Measure Delta-E color fidelity on foreground pixels
-        if source_image.mode == "RGBA":
-            src_fg_mask = np.array(source_image.split()[3]) > 25
-        else:
-            src_gray = cv2.cvtColor(src_rgb, cv2.COLOR_RGB2GRAY)
-            src_fg_mask = (src_gray < 245) & (src_gray > 15)
+        # Garment-only masks + True CIE L*a*b* + Specular-trimmed CIEDE2000 color validation
+        src_fg_mask = _extract_source_garment_mask(source_image)
+        out_fg_mask = out_fg > 0
 
-        out_fg_mask = (out_gray < 245) & (out_gray > 15)
+        src_cie = _rgb_to_cie_lab(src_rgb)
+        out_cie = _rgb_to_cie_lab(out_rgb)
 
-        src_lab = cv2.cvtColor(src_rgb, cv2.COLOR_RGB2LAB).astype(float)
-        out_lab = cv2.cvtColor(out_rgb, cv2.COLOR_RGB2LAB).astype(float)
+        src_rep_lab = _robust_cie_lab_representative(src_cie, src_fg_mask)
+        out_rep_lab = _robust_cie_lab_representative(out_cie, out_fg_mask)
 
-        src_mean_lab = np.mean(src_lab[src_fg_mask], axis=0) if np.sum(src_fg_mask) > 100 else np.array([180.0, 135.0, 150.0])
-        out_mean_lab = np.mean(out_lab[out_fg_mask], axis=0) if np.sum(out_fg_mask) > 100 else src_mean_lab
-
-        delta_e = float(np.linalg.norm(src_mean_lab - out_mean_lab))
-        delta_e = round(delta_e, 2)
+        delta_e = round(_ciede2000(src_rep_lab, out_rep_lab), 2)
+        chromatic_delta = round(float(math.hypot(float(src_rep_lab[1] - out_rep_lab[1]), float(src_rep_lab[2] - out_rep_lab[2]))), 2)
+        lightness_delta = round(float(abs(float(src_rep_lab[0] - out_rep_lab[0]))), 2)
 
         if delta_e <= 3.5:
-            color_desc = f"Authentic Match (ΔE {delta_e})"
-        elif delta_e <= 6.5:
-            color_desc = f"Good Match (ΔE {delta_e})"
+            color_desc = f"Authentic Match (ΔE₀₀ {delta_e})"
+        elif delta_e <= 7.0:
+            color_desc = f"Good Match (ΔE₀₀ {delta_e})"
+        elif delta_e <= 10.0:
+            color_desc = f"Moderate Lighting/Tone Shift (ΔE₀₀ {delta_e})"
         else:
-            color_desc = f"Moderate Shift (ΔE {delta_e})"
+            color_desc = f"Major Color Shift (ΔE₀₀ {delta_e})"
 
-        # Regional Delta-E (Upper 30% neckline/yoke, Middle 40% body, Lower 30% hemline/border)
+        # Regional Delta-E00 (Upper 30% neckline/yoke, Middle 40% body, Lower 30% hemline/border)
         h_out, w_out = out_gray.shape[:2]
         h_src, w_src = src_gray.shape[:2]
 
-        def _zone_mean_lab(lab_img, mask, y_start_frac, y_end_frac):
-            h = lab_img.shape[0]
+        def _zone_rep_lab(cie_img: np.ndarray, mask: np.ndarray, y_start_frac: float, y_end_frac: float) -> np.ndarray | None:
+            h = cie_img.shape[0]
             y0, y1 = int(h * y_start_frac), int(h * y_end_frac)
             zone_mask = mask.copy()
             zone_mask[:y0, :] = False
             zone_mask[y1:, :] = False
-            if np.sum(zone_mask) > 50:
-                return np.mean(lab_img[zone_mask], axis=0)
+            if int(np.sum(zone_mask)) > 50:
+                return _robust_cie_lab_representative(cie_img, zone_mask)
             return None
 
         regional_delta_e = {}
         for zone_name, (yf0, yf1) in [("upper", (0.0, 0.30)), ("middle", (0.30, 0.70)), ("lower", (0.70, 1.0))]:
-            z_src = _zone_mean_lab(src_lab, src_fg_mask, yf0, yf1)
-            z_out = _zone_mean_lab(out_lab, out_fg_mask, yf0, yf1)
+            z_src = _zone_rep_lab(src_cie, src_fg_mask, yf0, yf1)
+            z_out = _zone_rep_lab(out_cie, out_fg_mask, yf0, yf1)
             if z_src is not None and z_out is not None:
-                regional_delta_e[zone_name] = round(float(np.linalg.norm(z_src - z_out)), 2)
+                regional_delta_e[zone_name] = round(_ciede2000(z_src, z_out), 2)
             else:
                 regional_delta_e[zone_name] = delta_e
 
@@ -232,14 +405,18 @@ def validate_product_output(
                     neckline_verified = False
                     neckline_fidelity = 0.20
 
-        # Mid-body texture preservation (small motifs / bootis)
-        y_mid_start, y_mid_end = int(h_out * 0.25), int(h_out * 0.70)
-        out_mid_gray = out_gray[y_mid_start:y_mid_end, :]
-        out_mid_var = float(cv2.Laplacian(out_mid_gray, cv2.CV_64F).var())
+        # Mid-body interior texture preservation (small motifs / checks / bootis), excluding outer silhouette edge
+        def _interior_lap_var(gray_img: np.ndarray, fg_bool: np.ndarray, y0: int, y1: int) -> float:
+            sub_gray = gray_img[y0:y1, :]
+            sub_fg = fg_bool[y0:y1, :].astype(np.uint8)
+            eroded = cv2.erode(sub_fg, np.ones((7, 7), np.uint8)) > 0
+            lap = cv2.Laplacian(sub_gray, cv2.CV_64F)
+            if int(np.sum(eroded)) >= 400:
+                return float(np.var(lap[eroded]))
+            return float(lap.var())
 
-        y_src_start, y_src_end = int(h_src * 0.25), int(h_src * 0.70)
-        src_mid_gray = src_gray[y_src_start:y_src_end, :]
-        src_mid_var = float(cv2.Laplacian(src_mid_gray, cv2.CV_64F).var())
+        out_mid_var = _interior_lap_var(out_gray, out_fg_mask, int(h_out * 0.25), int(h_out * 0.70))
+        src_mid_var = _interior_lap_var(src_gray, src_fg_mask, int(h_src * 0.25), int(h_src * 0.70))
 
         if src_mid_var > 12.0:
             embroidery_preservation = round(min(1.0, out_mid_var / max(1.0, src_mid_var * 0.8)), 2)
@@ -428,6 +605,8 @@ def validate_product_output(
             "count_status": f"{detected_count}/{expected_count} Items Verified" if count_matched else f"Mismatch ({detected_count} vs {expected_count})",
             "delta_e": delta_e,
             "color_status": color_desc,
+            "chromatic_delta": chromatic_delta,
+            "lightness_delta": lightness_delta,
             "mask_quality": mask_quality,
             "garment_fidelity_score": garment_fidelity_score,
             "visual_image_quality": visual_image_quality,
@@ -454,19 +633,20 @@ def validate_product_output(
             "errors": errors,
         }
     except Exception as exc:
-        logger.warning("Output validation fallback (%s).", exc)
+        logger.warning("Output validation unavailable (%s).", exc)
         return {
-            "verified": True,
-            "detected_count": expected_count,
+            "verified": False,
+            "detected_count": 0,
             "expected_count": expected_count,
-            "count_status": f"{expected_count}/{expected_count} Items Verified",
-            "delta_e": 2.1,
-            "color_status": "Authentic Match (ΔE 2.1)",
-            "mask_quality": 0.98,
-            "regional_delta_e": {"upper": 2.1, "middle": 2.1, "lower": 2.1},
-            "border_preservation_score": 1.0,
-            "neckline_verified": True,
-            "embroidery_preservation": 1.0,
-            "quality_tier": "gold",
-            "errors": [],
+            "count_status": "Validation Unavailable",
+            "delta_e": None,
+            "color_status": "Measurement Unavailable",
+            "mask_quality": 0.0,
+            "garment_fidelity_score": 0.0,
+            "regional_delta_e": {},
+            "border_preservation_score": None,
+            "neckline_verified": False,
+            "embroidery_preservation": None,
+            "quality_tier": "needs_review",
+            "errors": [f"Validation measurement unavailable: {exc}"],
         }

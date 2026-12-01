@@ -777,6 +777,7 @@
     function displaySelectedItem(idx) {
       const item = fileQueue[idx];
       if (!item) return;
+      activeGarmentIndex = 0;
 
       document.getElementById('noSelectionInputPlaceholder').style.display = 'none';
       const inputImg = document.getElementById('selectedInputPreview');
@@ -930,6 +931,7 @@
         const result = await processItem(item);
         item.result = result;
         item.status = 'done';
+        activeGarmentIndex = 0;
         stopScanning();
         renderOutputResult(result);
       } catch (err) {
@@ -967,6 +969,7 @@
             const result = await processItem(item);
             item.result = result;
             item.status = 'done';
+            activeGarmentIndex = 0;
             stopScanning();
             renderOutputResult(result);
           } catch (err) {
@@ -1030,11 +1033,22 @@
       const garments = result.garments || [];
       if (!garments.length) return;
 
+      const outfitGroup = result.outfit_group || null;
+      const outfitPreviewUrl = outfitGroup && outfitGroup.complete_outfit_preview ? outfitGroup.complete_outfit_preview : null;
+      if (activeGarmentIndex >= garments.length || (activeGarmentIndex < 0 && !(activeGarmentIndex === -1 && outfitPreviewUrl))) {
+        activeGarmentIndex = 0;
+      }
+
       const tabsContainer = document.getElementById('garmentTabsContainer');
       const galleryContainer = document.getElementById('multiGarmentGallery');
       if (garments.length > 1) {
         tabsContainer.style.display = 'flex';
-        tabsContainer.innerHTML = garments.map((g, idx) => `
+        const previewTabBtn = outfitPreviewUrl ? `
+          <button class="garment-tab-btn ${activeGarmentIndex === -1 ? 'active' : ''}" onclick="selectGarmentTab(-1)">
+            Complete Outfit Preview
+          </button>
+        ` : '';
+        tabsContainer.innerHTML = previewTabBtn + garments.map((g, idx) => `
           <button class="garment-tab-btn ${idx === activeGarmentIndex ? 'active' : ''}" onclick="selectGarmentTab(${idx})">
             ${escapeHtml(g.recognized_label || g.category || 'Item ' + (idx + 1))}
           </button>
@@ -1042,7 +1056,13 @@
 
         if (galleryContainer) {
           galleryContainer.style.display = 'flex';
-          galleryContainer.innerHTML = garments.map((g, idx) => `
+          const previewThumbCard = outfitPreviewUrl ? `
+            <div class="garment-card-thumb ${activeGarmentIndex === -1 ? 'active' : ''}" onclick="selectGarmentTab(-1)" title="Complete Outfit Preview">
+              <img src="${outfitPreviewUrl}" alt="Complete Outfit Preview" />
+              <span>Complete Outfit Set</span>
+            </div>
+          ` : '';
+          galleryContainer.innerHTML = previewThumbCard + garments.map((g, idx) => `
             <div class="garment-card-thumb ${idx === activeGarmentIndex ? 'active' : ''}" onclick="selectGarmentTab(${idx})" title="${escapeHtml(g.recognized_label || g.category)}">
               <img src="${g.output_png_url}" alt="${escapeHtml(g.recognized_label || '')}" />
               <span>${escapeHtml(g.recognized_label || g.category)}</span>
@@ -1054,13 +1074,14 @@
         if (galleryContainer) galleryContainer.style.display = 'none';
       }
 
-      const activeGarment = garments[activeGarmentIndex] || garments[0];
-      document.getElementById('activeOutputPreview').src = activeGarment.output_png_url;
+      const activeGarment = (activeGarmentIndex >= 0 ? garments[activeGarmentIndex] : garments[0]) || garments[0];
+      const displayUrl = (activeGarmentIndex === -1 && outfitPreviewUrl) ? outfitPreviewUrl : activeGarment.output_png_url;
+      document.getElementById('activeOutputPreview').src = displayUrl;
 
       const currentItem = fileQueue[selectedIndex];
       if (currentItem) {
         document.getElementById('compareBeforeImg').src = currentItem.objectUrl;
-        document.getElementById('compareAfterImg').src = activeGarment.output_png_url;
+        document.getElementById('compareAfterImg').src = displayUrl;
       }
 
       const elapsedSec = ((result.execution_time_ms || (result.processing_time_sec ? result.processing_time_sec * 1000 : 0)) / 1000).toFixed(1);
@@ -1075,16 +1096,17 @@
       const valMetrics = activeGarment.validation_metrics || {};
       const isVerified = valMetrics.verified === true;
       const qualityTier = String(valMetrics.quality_tier || (isVerified ? 'silver' : 'rejected')).toLowerCase();
-      const isRejected = qualityTier === 'rejected' || !isVerified;
+      const isRejected = qualityTier === 'rejected';
+      const isNeedsReview = !isVerified && !isRejected;
 
-      // Render Prominent Rejection Banner for failed fidelity items
+      // Render Prominent Banner for Rejected or Needs Review items
       const rejBanner = document.getElementById('rejectionBanner');
       if (rejBanner) {
         if (isRejected) {
           const errors = valMetrics.errors || activeGarment.validation_errors || [];
           const errorList = errors.length > 0 
             ? errors.map(e => `<li>${escapeHtml(e)}</li>`).join('') 
-            : `<li>Fidelity criteria not met (Fidelity: ${Math.round((valMetrics.mask_quality || 0) * 100)}%, ΔE: ${valMetrics.delta_e !== undefined ? valMetrics.delta_e.toFixed(1) : 'N/A'})</li>`;
+            : `<li>Fidelity criteria not met (Fidelity: ${Math.round((valMetrics.mask_quality || 0) * 100)}%, ΔE: ${valMetrics.delta_e !== undefined && valMetrics.delta_e !== null ? valMetrics.delta_e.toFixed(1) : 'N/A'})</li>`;
           rejBanner.style.display = 'block';
           rejBanner.innerHTML = `
             <div style="background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.6); border-radius: 8px; padding: 12px 16px; margin: 12px 0;">
@@ -1097,6 +1119,18 @@
               </ul>
             </div>
           `;
+        } else if (isNeedsReview) {
+          rejBanner.style.display = 'block';
+          rejBanner.innerHTML = `
+            <div style="background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.55); border-radius: 8px; padding: 12px 16px; margin: 12px 0;">
+              <div style="display: flex; align-items: center; gap: 8px; font-weight: 700; color: #F59E0B; font-size: 13px;">
+                GARMENT NEEDS REVIEW — LIGHTING / DETAIL THRESHOLD BORDERLINE
+              </div>
+              <div style="margin-top: 4px; font-size: 12px; color: #D97706;">
+                Measured Fidelity: ${Math.round((valMetrics.mask_quality || 0) * 100)}%, ΔE₀₀: ${valMetrics.delta_e !== undefined && valMetrics.delta_e !== null ? valMetrics.delta_e.toFixed(1) : 'N/A'}. Verify subtle attributes before approving.
+              </div>
+            </div>
+          `;
         } else {
           rejBanner.style.display = 'none';
         }
@@ -1105,12 +1139,16 @@
       // Format Honest Badges
       const statusBadge = isVerified 
         ? `<div class="telemetry-badge" style="color: #10B981; border-color: rgba(16, 185, 129, 0.4); background: rgba(16, 185, 129, 0.08);">Status: <strong>✓ Verified (${qualityTier.toUpperCase()})</strong></div>`
-        : `<div class="telemetry-badge" style="color: #EF4444; border-color: rgba(239, 68, 68, 0.5); background: rgba(239, 68, 68, 0.1);">Status: <strong>✗ REJECTED (${qualityTier.toUpperCase()})</strong></div>`;
+        : (isNeedsReview
+            ? `<div class="telemetry-badge" style="color: #F59E0B; border-color: rgba(245, 158, 11, 0.5); background: rgba(245, 158, 11, 0.1);">Status: <strong>⚠ NEEDS REVIEW</strong></div>`
+            : `<div class="telemetry-badge" style="color: #EF4444; border-color: rgba(239, 68, 68, 0.5); background: rgba(239, 68, 68, 0.1);">Status: <strong>✗ REJECTED (${qualityTier.toUpperCase()})</strong></div>`);
 
       const quantityBadge = `<div class="telemetry-badge" style="color: ${isVerified ? '#10B981' : '#F59E0B'};">Items: <strong>${valMetrics.detected_count || activeGarment.detected_item_count || 1}/${valMetrics.expected_count || 1} ${isVerified ? 'Verified' : 'Extracted'}</strong></div>`;
 
-      const deltaEVal = valMetrics.delta_e !== undefined ? valMetrics.delta_e.toFixed(1) : null;
-      const deltaColor = valMetrics.delta_e <= 4.0 ? '#10B981' : (valMetrics.delta_e <= 10.0 ? '#F59E0B' : '#EF4444');
+      const hasDeltaE = valMetrics.delta_e !== undefined && valMetrics.delta_e !== null && !Number.isNaN(Number(valMetrics.delta_e));
+      const deltaNum = hasDeltaE ? Number(valMetrics.delta_e) : null;
+      const deltaEVal = hasDeltaE ? deltaNum.toFixed(1) : null;
+      const deltaColor = hasDeltaE ? (deltaNum <= 4.0 ? '#10B981' : (deltaNum <= 10.0 ? '#F59E0B' : '#EF4444')) : '#94A3B8';
       const deltaBadge = deltaEVal !== null 
         ? `<div class="telemetry-badge" style="color: ${deltaColor};">ΔE: <strong>${deltaEVal}</strong></div>` 
         : '';
@@ -1144,6 +1182,12 @@
         const detailed = valMetrics.detailed_metrics || {};
         const jobId = activeGarment.runpod_job_id || activeGarment.gpu_job_id || result.job_id || diag.job_id || 'N/A';
         const route = activeGarment.processing_route || result.processing_route || diag.route || 'Route C (Ghost Mannequin)';
+        const trace = activeGarment.trace || {};
+        const valErrors = (valMetrics.errors && valMetrics.errors.length) ? valMetrics.errors : (activeGarment.validation_errors || []);
+        const tierColor = isVerified ? '#10B981' : (isNeedsReview ? '#F59E0B' : '#EF4444');
+        const ensembleInfo = outfitGroup
+          ? `${escapeHtml(String(outfitGroup.outfit_category || 'ensemble'))} (${(outfitGroup.components || []).length} pcs, conf ${outfitGroup.grouping_confidence !== undefined ? Number(outfitGroup.grouping_confidence).toFixed(2) : 'N/A'})`
+          : 'Independent Single / Non-Ensemble';
         devPanel.style.display = 'block';
         devPanel.innerHTML = `
           <details style="margin-top: 14px; background: rgba(15, 23, 42, 0.6); border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 8px; padding: 10px 14px; font-size: 12px; color: var(--text-secondary);">
@@ -1152,7 +1196,8 @@
             </summary>
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px; margin-top: 10px; font-family: monospace; font-size: 11px;">
               <div><strong>Route:</strong> ${escapeHtml(String(route))}</div>
-              <div><strong>Quality Tier:</strong> <span style="color: ${isVerified ? '#10B981' : '#EF4444'}; font-weight: 700;">${qualityTier.toUpperCase()}</span></div>
+              <div><strong>Quality Tier:</strong> <span style="color: ${tierColor}; font-weight: 700;">${qualityTier.toUpperCase()}</span></div>
+              <div><strong>Outfit Grouping:</strong> ${ensembleInfo}</div>
               <div><strong>ΔE Color Shift:</strong> ${deltaEVal !== null ? deltaEVal : 'N/A'}</div>
               <div><strong>Silhouette Fidelity:</strong> ${detailed.silhouette_fidelity !== undefined ? (detailed.silhouette_fidelity * 100).toFixed(0) + '%' : 'N/A'}</div>
               <div><strong>Color Fidelity:</strong> ${detailed.color_fidelity !== undefined ? (detailed.color_fidelity * 100).toFixed(0) + '%' : 'N/A'}</div>
@@ -1161,7 +1206,11 @@
               <div><strong>Embroidery Fidelity:</strong> ${detailed.embroidery_fidelity !== null && detailed.embroidery_fidelity !== undefined ? (detailed.embroidery_fidelity * 100).toFixed(0) + '%' : 'N/A'}</div>
               <div><strong>Pattern Fidelity:</strong> ${detailed.pattern_fidelity !== null && detailed.pattern_fidelity !== undefined ? (detailed.pattern_fidelity * 100).toFixed(0) + '%' : 'N/A'}</div>
               <div><strong>Completeness:</strong> ${detailed.component_completeness !== undefined ? (detailed.component_completeness * 100).toFixed(0) + '%' : 'N/A'}</div>
+              <div><strong>Crop Dims:</strong> ${escapeHtml(String(trace.crop_dimensions || 'Full Image'))}</div>
             </div>
+            ${trace.prompt ? `<div style="margin-top: 8px; font-family: monospace; font-size: 11px; color: #CBD5E1; word-break: break-word;"><strong>Reconstruction Prompt:</strong> ${escapeHtml(String(trace.prompt))}</div>` : ''}
+            ${trace.negative_constraints ? `<div style="margin-top: 4px; font-family: monospace; font-size: 11px; color: #94A3B8; word-break: break-word;"><strong>Negative Constraints:</strong> ${escapeHtml(String(trace.negative_constraints))}</div>` : ''}
+            ${valErrors.length ? `<div style="margin-top: 4px; font-family: monospace; font-size: 11px; color: #FCA5A5;"><strong>Validation Notes:</strong> ${escapeHtml(valErrors.join(' | '))}</div>` : ''}
           </details>
         `;
       }

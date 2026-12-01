@@ -282,6 +282,82 @@ def is_garment_border_clipped(image: Image.Image) -> tuple[bool, str]:
         return False, str(exc)
 
 
+def detect_multi_piece_studio_ensemble(image: Image.Image) -> tuple[bool, int, str]:
+    """Detect whether a clean studio image contains multiple separate garments (e.g. Kurta + Pajama or Blazer + Folded Pants).
+
+    Carefully avoids triggering on single trousers (no upper-torso span above legs) or single dresses
+    (continuous skirt across center bottom with no vertical inseam gap).
+    """
+    try:
+        import cv2
+        rgb = np.array(image.convert("RGB"))
+        h, w = rgb.shape[:2]
+        gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+        chroma = np.max(rgb, axis=2).astype(np.int16) - np.min(rgb, axis=2).astype(np.int16)
+        is_white = ((gray >= 244) & (chroma < 18)).astype(np.uint8)
+
+        # Flood-fill exterior white background
+        _, labels = cv2.connectedComponents(is_white, connectivity=4)
+        border_labels = np.unique(np.concatenate([labels[0, :], labels[-1, :], labels[:, 0], labels[:, -1]]))
+        border_labels = border_labels[border_labels > 0]
+        fg = (~np.isin(labels, border_labels)).astype(np.uint8)
+
+        num_fg, _, stats, _ = cv2.connectedComponentsWithStats(fg, connectivity=8)
+        total_fg = int(np.sum(fg))
+        if total_fg < 1500:
+            return False, 1, "Single small foreground"
+
+        large_blobs = [
+            i for i in range(1, num_fg)
+            if stats[i, cv2.CC_STAT_AREA] > 0.06 * total_fg and stats[i, cv2.CC_STAT_AREA] > 1500
+        ]
+        if len(large_blobs) >= 2:
+            return True, min(4, len(large_blobs)), f"Detected {len(large_blobs)} physically separated garments on studio canvas"
+
+        # Vertical 2-piece ensemble check (e.g. ghost-mannequin Kurta + Pajama stacked vertically):
+        # 1) Upper torso spans widely with sleeves (up_span >= 0.70) AND narrows sharply from kurta hem down to trousers (bot_span <= 0.62 * mid_span),
+        #    which NEVER triggers on single dresses (flared bottom bot_span >= mid_span) or single trousers (up_span < 0.55).
+        # 2) Or central vertical inseam gap at bottom (bot_center_cov <= 0.12) below solid torso (torso_center_cov >= 0.80).
+        if h >= w * 1.25:
+            def _row_fill_width(y0: float, y1: float) -> float:
+                band = fg[int(h * y0):int(h * y1), :]
+                xs = np.where(np.any(band > 0, axis=0))[0]
+                return float(xs[-1] - xs[0]) / float(w) if len(xs) > 1 else 0.0
+
+            up_span = _row_fill_width(0.15, 0.35)
+            mid_span = _row_fill_width(0.50, 0.68)
+            bot_span = _row_fill_width(0.75, 0.95)
+            bot_band = fg[int(h * 0.76):int(h * 0.94), :]
+            center_x0, center_x1 = int(w * 0.47), int(w * 0.53)
+            torso_center_cov = float(np.mean(fg[int(h * 0.25):int(h * 0.55), center_x0:center_x1]))
+            bot_center_cov = float(np.mean(bot_band[:, center_x0:center_x1]))
+            bot_left_cov = float(np.mean(bot_band[:, int(w * 0.28):int(w * 0.45)]))
+            bot_right_cov = float(np.mean(bot_band[:, int(w * 0.55):int(w * 0.72)]))
+
+            is_hem_step_set = (
+                up_span >= 0.70
+                and mid_span >= 0.45
+                and bot_span > 0.15
+                and bot_span <= mid_span * 0.62
+                and torso_center_cov >= 0.80
+            )
+            is_gap_set = (
+                up_span >= 0.48
+                and mid_span >= 0.30
+                and torso_center_cov >= 0.80
+                and bot_center_cov <= 0.12
+                and bot_left_cov >= 0.30
+                and bot_right_cov >= 0.30
+            )
+            if is_hem_step_set or is_gap_set:
+                return True, 2, "Detected stacked 2-piece studio ensemble (upper kurta/top + lower trousers)"
+
+        return False, 1, "Single studio garment"
+    except Exception as exc:
+        logger.warning("Studio multi-piece detection skipped: %s", exc)
+        return False, 1, "Fallback single"
+
+
 def classify_image_processing_route(
     image: Image.Image,
     target_garment: str = "all",
@@ -321,6 +397,21 @@ def classify_image_processing_route(
 
     # Route A: Already isolated catalogue garment (flat lay, mannequin, or ghost mannequin on clean white background)
     if clean_bg and not has_human:
+        if str(target_garment or "all").strip().lower() == "all":
+            is_multi_studio, multi_cnt, multi_reason = detect_multi_piece_studio_ensemble(image)
+            if is_multi_studio:
+                return RouteClassification(
+                    route=ProcessingRoute.ROUTE_D_MULTI_PIECE_OUTFIT,
+                    confidence=0.94,
+                    reason=f"Multi-piece studio ensemble detected: {multi_reason}",
+                    is_already_isolated=False,
+                    has_human_wearer=False,
+                    face_detected=False,
+                    face_confidence=None,
+                    background_is_clean_white=True,
+                    estimated_item_count=multi_cnt,
+                    scene_type="studio_multi_piece",
+                )
         return RouteClassification(
             route=ProcessingRoute.ROUTE_A_ISOLATED_CATALOGUE,
             confidence=0.99,
