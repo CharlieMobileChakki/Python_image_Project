@@ -2165,10 +2165,6 @@ def _consolidate_single_outfit_with_dupatta(
         p_cat in ("dress", "gown", "evening_gown", "ball_gown", "maxi_dress", "sundress", "frock", "robe")
         or (
             p_cat in ("upper_clothes", "kurta", "kurti")
-            and any(k in p_len for k in ("floor_length", "floor-length", "maxi", "full_length"))
-        )
-        or (
-            p_cat in ("upper_clothes", "kurta", "kurti")
             and any(k in p_text for k in ("anarkali", "gown", "maxi dress", "floor-length", "floor length"))
         )
     )
@@ -2305,10 +2301,13 @@ def analyze_garment_and_build_prompts(
             "1. PRIMARY APPAREL & ACCESSORIES LOCK: If the photo shows a model or person wearing APPAREL (dress, kurta, top, suit, shirt, pants, saree, lehenga, tie), "
             "   extract the clothing and apparel accessory items! "
             "   CRITICAL SUIT EXTRACTION MANDATE: For formal suits/blazers worn with an inner shirt and necktie/bowtie, "
-            "   extract ALL 3 DISTINCT ITEMS SEPARATELY so each can be viewed and extracted independently: "
+            "   extract EVERY visibly identifiable independent garment separately; the following are examples, not a fixed count: "
             "     - Entry 1: category 'upper_clothes', recognized_label: 'Formal Black Suit Jacket' (or 'Studio Blazer'). "
             "     - Entry 2: category 'upper_clothes', recognized_label: 'White Dress Shirt'. "
             "     - Entry 3: category 'tie', recognized_label: 'Red Silk Necktie' (or 'Red Tie'). "
+            "   Also extract a visible waistcoat as its own upper_clothes item and visible trousers as pants. "
+            "   A three-piece suit means jacket, waistcoat and trousers; a visible shirt and tie are additional items. "
+            "   Never invent an unseen waistcoat, shirt, tie or trousers merely because a suit is present. "
             "   CRITICAL ETHNIC SUIT / SINGLE OUTFIT EXTRACTION MANDATE: "
             "   - CASE A (Single One-Piece Outfit with Draped Dupatta — e.g. Floor-Length Anarkali Gown / Maxi Dress + Dupatta with NO separate pants/palazzo/salwar/skirt): "
             "     Emit ONE SINGLE entry ONLY: category 'dress', includes_dupatta: true, is_part_of_ensemble: false, box_2d framing BOTH the entire full-length outfit AND draped dupatta together! Describe both the gown/dress and the draped dupatta in garment_description. "
@@ -2328,10 +2327,32 @@ def analyze_garment_and_build_prompts(
             "   CRITICAL DE-FOLDING & SPOTLESS FABRIC: If the garment is folded diagonally or crumpled on a bed/floor, command full de-folding into a complete symmetrical 3D garment with pristine unsmudged sleeves. "
             "4. Surface Rejection: If placed on a bedsheet, blanket, table, or floor, the surface is 100% BACKGROUND."
         )
+    user_instruction += (
+        " CONSTRUCTION-BASED INVENTORY: Count independent wearable garments from visible seams, openings, "
+        "waistbands, hems and layer boundaries, never from wearer gender or a fixed outfit template. "
+        "A connected dress, jumpsuit, romper or dungaree is one garment even with panels or a waist seam. "
+        "A separate top and jeans/skirt are two garments even when their fabric and color match. "
+        "Keep each visible jacket, waistcoat, shirt, bottom and detachable drape independent. "
+        "Do not split sleeves, collars, attached belts, embroidery panels or attached capes into garments. "
+        "Use the existing single full-length dress with draped dupatta presentation exception only when "
+        "there is evidence of a one-piece primary garment; length alone does not prove one-piece construction. "
+        "For each item record visible_regions, occluded_regions and unknown_attributes; do not describe "
+        "hidden construction as observed fact or infer garment cut from the wearer's gender. "
+        "PER-ITEM FIDELITY AUDIT: Record exact visible silhouette, rise, waistband, hip/thigh/knee/hem "
+        "proportions, length, closures, pocket positions, seams and stitching. For denim distinguish "
+        "cut from wash: preserve taper/flare and actual wash gradients, whiskering, distressing and raw hems. "
+        "Describe observed weave, thickness, sheen, transparency and drape without guessing fibre composition. "
+        "Preserve dye shade and each region's actual colors, motif scale, spacing and asymmetric details. "
+        "Record every visible patch, badge, logo and embroidery with image-left/image-right position, "
+        "size and readable text; never guess a brand or unreadable lettering. Plain visible regions stay plain; "
+        "an occluded region is unknown, not confirmed plain. Do not transfer another garment's details. "
+        "Give every item its own tight box_2d and detailed description. Inventory all visible components "
+        "before writing descriptions so later layers are not omitted."
+    )
     payload: dict[str, Any] = {
         "model": model_name,
         "temperature": 0.1,
-        "max_tokens": 2500,
+        "max_tokens": 8000,
         "response_format": {"type": "json_object"},
         "messages": [
             {"role": "system", "content": SYSTEM_VISION_PROMPT},
@@ -2381,7 +2402,7 @@ def analyze_garment_and_build_prompts(
         JEWELRY_CATS = {"necklace", "ring", "earrings", "bangles"}
         has_apparel = any(str(it.get("category", "")).strip().lower() in APPAREL_CATS for it in items)
 
-        for item in items[:4]:
+        for item in items:
             cat = str(item.get("category", "dress")).strip().lower()
             label = str(item.get("recognized_label", "Studio Garment")).strip()
             desc = str(item.get("garment_description", "")).strip()
@@ -2522,6 +2543,16 @@ def analyze_garment_and_build_prompts(
                 dupatta_description=dupatta_description,
             )
 
+            final_prompt_str += (
+                " REFERENCE EVIDENCE TAKES PRIORITY: Preserve this item's observed cut, proportions, "
+                "dye shade, regional wash, weave, sheen, seam placement and asymmetric construction. "
+                "Studio alignment must not change its fit or mirror asymmetric patches and decoration. "
+                "Render only the planned item, without fusing neighboring layers; retain a draped dupatta "
+                "together with the dress only when this plan explicitly includes_dupatta. "
+                "Preserve visible badges and readable lettering at their original location and scale; "
+                "never invent logos, patches, distressing or decoration on plain fabric. "
+                "Hidden detail is uncertain: reconstruct conservatively without invented branding."
+            )
             results.append(
                 {
                     "category": cat,
