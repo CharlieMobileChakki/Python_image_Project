@@ -1646,6 +1646,16 @@ def build_qwen_tryon_prompt(
     )
 
     style_label, photo_direction = _determine_photography_style(photography_style, occasion)
+    if avatar_gender == "female":
+        photo_direction += (
+            " NATURAL PORTRAIT GLOW: Use a large diffused frontal key and gentle neutral fill "
+            "to soften harsh facial shadows, with subtle eye catchlights and soft natural skin highlights. "
+            "Achieve a fresh, polished portrait through lighting only, not facial redesign or beauty filters. "
+            "Preserve the reference skin tone and undertone without whitening, bleaching or oversaturation; "
+            "match face, neck and hands consistently. Keep pores, fine lines, freckles, moles and natural texture. "
+            "Do not reshape eyes, nose, lips, cheeks or jaw, change age, add makeup, or smooth skin into plastic. "
+            "Avoid oily shine, blown highlights, artificial glow halos and loss of facial detail."
+        )
     dynamic_pose_desc = pose_direction or _determine_dynamic_pose(
         avatar_gender, occasion, selected_garments, selected_accessories, pose_preference, pose_variant
     )
