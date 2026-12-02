@@ -39,6 +39,7 @@ def test_jewelry_endpoint_prepares_one_prompt_and_generates_with_qwen(monkeypatc
             "item_count": 3,
             "piece_descriptor": "one necklace and two matching earrings",
             "jewelry_description": "Rows of gold beads with an ivory pearl fringe",
+            "display_plan": "Keep the jewelry flat on the tabletop as in the source.",
         },
     }
     monkeypatch.setenv("OPENAI_API_KEY", "test")
@@ -61,6 +62,11 @@ def test_jewelry_endpoint_prepares_one_prompt_and_generates_with_qwen(monkeypatc
     assert params["reference_image"].tobytes() == reference.tobytes()
     assert "one necklace and two matching earrings together" in params["prompt"]
     assert "ivory pearl fringe" in params["prompt"]
+    assert params["prompt"].startswith("Photograph the jewelry mounted on a clearly visible upright matte ivory display stand.")
+    assert "drape the necklace around both shoulders" in params["prompt"]
+    assert "mount them upright above the necklace on the same bust" in params["prompt"]
+    assert "No flat lay, overhead view" in params["prompt"]
+    assert "Keep the jewelry flat on the tabletop" not in params["prompt"]
     assert (params["width"], params["height"]) == (2048, 2048)
     assert params["steps"] == 8
     assert params["guidance_scale"] == 1.0
