@@ -2694,7 +2694,8 @@ JEWELRY_STAND_KINDS = {
     **dict.fromkeys(("necklace", "choker", "pendant", "haar", "mangalsutra", "chain"), "necklace"),
     **dict.fromkeys(("earring", "earrings", "jhumka", "jhumkas"), "earrings"),
     **dict.fromkeys(("ring", "rings"), "ring"),
-    **dict.fromkeys(("bangle", "bangles", "bracelet", "bracelets", "kada"), "bracelet"),
+    **dict.fromkeys(("bangle", "bangles", "kada", "kadas", "cuff", "cuffs"), "bangle"),
+    **dict.fromkeys(("bracelet", "bracelets"), "bracelet"),
 }
 
 JEWELRY_STAND_INSTRUCTIONS = {
@@ -2716,7 +2717,15 @@ JEWELRY_STAND_INSTRUCTIONS = {
         "which sections carry accent stones. Keep split or crossing arms distinct wherever the source shows them. "
         "Prioritize the original ring proportions and visible design when choosing the final angle."
     ),
-    "bracelet": "Mount the visible pieces on a raised bracelet bar.",
+    "bangle": (
+        "Show the rigid bangle or cuff upright on a visible low matte ivory base with two slim supports "
+        "cradling only the lower outside rim. Keep the opening unobstructed and the stand outside the bangle. "
+        "Use an oblique three-quarter product angle that shows the full outline, decorated outer face, band width "
+        "and as much of the visible inner surface as the source shows. Keep the bangle large in frame with the base "
+        "visible underneath. Preserve the actual opening or closure, embossing, pierced pattern, borders and exact "
+        "positions and colors of visible stones. Soft diffuse lighting should reveal the inner pattern and outer relief."
+    ),
+    "bracelet": "Support the flexible bracelet on a slim raised holder with the front-facing design unobstructed.",
     "other": "Use a fitted upright holder shaped to support only the visible pieces.",
 }
 
@@ -2739,21 +2748,25 @@ Exclude unrelated accessories and staging objects. Count visible items, includin
 Use jewelry_set only if at least two different jewelry types are actually visible together.
 A pendant or fringe attached to a necklace is part of that necklace. Never infer companions from motifs or category hints.
 For a single type, use a short snake_case product category. List each confirmed visible type once in visible_piece_types.
-Use simple values such as necklace, earrings, ring, bracelet, anklet, or brooch.
+Use simple values such as necklace, earrings, ring, bangle, bracelet, anklet, or brooch. Use bangle for a rigid
+wrist piece including a kada, hinged bangle or rigid cuff. Use bracelet for a flexible wrist piece.
 Describe each visible component and its relative size, shape, ordering, color, finish and texture. Pay attention to
 alternating or localized bead and stone rows, engraved shapes, settings, links, fringes and clasps when visible.
 For rings, explicitly describe the visible band in ring_construction. Trace how each visible arm runs from
 the rear band to the center setting. Record any splits, crossings, openings, relative band thickness, which
 sections have accent stones versus plain metal, and the visible center setting and prongs. State what is
 visible without assuming hidden details. Use null for ring_construction on photos without rings.
+For rigid bangles and cuffs, describe the visible band width, open or closed shape, outer motif and stone placement,
+and inner engraving or openwork in bangle_construction. Use null when no rigid wrist piece is visible.
 Choose a stand_type for the visible pieces. Use an upright neck bust for a necklace set, an earring holder for
-standalone earrings, ring_support for an upright ring on a small pedestal with the center and band gaps fully open, a raised bar for bangles or
-bracelets, or another suitable upright holder.
+standalone earrings, ring_support for an upright ring on a small pedestal with the center and band gaps fully open,
+bangle_support for slim supports under a rigid bangle's outer rim, or a slim raised holder for a flexible bracelet.
 Report jewelry design separately from the original styling, placement and camera angle.
 Return a JSON object with jewelry_item containing category, recognized_label, positive integer item_count,
 visible_piece_types (array of confirmed types), piece_descriptor (counts by type as a phrase),
 form_factor, metal_type (observed color and finish),
-gemstone_type (visible accent materials and colors), jewelry_description, ring_construction and stand_type (short snake_case).
+gemstone_type (visible accent materials and colors), jewelry_description, ring_construction, bangle_construction,
+and stand_type (short snake_case).
 A category hint is secondary to the photo."""
 
 
@@ -2778,16 +2791,26 @@ def is_jewelry_domain(text: Any) -> bool:
     return any(kw in t for kw in jewelry_keywords)
 
 
+_RIGID_WRIST_PIECE = re.compile(r"\b(?:bangles?|kadas?|cuffs?|rigid bracelets?)\b")
+
+
+def _jewelry_stand_kind(category: str) -> str | None:
+    normalized = category.strip().lower().replace("_", " ").replace("-", " ")
+    if _RIGID_WRIST_PIECE.search(normalized):
+        return "bangle"
+    return JEWELRY_STAND_KINDS.get(normalized)
+
+
 def _jewelry_stand_kinds(jewelry_data: dict[str, Any]) -> list[str]:
     category = str(jewelry_data.get("category", "")).strip().lower()
-    category_kind = JEWELRY_STAND_KINDS.get(category)
-    if category_kind:
+    category_kind = _jewelry_stand_kind(category)
+    if category_kind and category_kind != "bracelet":
         return [category_kind]
     visible_types = jewelry_data.get("visible_piece_types")
     kinds = []
     if isinstance(visible_types, list):
         kinds = list(dict.fromkeys(
-            JEWELRY_STAND_KINDS.get(kind.strip().lower(), "other")
+            _jewelry_stand_kind(kind) or "other"
             for kind in visible_types if isinstance(kind, str) and kind.strip()
         ))
     count = jewelry_data.get("item_count")
@@ -2795,8 +2818,14 @@ def _jewelry_stand_kinds(jewelry_data: dict[str, Any]) -> list[str]:
         return kinds
     if category.endswith("_ring") and category not in {"nose_ring", "ear_ring"}:
         return ["ring"]
-    if len(kinds) == 1:
+    if category_kind == "bracelet":
+        return ["bangle"] if kinds == ["bangle"] or jewelry_data.get("bangle_construction") else ["bracelet"]
+    if len(kinds) == 1 and kinds != ["other"]:
         return kinds
+    if category in {"", "jewelry", "jewellery", "auto"}:
+        evidence = str(jewelry_data.get("jewelry_description") or "").lower()
+        if jewelry_data.get("bangle_construction") or _RIGID_WRIST_PIECE.search(evidence):
+            return ["bangle"]
     return ["other"]
 
 
@@ -2821,6 +2850,8 @@ def _build_final_jewelry_prompt(jewelry_data: dict[str, Any], custom_prompt: str
     kinds = _jewelry_stand_kinds(jewelry_data)
     if "ring" in kinds and (construction := jewelry_data.get("ring_construction")):
         sections.append(f"Observed ring construction to preserve exactly: {construction}")
+    if "bangle" in kinds and (construction := jewelry_data.get("bangle_construction")):
+        sections.append(f"Observed bangle construction to preserve exactly: {construction}")
     sections.extend(_jewelry_stand_instructions(kinds))
     sections.append(JEWELRY_REFERENCE_RULES)
     if piece_descriptor := jewelry_data.get("piece_descriptor"):
@@ -2919,7 +2950,12 @@ def analyze_jewelry_and_build_prompts(
         if evidence := parsed.get("product_evidence"):
             plan["jewelry_description"] = evidence
 
-    if _jewelry_stand_kinds(plan) == ["ring"]:
+    kinds = _jewelry_stand_kinds(plan)
+    if kinds == ["ring"]:
         plan["stand_type"] = "ring_support"
+    elif kinds == ["bangle"]:
+        plan["stand_type"] = "bangle_support"
+        if plan["category"] in {"jewelry", "jewellery", "auto"}:
+            plan["category"] = "bangle"
     plan["prompt"] = _build_final_jewelry_prompt(plan, custom_prompt)
     return plan

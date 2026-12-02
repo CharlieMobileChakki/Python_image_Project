@@ -134,6 +134,58 @@ def test_engagement_ring_prompt_preserves_split_band_and_uses_unobstructed_suppo
     assert "slotted" not in prompt
 
 
+@pytest.mark.parametrize("category", ["kada", "wide_gold_kada", "bracelet"])
+def test_rigid_bangle_uses_support_that_exposes_inner_pattern(monkeypatch, category):
+    from app.core.flow_b import prompt_generator
+
+    construction = "Wide closed band with pierced inner engraving and red stones on the raised outer floral motifs."
+    vision = Mock(return_value={
+        "jewelry_item": {
+            "category": category,
+            "visible_piece_types": ["bangle"],
+            "item_count": 1,
+            "bangle_construction": construction,
+            "stand_type": "none",
+        }
+    })
+    monkeypatch.setattr(prompt_generator, "_jewelry_vision", vision)
+
+    plan = prompt_generator.analyze_jewelry_and_build_prompts(Image.new("RGB", (64, 64)))
+
+    assert "bangle_construction" in vision.call_args.args[0]
+    assert plan["stand_type"] == "bangle_support"
+    assert "two slim supports" in plan["prompt"]
+    assert "lower outside rim" in plan["prompt"]
+    assert "decorated outer face" in plan["prompt"]
+    assert "visible inner surface" in plan["prompt"]
+    assert construction in plan["prompt"]
+
+
+def test_bangle_identified_from_validation_evidence_when_inventory_is_missing(monkeypatch):
+    from app.core.flow_b import prompt_generator
+    from app.core.image_processing import content_validation
+
+    monkeypatch.setattr(content_validation, "validate_image_subject", Mock(return_value={
+        "product_evidence": "A wide rigid gold bangle with a pierced band",
+    }))
+
+    plan = prompt_generator.analyze_jewelry_and_build_prompts(
+        Image.new("RGB", (64, 64)), validate_upload=True,
+    )
+
+    assert plan["category"] == "bangle"
+    assert plan["stand_type"] == "bangle_support"
+    assert "pierced band" in plan["prompt"]
+
+
+def test_flexible_bracelet_keeps_its_own_support_style():
+    from app.core.flow_b.prompt_generator import _build_final_jewelry_prompt
+
+    prompt = _build_final_jewelry_prompt({"category": "bracelet", "visible_piece_types": ["bracelet"]})
+    assert "Support the flexible bracelet on a slim raised holder" in prompt
+    assert "lower outside rim" not in prompt
+
+
 @pytest.mark.parametrize("runpod", [True, False])
 def test_jewelry_worker_receives_lossless_detail_reference(monkeypatch, runpod):
     reference = Image.new("RGB", (1400, 1100), (142, 92, 57))
