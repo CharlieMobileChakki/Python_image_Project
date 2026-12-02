@@ -37,6 +37,7 @@ def test_jewelry_endpoint_prepares_one_prompt_and_generates_with_qwen(monkeypatc
         "jewelry_item": {
             "category": "jewelry_set",
             "item_count": 3,
+            "visible_piece_types": ["necklace", "earrings"],
             "piece_descriptor": "one necklace and two matching earrings",
             "jewelry_description": "Rows of gold beads with an ivory pearl fringe",
             "display_plan": "Keep the jewelry flat on the tabletop as in the source.",
@@ -64,7 +65,7 @@ def test_jewelry_endpoint_prepares_one_prompt_and_generates_with_qwen(monkeypatc
     assert "ivory pearl fringe" in params["prompt"]
     assert params["prompt"].startswith("Photograph the jewelry mounted on a clearly visible upright matte ivory display stand.")
     assert "drape the necklace around both shoulders" in params["prompt"]
-    assert "mount them upright above the necklace on the same bust" in params["prompt"]
+    assert "Mount the confirmed earrings upright above the necklace on the same bust" in params["prompt"]
     assert "No flat lay, overhead view" in params["prompt"]
     assert "Keep the jewelry flat on the tabletop" not in params["prompt"]
     assert (params["width"], params["height"]) == (2048, 2048)
@@ -79,6 +80,24 @@ def test_jewelry_endpoint_prepares_one_prompt_and_generates_with_qwen(monkeypatc
     with Image.open(output_path) as saved:
         assert saved.size == output.size
         assert saved.tobytes() == output.tobytes()
+
+
+def test_necklace_only_prompt_uses_plain_bust_without_companions():
+    from app.core.flow_b.prompt_generator import _build_final_jewelry_prompt
+
+    prompt = _build_final_jewelry_prompt({
+        "category": "necklace",
+        "item_count": 1,
+        "visible_piece_types": ["necklace"],
+        "piece_descriptor": "one gold necklace",
+        "jewelry_description": "Curved gold collar with one attached pendant",
+    })
+
+    assert "Show exactly one jewelry piece from the source photo" in prompt
+    assert "plain sculpted neck bust" in prompt
+    assert "Leave all unused areas of the bust bare" in prompt
+    assert "one attached pendant" in prompt
+    assert "earring" not in prompt.lower()
 
 
 @pytest.mark.parametrize("runpod", [True, False])

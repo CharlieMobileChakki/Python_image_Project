@@ -2687,13 +2687,26 @@ def analyze_garment_and_build_prompts(
 JEWELRY_DISPLAY_RULES = (
     "Photograph the jewelry mounted on a clearly visible upright matte ivory display stand. "
     "Use a front or slight three-quarter product view that shows the shape of the stand and how it supports each piece. "
-    "Replace the source staging, pose and camera angle. No flat lay, overhead view or loose pieces on the floor. "
-    "For a necklace, use a sculpted neck bust and drape the necklace around both shoulders, with its focal ornament facing forward. "
-    "When matching earrings are visible with a necklace, mount them upright above the necklace on the same bust with their drops hanging freely. "
-    "For standalone earrings, use an upright earring holder. For rings, use a raised slotted ring mount. "
-    "For bangles or bracelets, use a raised bracelet bar. For other shapes, use a fitted upright jewelry holder. "
-    "For other mixed sets, show every visible piece mounted together on one display or on coordinated holders in the same frame."
+    "Replace the source staging, pose and camera angle. No flat lay, overhead view or loose pieces on the floor."
 )
+
+JEWELRY_STAND_KINDS = {
+    **dict.fromkeys(("necklace", "choker", "pendant", "haar", "mangalsutra", "chain"), "necklace"),
+    **dict.fromkeys(("earring", "earrings", "jhumka", "jhumkas"), "earrings"),
+    **dict.fromkeys(("ring", "rings"), "ring"),
+    **dict.fromkeys(("bangle", "bangles", "bracelet", "bracelets", "kada"), "bracelet"),
+}
+
+JEWELRY_STAND_INSTRUCTIONS = {
+    "necklace": (
+        "Use a plain sculpted neck bust and drape the necklace around both shoulders, "
+        "with its focal ornament facing forward. Leave all unused areas of the bust bare."
+    ),
+    "earrings": "Mount the visible pieces upright on an earring holder with their drops hanging freely.",
+    "ring": "Mount the visible pieces upright in a raised slotted ring stand.",
+    "bracelet": "Mount the visible pieces on a raised bracelet bar.",
+    "other": "Use a fitted upright holder shaped to support only the visible pieces.",
+}
 
 JEWELRY_REFERENCE_RULES = (
     "Edit the supplied product photo into one photorealistic jewelry catalog image. Change only the staging, "
@@ -2711,14 +2724,18 @@ JEWELRY_REFERENCE_RULES = (
 SYSTEM_JEWELRY_VISION_PROMPT = """Inventory the jewelry visible in one reference photograph for a product photo edit.
 Report only what you can see. Never assume purity, brand, hidden construction, missing matching pieces, or measurements.
 Exclude unrelated accessories and staging objects. Count visible items, including pieces in a pair individually.
-Use jewelry_set for coordinated pieces of different types. For other jewelry, use a short snake_case product category.
+Use jewelry_set only if at least two different jewelry types are actually visible together.
+A pendant or fringe attached to a necklace is part of that necklace. Never infer companions from motifs or category hints.
+For a single type, use a short snake_case product category. List each confirmed visible type once in visible_piece_types.
+Use simple values such as necklace, earrings, ring, bracelet, anklet, or brooch.
 Describe each visible component and its relative size, shape, ordering, color, finish and texture. Pay attention to
 alternating or localized bead and stone rows, engraved shapes, settings, links, fringes and clasps when visible.
 Choose a stand_type for the visible pieces. Use an upright neck bust for a necklace set, an earring holder for
 standalone earrings, a slotted mount for rings, a raised bar for bangles or bracelets, or another suitable upright holder.
 Report jewelry design separately from the original styling, placement and camera angle.
 Return a JSON object with jewelry_item containing category, recognized_label, positive integer item_count,
-piece_descriptor (counts by type as a phrase), form_factor, metal_type (observed color and finish),
+visible_piece_types (array of confirmed types), piece_descriptor (counts by type as a phrase),
+form_factor, metal_type (observed color and finish),
 gemstone_type (visible accent materials and colors), jewelry_description and stand_type (short snake_case).
 A category hint is secondary to the photo."""
 
@@ -2744,8 +2761,35 @@ def is_jewelry_domain(text: Any) -> bool:
     return any(kw in t for kw in jewelry_keywords)
 
 
+def _jewelry_stand_instructions(jewelry_data: dict[str, Any]) -> list[str]:
+    category = str(jewelry_data.get("category", "")).strip().lower()
+    kinds = [JEWELRY_STAND_KINDS.get(category, "other")]
+    visible_types = jewelry_data.get("visible_piece_types")
+    count = jewelry_data.get("item_count")
+    if category == "jewelry_set" and type(count) is int and count > 1 and isinstance(visible_types, list):
+        kinds = list(dict.fromkeys(
+            JEWELRY_STAND_KINDS.get(kind.strip().lower(), "other")
+            for kind in visible_types if isinstance(kind, str) and kind.strip()
+        )) or kinds
+    if "necklace" in kinds and "earrings" in kinds:
+        shared_bust = (
+            "Use one sculpted neck bust and drape the necklace around both shoulders, facing forward. "
+            "Mount the confirmed earrings upright above the necklace on the same bust with their drops hanging freely."
+        )
+        return [shared_bust] + [
+            JEWELRY_STAND_INSTRUCTIONS[kind] for kind in kinds if kind not in {"necklace", "earrings"}
+        ]
+    return [JEWELRY_STAND_INSTRUCTIONS[kind] for kind in kinds]
+
+
 def _build_final_jewelry_prompt(jewelry_data: dict[str, Any], custom_prompt: str | None = None) -> str:
-    sections = [JEWELRY_DISPLAY_RULES, JEWELRY_REFERENCE_RULES]
+    sections = [JEWELRY_DISPLAY_RULES]
+    count = jewelry_data.get("item_count")
+    if type(count) is int and count > 0:
+        quantity = "one jewelry piece" if count == 1 else f"{count} jewelry pieces"
+        sections.append(f"Show exactly {quantity} from the source photo. Leave all unused mounting space empty.")
+    sections.extend(_jewelry_stand_instructions(jewelry_data))
+    sections.append(JEWELRY_REFERENCE_RULES)
     if piece_descriptor := jewelry_data.get("piece_descriptor"):
         sections.append(f"Display {piece_descriptor} together in one frame.")
     for key, label in (
@@ -2757,10 +2801,10 @@ def _build_final_jewelry_prompt(jewelry_data: dict[str, Any], custom_prompt: str
         if value := jewelry_data.get(key):
             sections.append(f"{label}: {value}")
     if custom_prompt and custom_prompt.strip():
-        sections.append(f"Apply styling preferences only if compatible with the upright mounted display: {custom_prompt.strip()}")
+        sections.append(f"Apply styling preferences only to the lighting and stand finish, without adding jewelry: {custom_prompt.strip()}")
     sections.append(
         "The source photo defines the jewelry design and colors. "
-        "The final composition shows every visible piece mounted on the upright display, with the stand visible."
+        "The final composition contains only the jewelry visible in the source photo, mounted on the visible upright display."
     )
     return "\n".join(sections)
 
