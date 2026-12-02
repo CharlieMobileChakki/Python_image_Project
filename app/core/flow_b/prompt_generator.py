@@ -2704,15 +2704,17 @@ JEWELRY_STAND_INSTRUCTIONS = {
     ),
     "earrings": "Mount the visible pieces upright on an earring holder with their drops hanging freely.",
     "ring": (
-        "Stand the ring on its edge with the band loop nearly vertical, on a small matte ivory pedestal. "
-        "An unobtrusive notch at the base touches only the bottom of the band from the outside. "
-        "Show the studio background through the open center and any gaps between band arms. "
+        "Make the ring the main subject of a tight macro photograph. Stand it upright on a low matte ivory pedestal, "
+        "with its front facing the camera. Show depth with a slight side turn, about 10 to 15 degrees from straight on, "
+        "and a slightly elevated camera. Keep both shoulders and the face of any center stone clearly visible "
+        "in the same frame. Avoid a side profile. "
+        "Frame the ring and pedestal to fill roughly 75 percent of the image height with a small margin on every side. "
+        "Keep the pedestal low and secondary to the ring. A small rear cradle touches only the bottom of the band "
+        "from the outside. Show the studio background through the open center and any gaps between band arms. "
         "Keep the entire support outside the ring opening. "
-        "Use a tight front three-quarter product photograph that shows the setting, both shoulders and side depth. "
-        "If a center stone is present, keep its face visible. Preserve the exact number and paths of each band arm, "
-        "all visible openings, the setting and prongs, and exactly which sections carry accent stones. "
-        "Keep split or crossing arms distinct wherever the source shows them. Choose the side and amount of rotation "
-        "that best reveal the source design and preserve the original proportions."
+        "Preserve the exact number and paths of each band arm, all visible openings, the setting and prongs, and exactly "
+        "which sections carry accent stones. Keep split or crossing arms distinct wherever the source shows them. "
+        "Prioritize the original ring proportions and visible design when choosing the final angle."
     ),
     "bracelet": "Mount the visible pieces on a raised bracelet bar.",
     "other": "Use a fitted upright holder shaped to support only the visible pieces.",
