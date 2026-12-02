@@ -440,9 +440,9 @@
           <div class="setting-item">
             <label for="tryonQualityPreset">Quality:</label>
             <select id="tryonQualityPreset" class="studio-select" style="min-width: 155px;">
-              <option value="auto" selected>Auto (Crisp HD 12-Step)</option>
-              <option value="high">High Definition (896x1280 • 14-Step)</option>
-              <option value="ultra">Ultra Studio (1024x1344 • 18-Step)</option>
+              <option value="auto" selected>Auto (HD portrait)</option>
+              <option value="high">High Definition (1536x2048)</option>
+              <option value="ultra">Ultra Studio (1696x2528)</option>
               <option value="standard">Fast Preview (832x1152 • 12-Step)</option>
             </select>
           </div>
@@ -535,6 +535,7 @@
 
             <div id="tryonResultContainer" style="display: none; width: 100%; flex-direction: column; align-items: center;">
               <img id="tryonActiveImg" class="viewport-img" alt="Virtual Try-On Look" />
+              <a id="tryonFullSizeLink" class="btn-secondary" target="_blank" rel="noopener">Open full-size PNG</a>
 
               <div id="tryonCompareContainer" class="compare-container" style="display: none;">
                 <img id="tryonCompareBefore" class="compare-img" alt="Original Avatar" />
@@ -564,13 +565,13 @@
         <div class="banner-content">
           <div class="banner-icon">🎨</div>
           <div class="banner-details">
-            <h3>AI Stylized Avatar Profile Picture Generator ("Avatar Studio")</h3>
+            <h3>AI Avatar Studio</h3>
             <p>Upload any user photo (selfie, portrait, or casual). Generates a premium semi-realistic digital art avatar profile picture with circular pastel halo badge &amp; minimalist doodle accents (Exact Face, Skin Tone, Hair &amp; Outfit Lock).</p>
           </div>
         </div>
         <div class="banner-tags">
           <span class="mode-pill flow-b">Semi-Realistic 2.5D</span>
-          <span class="mode-pill flow-a">Pastel Halo + Doodles (1024×1024)</span>
+          <span class="mode-pill flow-a">2K Avatar PNG</span>
         </div>
       </div>
 
@@ -579,7 +580,8 @@
           <div class="setting-item">
             <label for="avatarStyleSelect">Art Style:</label>
             <select id="avatarStyleSelect" class="studio-select" style="min-width: 170px;">
-              <option value="vector_art" selected>✨ Semi-Realistic Digital Portrait (PFP)</option>
+              <option value="realistic" selected>Realistic Studio Portrait</option>
+              <option value="vector_art">✨ Semi-Realistic Digital Portrait (PFP)</option>
               <option value="digital_illustration">🖌️ Rich Digital Painting</option>
               <option value="anime_portrait">🌟 Anime / Webtoon Hero</option>
             </select>
@@ -657,9 +659,9 @@
 
         <div class="studio-panel">
           <div class="panel-header">
-            <h3>2. Stylized Avatar Output (1024×1024)</h3>
+            <h3>2. Avatar Output</h3>
             <div class="view-tabs">
-              <button class="view-tab avatar-view-tab active" data-view="avatar" onclick="switchAvatarOutputView('avatar')">Stylized Avatar</button>
+              <button class="view-tab avatar-view-tab active" data-view="avatar" onclick="switchAvatarOutputView('avatar')">Avatar</button>
               <button class="view-tab avatar-view-tab" data-view="compare" onclick="switchAvatarOutputView('compare')">Before / After Slider</button>
             </div>
           </div>
@@ -668,16 +670,17 @@
             <div id="avatarPlaceholder" style="text-align: center; color: var(--text-muted);">
               <div style="font-size: 38px; margin-bottom: 8px; opacity: 0.45;">🎨</div>
               <p style="font-size: 13px; font-weight: 500;">Upload a user photo and click "Generate Avatar".</p>
-              <p style="font-size: 11px; color: var(--text-dim); margin-top: 4px;">Generates an illustrated vector avatar with your exact face, hair, glasses, and outfit framed in a pastel circular halo badge.</p>
+              <p style="font-size: 11px; color: var(--text-dim); margin-top: 4px;">Generate a realistic or illustrated portrait with a pastel halo.</p>
             </div>
 
             <div id="avatarResultContainer" style="display: none; width: 100%; flex-direction: column; align-items: center;">
-              <img id="avatarActiveImg" class="viewport-img" alt="Stylized Vector Avatar" />
+              <img id="avatarActiveImg" class="viewport-img" alt="Generated Avatar" />
+              <a id="avatarFullSizeLink" class="btn-secondary" target="_blank" rel="noopener">Open full-size PNG</a>
 
               <div id="avatarCompareContainer" class="compare-container" style="display: none;">
                 <img id="avatarCompareBefore" class="compare-img" alt="Original Photo" />
                 <div id="avatarCompareOverlay" class="compare-overlay">
-                  <img id="avatarCompareAfter" class="compare-img" alt="Stylized Vector Avatar" />
+                  <img id="avatarCompareAfter" class="compare-img" alt="Generated Avatar" />
                 </div>
                 <div id="avatarCompareHandle" class="compare-handle">⟨ ⟩</div>
               </div>
@@ -688,7 +691,7 @@
 
             <div id="avatarProgressContainer" class="progress-card" style="display: none;">
               <div class="pulse-spinner"></div>
-              <h4 id="avatarProgressTitle" style="font-size: 14px; font-weight: 700; color: var(--text-primary);">Designing Stylized Vector Avatar...</h4>
+              <h4 id="avatarProgressTitle" style="font-size: 14px; font-weight: 700; color: var(--text-primary);">Rendering Avatar...</h4>
               <p id="avatarProgressSubtitle" style="font-size: 12px; color: var(--text-secondary); margin-top: 4px;">Extracting facial identity, hair texture &amp; rendering pastel halo card via Qwen-2.1-Turbo</p>
               <span id="avatarElapsedTimer" style="display: inline-block; margin-top: 12px; font-size: 11px; font-family: monospace; color: var(--accent-primary);">Time: 0.0s</span>
             </div>
@@ -2014,7 +2017,9 @@
       const active = combos[tryonState.activeComboIndex] || combos[0];
       document.getElementById('tryonOutputPlaceholder').style.display = 'none';
       document.getElementById('tryonResultContainer').style.display = 'flex';
-      document.getElementById('tryonActiveImg').src = active.output_png_url || active.url;
+      const imageUrl = active.output_png_url || active.url;
+      document.getElementById('tryonActiveImg').src = imageUrl;
+      document.getElementById('tryonFullSizeLink').href = imageUrl;
       document.getElementById('tryonCompareBefore').src = tryonState.avatar ? tryonState.avatar.previewUrl : '';
       document.getElementById('tryonCompareAfter').src = active.output_png_url || active.url;
 
@@ -2031,7 +2036,7 @@
         ? `<div class="telemetry-badge">Pose: <strong>${escapeHtml(poseVal)}</strong></div>`
         : '';
       document.getElementById('tryonTelemetryRow').innerHTML = `
-        <div class="telemetry-badge">Resolution: <strong>${escapeHtml(active.resolution || '768x1024')}</strong></div>
+        <div class="telemetry-badge">Resolution: <strong>${escapeHtml(active.resolution || '')}</strong></div>
         <div class="telemetry-badge">Occasion: <strong>${escapeHtml(active.occasion || 'smart_casual')}</strong></div>
         ${genderBadge}
         ${styleBadge}
@@ -2175,6 +2180,7 @@
       const fd = new FormData();
       fd.append('file', avatarState.file);
       fd.append('style', document.getElementById('avatarStyleSelect').value);
+      fd.append('quality', 'high');
       fd.append('halo_color', document.getElementById('avatarHaloSelect').value);
       fd.append('doodle_accent', document.getElementById('avatarDoodleSelect').value);
       const customPrompt = document.getElementById('avatarCustomPrompt').value.trim();
@@ -2197,14 +2203,15 @@
         // Render result image
         const imgUrl = data.avatar_url || data.output_png_url;
         document.getElementById('avatarActiveImg').src = imgUrl;
+        document.getElementById('avatarFullSizeLink').href = imgUrl;
         document.getElementById('avatarCompareBefore').src = avatarState.previewUrl;
         document.getElementById('avatarCompareAfter').src = imgUrl;
 
         // Render Telemetry
         const telemetryRow = document.getElementById('avatarTelemetryRow');
         telemetryRow.innerHTML = `
-          <span class="telemetry-item">Resolution: <strong>${data.resolution || '1024×1024'}</strong></span>
-          <span class="telemetry-item">Style: <strong>${data.style || 'vector_art'}</strong></span>
+          <span class="telemetry-item">Resolution: <strong>${data.resolution || ''}</strong></span>
+          <span class="telemetry-item">Style: <strong>${data.style || 'realistic'}</strong></span>
           <span class="telemetry-item">Halo: <strong>${data.halo_color || 'soft_blue'}</strong></span>
           <span class="telemetry-item">Doodle: <strong>${data.doodle_accent || 'crown'}</strong></span>
           <span class="telemetry-item">Time: <strong>${data.processing_time_sec || ((performance.now() - tStart) / 1000).toFixed(1)}s</strong></span>

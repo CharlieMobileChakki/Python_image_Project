@@ -41,6 +41,7 @@ Determine carefully:
   3. Nose, Cheeks & Mouth: nose bridge width/shape, tip shape, cheek contour, smile lines, lip shape, and natural expression (gentle smile, confident, relaxed).
   4. Facial Hair: clean shaven, light 5 o'clock shadow, trimmed mustache, chin goatee, or full beard.
   5. Skin Complexion & Color Coordinates: exact natural skin tone and undertone (fair ivory, wheatish, warm peach undertone, golden tan, deep brown), smooth/natural skin texture.
+- `eyewear_on_face`: true only if eyewear is visibly worn over the eyes; false if absent, null if uncertain. Facial details must exclude frames kept on the head, collar or elsewhere.
 - `avatar_face_box_2d`: [ymin, xmin, ymax, xmax] integers (0..1000) framing comfortably from TOP OF HAIR down to BASE OF NECK / UPPER COLLARBONE (keep full hair width and both ears inside the box!).
 
 Return STRICTLY valid JSON:
@@ -50,6 +51,7 @@ Return STRICTLY valid JSON:
   "forensic_face_details": "...",
   "original_worn_clothes": "...",
   "avatar_background_elements": "...",
+  "eyewear_on_face": false,
   "avatar_face_box_2d": [60, 260, 480, 740]
 }"""
 
@@ -664,6 +666,7 @@ def _analyze_avatar_single(
             _vision_message_for_image(
                 "[AVATAR] Identify gender accurately and inspect every facial landmark, hairline, age marker, and skin tone deeply; provide tight head box above shirt.",
                 avatar_img,
+                max_edge=1536,
             ),
             api_key,
             model_name,
@@ -672,10 +675,11 @@ def _analyze_avatar_single(
         )
         summary = str(parsed.get("avatar_summary") or default_avatar["avatar_summary"]).strip()
         forensic = str(parsed.get("forensic_face_details") or "").strip()
-        combined = f"{summary}. Facial landmarks: {forensic}".strip(". ") if forensic else summary
+        eyewear = parsed.get("eyewear_on_face")
         return {
             "avatar_gender": _normalize_avatar_gender(parsed.get("avatar_gender")),
-            "avatar_summary": combined,
+            "avatar_summary": summary,
+            "eyewear_on_face": eyewear if isinstance(eyewear, bool) else None,
             "forensic_face_details": forensic or default_avatar["forensic_face_details"],
             "original_worn_clothes": str(parsed.get("original_worn_clothes") or "").strip(),
             "avatar_face_box_2d": _validate_face_box_2d(parsed.get("avatar_face_box_2d")),
@@ -1052,6 +1056,7 @@ def analyze_wardrobe_and_plan_tryon(
         "avatar_gender": avatar_gender,
         "avatar_summary": avatar_info["avatar_summary"],
         "forensic_face_details": avatar_info.get("forensic_face_details", ""),
+        "eyewear_on_face": avatar_info.get("eyewear_on_face"),
         "original_worn_clothes": avatar_info.get("original_worn_clothes", ""),
         "avatar_face_box_2d": avatar_info.get("avatar_face_box_2d"),
         "garments": garment_catalog,
@@ -1330,6 +1335,7 @@ def build_qwen_tryon_prompt(
     pose_preference: str = "auto",
     pose_variant: int = 0,
     pose_direction: str | None = None,
+    eyewear_on_face: bool | None = None,
 ) -> tuple[str, int]:
     """Build crisp, identity-anchored `<image1>`, `<image2>`, ... multi-image Qwen-2.1 prompt."""
     # Identify outerwear (blazer/jacket/coat), inner tops, drapes (dupatta/chunni/shawl), and neckwear
@@ -1601,19 +1607,32 @@ def build_qwen_tryon_prompt(
 
     # Strict eyeglasses directive: match avatar's exact eyewear state
     combined_face_text = f"{avatar_desc_blob} {forensic_blob}".lower()
-    has_glasses_on_face = (
-        ("glass" in combined_face_text or "spectacle" in combined_face_text)
-        and "no glass" not in combined_face_text
-        and "without glass" not in combined_face_text
+    has_uploaded_eyewear = any(
+        any(word in str(accessory.get("accessory_type", "")).lower()
+            for word in ("eyewear", "glasses", "spectacle", "sunglass"))
+        for accessory in selected_accessories
     )
-    if has_glasses_on_face:
+    if eyewear_on_face is None and not has_uploaded_eyewear:
+        # Older portrait inventories put eyewear in their facial description.
+        eyewear_on_face = bool(
+            re.search(r"\b(?:eye)?glasses\b|\bspectacles\b|\bsunglasses\b", combined_face_text)
+            and not re.search(
+                r"\b(?:no|without)\s+(?:eye)?glasses|no eyewear|not worn|not on (?:the )?face|"
+                r"\b(?:shirt|collar|pocket|top of (?:the|their) head)\b",
+                forensic_blob.lower() or combined_face_text,
+            )
+        )
+    if has_uploaded_eyewear:
+        glasses_directive = "Use one pair of eyewear from the selected accessory reference at its specified wearing position."
+    elif eyewear_on_face:
         glasses_directive = (
-            "MANDATORY EYEWEAR LOCK: The model MUST wear identical eyeglasses on their eyes exactly matching <image1> "
-            "(reproduce the exact frame shape, frame material/color, delicate thin wireframe or acetate, and clear transparent prescription lenses). Do NOT omit glasses, and do NOT alter the frame thickness or lens shape."
+            "MANDATORY EYEWEAR LOCK: Preserve the eyewear actually worn over the eyes in <image1>, "
+            "including its exact shape, frame color and lens tint."
         )
     else:
         glasses_directive = (
-            "EYEWEAR: No eyeglasses worn on the eyes in <image1>; do not add unprompted spectacles or sunglasses."
+            "Render unobstructed eyes and a bare nose bridge. "
+            "Never invent frames, move an accessory onto the face or copy eyewear from clothing reference photos."
         )
 
     biometric_proportions_directive = (
@@ -1656,7 +1675,7 @@ def build_qwen_tryon_prompt(
             "Zero color shift, zero artificial whitening, and zero skin hue distortion. Seamless, natural anatomical blending between face, neck, and collar. "
             "AVATAR REFERENCE SPECIFICATION (SEAMLESS STUDIO CYCLORAMA ONLY): "
             "If <image1> is an AI-generated stylized avatar profile card featuring a pastel circular halo badge, doodle accents (crown, heart, sparks), or graphic borders behind the head, "
-            "extract 100% of the person's face identity, facial features, hair structure, glasses, and skin color coordinates from <image1>, "
+            "extract 100% of the person's face identity, facial features, hair structure and skin tone from <image1>, "
             "but STRICTLY DISREGARD AND OMIT ANY CIRCULAR HALO BADGES, DOODLE ICONS, OR GRAPHIC CARD BORDERS in the final try-on output. "
             "The full-length model must be seamlessly rendered in a pristine, continuous, photorealistic studio cyclorama backdrop wearing the requested garments. "
             f"{glasses_directive} "
@@ -1665,7 +1684,7 @@ def build_qwen_tryon_prompt(
             "CRITICAL: ABSOLUTELY DO NOT slim or narrow the face! DO NOT carve a sharp V-line jaw, DO NOT hollow out the cheeks into a skinny runway model, "
             "and DO NOT elongate the chin! If the person in <image1> has soft, round, youthful cheeks, the generated model MUST have the EXACT SAME soft, round cheeks, "
             "same face proportions, same cheek volume, and same authentic eye shape without any beautification filters or facial slimming. "
-            "RAZOR-SHARP 8K FACIAL CLARITY (ZERO BLUR / ZERO TEARING / ZERO GRAIN FATNA): Crystal-clear 8K focus on the model's face, eyes, and hair. "
+            "Keep the model's face and eyes in crisp optical focus at full resolution, with natural skin microtexture and individual hair strands. "
             "Render perfectly sharp, glossy pupils with crisp specular catchlights, clearly defined individual eyelashes, sharp eyebrow hairs, "
             "clean mustache/stubble follicle texture, and natural smooth skin pores without blurriness, pixelation, noisy grain, or waxy smoothing. "
             "The face must be seamlessly integrated with the neck and shoulders with 100% natural anatomical blending and zero cutout lines or pasting artifacts. "
@@ -1676,7 +1695,7 @@ def build_qwen_tryon_prompt(
             f"Full-length fashion photography of {model_gender_phrase}. "
             f"{biometric_proportions_directive} "
             f"{dynamic_pose_desc} "
-            "Frame the complete person and garment from hair to the lowest hem or train with comfortable margins. Footwear need not be visible beneath long clothing. "
+            "Fill the portrait frame from hair to the lowest hem or train with small, comfortable margins so the face remains legible. Footwear need not be visible beneath long clothing. "
             f"{posture_hand_mandate}"
         ),
         (
@@ -1700,7 +1719,7 @@ def build_qwen_tryon_prompt(
         sections.append(
             "JEWELRY & ACCESSORY ANATOMICAL FIT (NATURAL SCALE & PLACEMENT): "
             + "; ".join(accessory_clauses)
-            + ". Seat jewelry, chains, necklaces, earrings, watches, rings, and glasses naturally in exact physical contact with bare skin/neck/ears/wrists/bridge at realistic delicate scale with authentic metallic luster and zero clipping or duplication."
+            + ". Fit each selected accessory at its specified position and realistic scale. Include only the selected accessories and preserve identity features from the portrait."
         )
     sections.append(
         f"PHOTOGRAPHY DIRECTION ({style_label}): "
@@ -1708,7 +1727,7 @@ def build_qwen_tryon_prompt(
         f"{extra_footwear_hint} Realistic grounding contact shadows beneath the person and garment hem. Natural skin texture, authentic individual hair strands, and realistic textile weave. Anatomically accurate hands with natural relaxed fingers."
     )
     if custom_prompt and custom_prompt.strip():
-        sections.append(f"Additional styling instruction: {custom_prompt.strip()}")
+        sections.append(f"Additional clothing or scene styling instruction, subject to the face and eyewear constraints: {custom_prompt.strip()}")
 
     inventory = []
     for reference_index, garment in enumerate(selected_garments, start=2):

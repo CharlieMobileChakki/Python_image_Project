@@ -184,8 +184,8 @@ If a user goes into the Jewelry feature and uploads a shirt/dress/jeans:
 | Endpoint | Method | Purpose | Key Form Fields |
 | :--- | :--- | :--- | :--- |
 | `/api/qwen-image` | `POST` | Direct **Cloth-only** binary PNG response (`image/png`) | `original_image` (File, max 25 MB), `target_garment`, `prompt`, `steps` (`8`), `guidance_scale` (`1.0`), `seed` |
-| `/api/virtual-tryon` | `POST` | Multi-garment + accessory outfit try-on on user face/avatar | `avatar` (File), `garments`/`tops`/`bottoms`/`outerwears`/`neckwears`/`drapes` (File[]), `accessories` (File[]), `max_combinations` (`1..4`), `occasion`, `photography_style`, `pose_preference`, `quality` |
-| `/api/generate-avatar` | `POST` | Stylized 2D vector profile avatar (`1024x1024`) | `file` (File), `style` (`vector_art` / `digital_illustration` / `anime_portrait`), `halo_color`, `doodle_accent`, `response_format` |
+| `/api/virtual-tryon` | `POST` | Multi-garment + accessory outfit try-on on user face/avatar | `avatar` (File), `garments`/`tops`/`bottoms`/`outerwears`/`neckwears`/`drapes` (File[]), `accessories` (File[]), `max_combinations` (`1..4`), `occasion`, `photography_style`, `pose_preference`, `quality` (`auto` / `high` 1536x2048 by default, `ultra` 1696x2528, `standard` 832x1152) |
+| `/api/generate-avatar` | `POST` | Realistic or illustrated avatar PNG | `file` (File), `style` (`realistic` / `vector_art` / `digital_illustration` / `anime_portrait`), `quality` (`standard` 1536x1536, `high` 2048x2048), `halo_color`, `doodle_accent`, `response_format` |
 | `/api/outputs/{filename}` | `GET` | Download generated PNG image | Path param: `filename` |
 | `/api/download-batch-zip/{job_id}` | `GET` | Download all generated PNGs for a `job_id` as `.zip` | Path param: `job_id` |
 

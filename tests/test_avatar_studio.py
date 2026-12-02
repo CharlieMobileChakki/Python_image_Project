@@ -93,7 +93,7 @@ class TestAvatarStudio(unittest.TestCase):
 
         self.assertEqual(halo, "soft_blue")
         self.assertEqual(doodle, "crown")
-        self.assertIn("STYLIZED SEMI-REALISTIC DIGITAL AVATAR PORTRAIT", prompt)
+        self.assertIn("AVATAR PORTRAIT", prompt)
         self.assertIn("EXACT FACIAL LIKENESS MANDATE", prompt)
         self.assertIn("MANDATORY EYEWEAR LOCK", prompt)
         self.assertIn("thin rectangular wireframe eyeglasses", prompt)
@@ -101,7 +101,7 @@ class TestAvatarStudio(unittest.TestCase):
         self.assertIn("circular disc badge", prompt)
         self.assertIn("crown doodle", prompt)
         self.assertIn("ABSOLUTELY NO ARTIFICIAL FACIAL SLIMMING", prompt)
-        self.assertIn("NO photorealistic skin pores", prompt)
+        self.assertIn("clear iris, hair, eyebrow and facial detail", prompt)
 
     def test_hanging_glasses_on_shirt_bans_glasses_on_face(self):
         """Verify reading glasses on shirt collar/placket strictly bans eyeglasses on face."""
@@ -120,8 +120,17 @@ class TestAvatarStudio(unittest.TestCase):
         }
         prompt, halo, doodle = build_avatar_stylized_prompt(avatar_info)
         self.assertIn("STRICT EYEWEAR BAN (ZERO GLASSES ON FACE)", prompt)
-        self.assertIn("ABSOLUTELY DO NOT put, draw, or add any spectacles", prompt)
+        self.assertIn("Never invent frames or move eyewear", prompt)
         self.assertNotIn("MANDATORY EYEWEAR LOCK", prompt)
+
+    def test_realistic_avatar_respects_explicit_absence_of_eyewear(self):
+        prompt, _, _ = build_avatar_stylized_prompt({
+            "eyewear_on_face": False,
+            "eyewear": "wireframe glasses",
+        })
+        self.assertIn("Photorealistic studio profile photograph", prompt)
+        self.assertIn("unobstructed eyes and a bare nose bridge", prompt)
+        self.assertNotIn("wireframe glasses", prompt)
 
     def test_build_avatar_stylized_prompt_female_floral_dress(self):
         """Verify prompt construction for feminine avatar with floral dress, bindi, and heart doodle."""
@@ -225,7 +234,7 @@ class TestAvatarStudio(unittest.TestCase):
     @patch("app.core.avatar.avatar_pipeline.analyze_avatar_identity")
     @patch("app.core.avatar.avatar_pipeline.generate_garment_via_gpu")
     def test_full_avatar_pipeline_execution(self, mock_gpu, mock_analyze):
-        """Verify end-to-end process_avatar_pipeline saves 1024x1024 PNG and outputs clean metadata."""
+        """Verify avatar generation uses a native 2K, lossless-reference render."""
         mock_analyze.return_value = {
             "gender": "male",
             "expression": "subtle smile",
@@ -238,7 +247,7 @@ class TestAvatarStudio(unittest.TestCase):
             "recommended_doodle": "crown",
             "face_box_2d": [150, 300, 500, 700],
         }
-        synthetic_result = Image.new("RGB", (1024, 1024), color=(250, 248, 245))
+        synthetic_result = Image.new("RGB", (2048, 2048), color=(250, 248, 245))
         mock_gpu.return_value = (synthetic_result, {"engine": "NVIDIA A40 Turbo", "gpu_name": "A40"})
 
         raw_bytes = _image_to_jpeg_bytes(_create_synthetic_test_photo(500, 600))
@@ -248,6 +257,7 @@ class TestAvatarStudio(unittest.TestCase):
             halo_color="soft_blue",
             doodle_accent="crown",
             include_base64=True,
+            quality="high",
         )
 
         self.assertEqual(result["status"], "success")
@@ -256,7 +266,9 @@ class TestAvatarStudio(unittest.TestCase):
         self.assertTrue(result["avatar_url"].endswith(".png"))
         self.assertIsNotNone(result["avatar_base64"])
         self.assertTrue(result["avatar_base64"].startswith("data:image/png;base64,"))
-        self.assertEqual(result["resolution"], "1024x1024")
+        self.assertEqual(result["resolution"], "2048x2048")
+        self.assertTrue(mock_gpu.call_args.kwargs["preserve_reference"])
+        self.assertEqual(mock_gpu.call_args.kwargs["width"], 2048)
         self.assertEqual(result["halo_color"], "soft_blue")
         self.assertEqual(result["doodle_accent"], "crown")
         mock_gpu.assert_called_once()
@@ -267,7 +279,7 @@ class TestAvatarStudio(unittest.TestCase):
         paths = openapi.get("paths", {})
         self.assertIn("/api/generate-avatar", paths)
         post_op = paths["/api/generate-avatar"].get("post", {})
-        self.assertEqual(post_op.get("summary"), "Generate Stylized 2D Vector Avatar Profile Picture")
+        self.assertEqual(post_op.get("summary"), "Generate Avatar Profile Picture")
 
     def test_frontend_ui_avatar_studio_tab_integration(self):
         """Verify Avatar Studio workspace, controls, and script are integrated into Web UI."""

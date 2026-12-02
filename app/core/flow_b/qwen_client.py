@@ -347,16 +347,15 @@ def _build_http_files_payload(
     img_bytes: bytes | list[bytes],
 ) -> dict[str, tuple[str, bytes, str]] | list[tuple[str, tuple[str, bytes, str]]]:
     """Build multipart files payload for single-image (`image`) or multi-image (`images`) worker endpoints."""
-    if isinstance(img_bytes, list):
-        if len(img_bytes) == 1:
-            return {"image": ("reference.jpg", img_bytes[0], "image/jpeg")}
-        return [
-            ("images", (f"reference_{idx}.jpg", raw, "image/jpeg"))
-            for idx, raw in enumerate(img_bytes[:10])
-        ]
-    if img_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
-        return {"image": ("reference.png", img_bytes, "image/png")}
-    return {"image": ("reference.jpg", img_bytes, "image/jpeg")}
+    refs = img_bytes if isinstance(img_bytes, list) else [img_bytes]
+    files = []
+    for index, raw in enumerate(refs[:10]):
+        extension = "png" if raw.startswith(b"\x89PNG\r\n\x1a\n") else "jpg"
+        mime = "image/png" if extension == "png" else "image/jpeg"
+        files.append((f"reference_{index}.{extension}", raw, mime))
+    if len(files) == 1:
+        return {"image": files[0]}
+    return [("images", payload) for payload in files]
 
 
 def _call_http_worker_generate(
@@ -506,36 +505,27 @@ def generate_garment_via_gpu(
     if not configured:
         raise RuntimeError(msg)
 
+    refs = [img for img in reference_image if img is not None][:10] if isinstance(reference_image, list) else [reference_image]
+    if not refs:
+        raise ValueError("At least one reference image is required.")
+    is_multi = len(refs) > 1
+    img_bytes_list = [
+        _encode_image_bytes(
+            img,
+            max_dim=(896 if index == 0 else 800) if is_multi else 1600,
+            quality=98 if index == 0 else 96,
+        )
+        for index, img in enumerate(refs)
+        if index != 0 or not preserve_reference
+    ]
     if preserve_reference:
-        if isinstance(reference_image, list):
-            raise ValueError("The detail-preserving mode takes one reference photo.")
-        reference = reference_image.convert("RGB")
-        reference.thumbnail((1536, 1536), Image.Resampling.LANCZOS)
+        primary = refs[0].convert("RGB")
+        primary.thumbnail((1536, 1536), Image.Resampling.LANCZOS)
         buffer = io.BytesIO()
-        reference.save(buffer, format="PNG", compress_level=1)
-        http_files_input = buffer.getvalue()
-        img_bytes_list = [http_files_input]
-        is_multi = False
-    elif isinstance(reference_image, list):
-        refs = [img for img in reference_image if img is not None][:10]
-        if not refs:
-            raise ValueError("reference_image list cannot be empty.")
-        is_multi = len(refs) > 1
-        img_bytes_list = [
-            _encode_image_bytes(
-                img,
-                max_dim=896 if is_multi and ref_index == 0 else (800 if is_multi else 1600),
-                quality=98 if ref_index == 0 else 96,
-            )
-            for ref_index, img in enumerate(refs)
-        ]
-        http_files_input: bytes | list[bytes] = img_bytes_list if is_multi else img_bytes_list[0]
-    else:
-        is_multi = False
-        single_bytes = _encode_image_bytes(reference_image, max_dim=1600, quality=98)
-        img_bytes_list = [single_bytes]
-        http_files_input = single_bytes
+        primary.save(buffer, format="PNG", compress_level=1)
+        img_bytes_list.insert(0, buffer.getvalue())
 
+    http_files_input = img_bytes_list if is_multi else img_bytes_list[0]
     timeout_sec = _get_timeout()
     urls = _ordered_urls_for_request()
     last_exc: Exception | None = None
@@ -572,7 +562,7 @@ def generate_garment_via_gpu(
                 out_img = Image.open(io.BytesIO(base64.b64decode(b64_out))).convert("RGB")
                 raw_meta = output.get("metadata") or {}
                 if preserve_reference and raw_meta.get("reference_detail_preserved") is not True:
-                    raise RuntimeError("RunPod worker must be redeployed to preserve jewelry reference detail.")
+                    raise RuntimeError("RunPod worker must be redeployed to preserve primary reference detail.")
                 meta = {
                     "model": raw_meta.get("model", "Qwen/Qwen-Image-2.1-Turbo"),
                     "worker_version": raw_meta.get("worker_version", "remote_container_pre_telemetry"),
@@ -608,7 +598,7 @@ def generate_garment_via_gpu(
 
             out_img, meta = _call_http_worker_generate(url, http_files_input, form_data, seed=seed, timeout_sec=timeout_sec)
             if preserve_reference and meta.get("reference_detail_preserved") is not True:
-                raise RuntimeError("HTTP GPU worker must be redeployed to preserve jewelry reference detail.")
+                raise RuntimeError("HTTP GPU worker must be redeployed to preserve primary reference detail.")
             return out_img, meta
 
         except Exception as exc:

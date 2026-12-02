@@ -90,7 +90,9 @@ Inspect the person's photo with extreme forensic precision:
    - false if the mouth is closed, lips are touching/shut, or if it is a closed-mouth/closed-lip smile with NO teeth visible!
    - ABSOLUTELY NEVER hallucinate or assume teeth if the lips are closed!
 4. `hair_details`: Exact hair style, texture, volume, parting, bangs/fringe, color, and maturity (e.g., "cropped salt-and-pepper hair with receding hairline, natural volume on sides and crown, realistic grey and black strands", "thick voluminous textured dark hair with styled fringe").
-5. `eyewear`: CRITICAL WORN-ON-FACE RULE: Inspect ONLY the eyes.
+5. `eyewear_on_face`: true only when frames and lenses are visibly worn over the eyes; false when absent;
+   null when you cannot tell. Frames on the head, collar or in a hand do not qualify.
+   `eyewear`: description of confirmed eyewear worn on the face, otherwise null.
    - If eyeglasses or sunglasses are CURRENTLY WORN DIRECTLY OVER THE EYES on the bridge of the nose, describe the frame (e.g., "thin rectangular wireframe silver spectacles with clear lenses").
    - If the person is NOT wearing glasses on their eyes (even if reading glasses are hanging from their shirt collar or pocket), you MUST set `eyewear: null`! Do NOT report eyewear if glasses are only hanging on the shirt!
    - Note `glasses_hanging_on_shirt`: true if glasses are clipped/hanging on shirt collar/button.
@@ -109,6 +111,7 @@ Return STRICTLY valid JSON:
   "teeth_visible": false,
   "hair_details": "...",
   "eyewear": null,
+  "eyewear_on_face": false,
   "glasses_hanging_on_shirt": false,
   "facial_hair": "neat dark mustache and light groomed chin stubble",
   "skin_tone_and_complexion": "natural medium wheatish Indian skin tone",
@@ -129,6 +132,7 @@ def _build_fallback_identity(avatar_img: Image.Image) -> dict[str, Any]:
         "teeth_visible": False,
         "hair_details": "naturally styled hair with rich textured strands and authentic volume",
         "eyewear": None,
+        "eyewear_on_face": None,
         "glasses_hanging_on_shirt": False,
         "facial_hair": None,
         "skin_tone_and_complexion": "natural authentic skin tone",
@@ -160,7 +164,7 @@ def analyze_avatar_identity(
             _vision_message_for_image(
                 "Analyze this portrait to create an exact semi-realistic digital art avatar portrait. Audit mouth/teeth meticulously.",
                 avatar_img,
-                max_edge=1024,
+                max_edge=1536,
             ),
             key,
             model_name,
@@ -180,13 +184,12 @@ def analyze_avatar_identity(
         if doodle not in DOODLE_STYLES:
             doodle = "heart" if gender == "female" else "crown"
 
-        raw_eyewear = str(parsed.get("eyewear")).strip() if parsed.get("eyewear") else None
-        glasses_hanging = bool(parsed.get("glasses_hanging_on_shirt", False))
-        if raw_eyewear:
-            lower_ew = raw_eyewear.lower()
-            if any(k in lower_ew for k in ("shirt", "collar", "hanging", "pocket", "chest", "not on face", "not worn")):
-                raw_eyewear = None
-                glasses_hanging = True
+        on_face = parsed.get("eyewear_on_face")
+        on_face = on_face if isinstance(on_face, bool) else None
+        raw_eyewear = str(parsed.get("eyewear") or "").strip() or None
+        glasses_hanging = parsed.get("glasses_hanging_on_shirt") is True
+        if on_face is not True:
+            raw_eyewear = None
 
         raw_teeth = parsed.get("teeth_visible")
         raw_expression = str(parsed.get("expression") or "natural subtle smile").strip()
@@ -213,6 +216,7 @@ def analyze_avatar_identity(
             "teeth_visible": teeth_vis,
             "hair_details": str(parsed.get("hair_details") or "authentically styled hair").strip(),
             "eyewear": raw_eyewear,
+            "eyewear_on_face": on_face,
             "glasses_hanging_on_shirt": glasses_hanging,
             "facial_hair": str(parsed.get("facial_hair")).strip() if parsed.get("facial_hair") else None,
             "skin_tone_and_complexion": str(parsed.get("skin_tone_and_complexion") or "natural complexion matching reference photo").strip(),
@@ -250,7 +254,7 @@ def resolve_halo_and_doodle(
 
 def build_avatar_stylized_prompt(
     avatar_info: dict[str, Any],
-    style: str = "vector_art",
+    style: str = "realistic",
     halo_color: str = "auto",
     doodle_accent: str = "auto",
     custom_prompt: str | None = None,
@@ -269,8 +273,13 @@ def build_avatar_stylized_prompt(
     resolved_doodle_name = doodle_key
 
     # Style descriptor - SEMI-REALISTIC DIGITAL ART PORTRAIT (matching high-end character illustration)
-    style_norm = (style or "vector_art").strip().lower()
-    if style_norm == "digital_illustration":
+    style_norm = (style or "realistic").strip().lower()
+    if style_norm == "realistic":
+        style_direction = (
+            "Photorealistic studio profile photograph. Preserve natural skin microtexture, age lines and individual hairs. "
+            "Keep eyes crisply in focus, with believable catchlights, soft neutral lighting and no skin smoothing."
+        )
+    elif style_norm == "digital_illustration":
         style_direction = (
             "Premium semi-realistic digital art character portrait painting, rich digital brushwork, "
             "realistic anatomical lighting and three-dimensional facial volume, soft skin tones, "
@@ -301,23 +310,29 @@ def build_avatar_stylized_prompt(
             eyewear = None
             glasses_on_shirt = True
 
-    if eyewear and "no glass" not in eyewear.lower():
+    if avatar_info.get("eyewear_on_face") is not False and eyewear and "no glass" not in eyewear.lower():
         glasses_clause = (
             f"MANDATORY EYEWEAR LOCK: The character MUST wear identical eyeglasses exactly matching <image1> "
-            f"({eyewear}) directly over their eyes. Reproduce the exact frame geometry, thin borders, and clear transparent lenses."
+            f"({eyewear}) directly over their eyes. Reproduce the frame geometry, thickness, color and lens tint visible in the reference."
         )
     else:
-        hanging_note = " (Reading glasses hanging from the shirt collar should be illustrated resting naturally on the shirt placket, but the eyes, eyelids, and nose bridge MUST remain 100% free of glasses)." if glasses_on_shirt else ""
-        glasses_clause = (
-            f"STRICT EYEWEAR BAN (ZERO GLASSES ON FACE): The person in <image1> is NOT wearing glasses on their eyes or face. "
-            f"CRITICAL: ABSOLUTELY DO NOT put, draw, or add any spectacles, eyeglasses, or sunglasses over the eyes or face! "
-            f"Keep the eyes, eyelids, and nose bridge 100% natural, visible, and free of glasses{hanging_note}."
-        )
+        if avatar_info.get("eyewear_on_face") is False or glasses_on_shirt:
+            glasses_clause = (
+                "STRICT EYEWEAR BAN (ZERO GLASSES ON FACE): Render unobstructed eyes and a bare nose bridge. "
+                "Never invent frames or move eyewear from another part of the image onto the face."
+            )
+            if glasses_on_shirt:
+                glasses_clause += " Any eyewear on the shirt stays on the shirt in its original position."
+        else:
+            glasses_clause = (
+                "Use <image1> to determine whether eyewear is worn over the eyes. "
+                "Keep the face clear of frames whenever they are absent from the face or obscured in <image1>."
+            )
 
     # Facial hair clause
     facial_hair = avatar_info.get("facial_hair")
     if facial_hair and "clean" not in facial_hair.lower():
-        beard_clause = f"FACIAL HAIR LOCK: Render the exact {facial_hair} with clean, subtle, realistic digital painting strokes."
+        beard_clause = f"FACIAL HAIR LOCK: Preserve the exact {facial_hair}, with natural texture."
     else:
         beard_clause = "FACIAL HAIR: Clean-shaven face matching <image1> without unprompted beard or stubble."
 
@@ -366,10 +381,10 @@ def build_avatar_stylized_prompt(
 
     sections = [
         (
-            f"STYLIZED SEMI-REALISTIC DIGITAL AVATAR PORTRAIT (<image1> EXACT PERSON IDENTITY LOCK): "
-            f"Transform the real {gender_noun} in <image1> into an iconic, charming semi-realistic digital art portrait illustration. "
-            f"Style: {style_direction} "
-            "EXACT FACIAL LIKENESS MANDATE: The illustrated character MUST be unmistakably recognizable as the exact same person from <image1>. "
+            "AVATAR PORTRAIT (<image1> EXACT PERSON IDENTITY LOCK): "
+            f"Create a bust-up studio avatar of the same {gender_noun} shown in <image1>. "
+            f"Style: {style_direction} {glasses_clause} "
+            "EXACT FACIAL LIKENESS MANDATE: The person in the portrait MUST be unmistakably recognizable as the exact same person from <image1>. "
             f"Preserve their exact facial bone structure, authentic eye shape, irises, eyebrow arch, nose contour, and genuine expression ({avatar_info.get('expression', 'warm smile')}). "
             f"{mouth_clause} "
             f"AUTHENTIC HAIR & MATURITY: Preserve their exact hairline, styled hair volume, texture, and natural color from <image1> ({hair_desc}). "
@@ -377,10 +392,9 @@ def build_avatar_stylized_prompt(
             "preserving their dignified, natural age and genuine character. "
             f"AUTHENTIC SKIN COMPLEXION & ZERO CARICATURE ORANGE LOCK: "
             f"Preserve the EXACT natural skin tone and undertones from <image1>: {skin_desc}. "
-            "The skin must look lifelike and natural with soft, smooth three-dimensional digital painting highlights — "
+            "The skin must look lifelike and natural with soft dimensional lighting — "
             "CRITICAL: ABSOLUTELY DO NOT make the skin cartoonish yellow or oversaturated orange! "
             "Keep the authentic wheatish/olive/fair complexion 100% faithful to the real person in <image1>. "
-            f"{glasses_clause} "
             f"{beard_clause} "
             f"{distinctive_clause} "
             "STRICT PROPORTION & NATURAL CHEEK LOCK (ABSOLUTELY NO ARTIFICIAL FACIAL SLIMMING OR CARICATURE DISTORTION): "
@@ -389,7 +403,7 @@ def build_avatar_stylized_prompt(
         ),
         (
             f"UPPER OUTFIT STYLING: "
-            f"Illustrate a faithful stylized digital art rendition of the upper garment worn in <image1>: {outfit}. "
+            f"Reproduce the upper garment worn in <image1>: {outfit}. "
             "Preserve the exact garment colors, print patterns (e.g. botanical floral foliage, stripes, or tailored lapels), "
             "crisp collar lines, and tailored silhouette with clean subtle outlines and smooth dimensional shading."
         ),
@@ -402,17 +416,17 @@ def build_avatar_stylized_prompt(
         ),
         (
             "QUALITY & GRAPHIC RENDERING STANDARDS: "
-            "Crisp 1024x1024 semi-realistic digital artwork, ultra-delicate fine contours, smooth painterly shading, perfect graphic balance, "
+            "Crisp high-resolution portrait with clear iris, hair, eyebrow and facial detail, "
             "appealing modern social media profile picture (PFP). "
             f"STRICT NEGATIVE EXCLUSIONS: {negative_teeth}ABSOLUTELY NO flat 2D cartoon, NO thick black comic book outlines, NO caricature distortion, "
             "NO exaggerated cartoon eyes or teeth, NO Simpsons-style flat yellow/orange skin, NO cheap vector clipart, "
-            "NO photorealistic skin pores, NO waxy 3D plastic mannequin, NO uncanny CGI doll, "
+            "NO waxy 3D plastic mannequin, NO uncanny CGI doll, "
             "NO cluttered photographic background, NO photographic noise, NO distorted fingers, NO watermark, NO logo overlay."
         ),
     ]
 
     if custom_prompt and custom_prompt.strip():
-        sections.append(f"Additional creative direction: {custom_prompt.strip()}")
+        sections.append(f"Additional creative direction for background and presentation only: {custom_prompt.strip()}")
 
     full_prompt = " ".join(sections)
     return full_prompt, resolved_halo_name, resolved_doodle_name

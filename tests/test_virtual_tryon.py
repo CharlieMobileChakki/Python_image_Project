@@ -321,9 +321,10 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
 
         # High-fill face identity crop (90% of 576px card) retains sharp face detail and pads cleanly around corners
         id_ref = prepare_face_identity_ref(avatar, plan["avatar_face_box_2d"], canvas_size=576)
-        self.assertEqual(id_ref.size, (576, 576))
+        self.assertEqual(id_ref.width, id_ref.height)
+        self.assertLessEqual(id_ref.width, 576)
         self.assertEqual(id_ref.getpixel((5, 5)), (244, 241, 236))
-        self.assertGreater(id_ref.getpixel((288, 288))[0], 150)
+        self.assertGreater(id_ref.getpixel((id_ref.width // 2, id_ref.height // 2))[0], 150)
 
     def test_full_virtual_tryon_pipeline_saves_pngs_and_preserves_routes_and_ui(self):
         from app.core.pipeline import virtual_tryon
@@ -333,6 +334,7 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
 
         def fake_gpu(reference_image, prompt, width=None, height=None, seed=None, **kwargs):
             captured_calls.append((reference_image, prompt, width, height))
+            self.assertTrue(kwargs["preserve_reference"])
             return Image.new("RGB", (width or 768, height or 1024), (230, 232, 238)), {
                 "model": "Qwen/Qwen-Image-2.1-Turbo",
                 "gpu_name": "NVIDIA A40",
@@ -366,12 +368,12 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
             self.assertEqual(res["total_combinations"], 2)
             self.assertEqual(len(captured_calls), 2)
             for refs, prompt, w, h in captured_calls:
-                self.assertEqual((w, h), (1024, 1344))
+                self.assertEqual((w, h), (1536, 2048))
                 self.assertEqual(len(refs), 4)  # avatar + top + bottom + watch
                 self.assertIn("<image4>", prompt)
             for look in res["combinations"]:
                 self.assertTrue(look["url"].startswith("https://bg.arangtik.com/api/outputs/"))
-                self.assertEqual(look["resolution"], "1024x1344")
+                self.assertEqual(look["resolution"], "1536x2048")
                 saved_name = look["url"].rsplit("/", 1)[-1]
                 self.assertTrue((Path(tmpdir) / saved_name).exists())
 
@@ -397,7 +399,7 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
             self.assertEqual(jeans_only_res["combinations"][0]["garment_details"][0]["label"], "Default Modest Complementary Top")
             self.assertIn("NO SHIRTLESS TORSO", jeans_only_res["combinations"][0]["prompt_used"])
 
-            # High-definition quality preset produces 896x1280 resolution with higher fidelity
+            # High-definition preset requests native 1536x2048 resolution.
             high_q_res = virtual_tryon.process_virtual_tryon_pipeline(
                 avatar_bytes=_make_image_bytes((210, 180, 160), (256, 384)),
                 garment_entries=[
@@ -406,7 +408,7 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
                 max_combinations=1,
                 quality_preset="high",
             )
-            self.assertEqual(high_q_res["combinations"][0]["resolution"], "896x1280")
+            self.assertEqual(high_q_res["combinations"][0]["resolution"], "1536x2048")
 
         from app.api.routes import router as api_router
         from app.api.virtual_tryon import virtual_tryon_router
@@ -725,11 +727,19 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
             forensic_face_details="thin wireframe rectangular glasses, slight mustache and chin stubble",
             avatar_gender="male",
         )
+        without_eyewear, _ = build_qwen_tryon_prompt(
+            avatar_summary="Young man with eyewear hanging from his collar",
+            selected_garments=kurta_garments,
+            selected_accessories=accessories_with_watch,
+            eyewear_on_face=False,
+        )
+        self.assertIn("unobstructed eyes and a bare nose bridge", without_eyewear)
+        self.assertNotIn("MANDATORY EYEWEAR LOCK", without_eyewear)
         self.assertIn("Natural relaxed joints", prompt)
         self.assertIn("MANDATORY EYEWEAR LOCK", prompt)
-        self.assertIn("delicate thin wireframe or acetate", prompt)
+        self.assertIn("exact shape, frame color and lens tint", prompt)
         self.assertIn("FLAWLESS SEAMLESS STUDIO BACKDROP & ZERO ARTIFACT GUARANTEE", prompt)
-        self.assertIn("RAZOR-SHARP 8K FACIAL CLARITY", prompt)
+        self.assertIn("crisp optical focus at full resolution", prompt)
 
     def test_studio_backdrop_cleaning_and_facial_clarity_refinement(self):
         """Verify seamless cyclorama background streak removal and facial micro-clarity anti-tearing."""

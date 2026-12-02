@@ -75,18 +75,12 @@ async def _read_uploaded_ref_images(
             raise HTTPException(status_code=400, detail=f"Empty image uploaded ({upload.filename or 'file'}).")
         raw_bytes_list.append(raw)
 
-    if preserve_reference:
-        if len(raw_bytes_list) != 1:
-            raise HTTPException(status_code=400, detail="Detail-preserving mode takes one reference photo.")
-
     try:
+        if len(raw_bytes_list) > 1:
+            return prepare_ref_images(raw_bytes_list, preserve_reference=preserve_reference)
         if preserve_reference:
             return prepare_ref_image(raw_bytes_list[0], max_in=DETAIL_REFERENCE_EDGE)
-        return (
-            prepare_ref_images(raw_bytes_list)
-            if len(raw_bytes_list) > 1
-            else prepare_ref_image(raw_bytes_list[0])
-        )
+        return prepare_ref_image(raw_bytes_list[0])
     except Exception as exc:
         raise HTTPException(status_code=422, detail=f"Invalid image: {exc}") from exc
 

@@ -63,7 +63,7 @@ async def virtual_tryon(
     occasion: str = Form("smart_casual", description="Target styling occasion."),
     photography_style: str = Form("auto", description="Photography aesthetic: auto, premium_studio, editorial_lookbook, natural_casual, traditional_royal, streetwear_lifestyle."),
     pose_preference: str = Form("auto", description="Pose style: auto (natural contrapposto), relaxed_casual, confident_executive, traditional_graceful, classic_catalog."),
-    quality: str = Form("auto", description="Quality preset: auto (1024x1344 14-step by default; configurable via TRYON env settings), high (896x1280 14-step), ultra (1024x1344 18-step), standard (832x1152 12-step)."),
+    quality: str = Form("auto", description="Quality preset: auto (1536x2048 by default; configurable via TRYON env settings), high (1536x2048), ultra (1696x2528), standard (832x1152)."),
     custom_prompt: str | None = Form(None, description="Optional extra styling prompt note."),
     include_base64: bool = Form(False),
     seed: int | None = Form(None),

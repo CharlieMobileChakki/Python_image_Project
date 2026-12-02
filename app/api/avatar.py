@@ -28,9 +28,9 @@ avatar_router = APIRouter(tags=["Avatar Studio"])
     "/generate-avatar",
     response_model=AvatarGenerationResponse,
     response_model_exclude_none=True,
-    summary="Generate Stylized 2D Vector Avatar Profile Picture",
+    summary="Generate Avatar Profile Picture",
     description=(
-        "Transform an uploaded user photo into an iconic, charming 2D digital vector art avatar "
+        "Transform an uploaded user photo into a realistic or illustrated avatar "
         "profile picture framed by a pastel circular halo badge with minimalist hand-drawn doodle accents. "
         "Preserves exact facial identity, hair texture/volume, eyeglasses, facial hair, and upper outfit."
     ),
@@ -38,10 +38,10 @@ avatar_router = APIRouter(tags=["Avatar Studio"])
 async def generate_avatar_endpoint(
     request: Request,
     file: UploadFile = File(..., description="User photo (portrait, selfie, or full photo)"),
-    style: str = Form("vector_art", description="Style: 'vector_art', 'digital_illustration', 'anime_portrait'"),
+    style: str = Form("realistic", description="Style: 'realistic', 'vector_art', 'digital_illustration', 'anime_portrait'"),
     halo_color: str = Form("auto", description="Pastel halo badge color: 'auto', 'soft_blue', 'periwinkle', 'lavender', 'blush_pink', 'mint_green', 'warm_amber'"),
     doodle_accent: str = Form("auto", description="Doodle accent: 'auto', 'crown', 'heart', 'sparks', 'stars', 'none'"),
-    quality: str = Form("standard", description="Quality: 'standard' or 'high' (1024x1024)"),
+    quality: str = Form("standard", description="Quality: 'standard' (1536x1536) or 'high' (2048x2048)"),
     response_format: str = Form("json", description="'json' (default for API / UI) or 'image_direct' for binary PNG stream"),
     include_base64: bool = Form(False, description="Include Base64 data URI in JSON"),
     custom_prompt: str | None = Form(None, description="Optional extra custom creative direction"),
@@ -112,7 +112,7 @@ async def generate_avatar_endpoint(
                     "X-Avatar-Halo": result.get("halo_color", "soft_blue"),
                     "X-Avatar-Doodle": result.get("doodle_accent", "crown"),
                     "X-Execution-Time-Ms": str(result.get("execution_time_ms", 0)),
-                    "X-Canvas-Size": "1024x1024",
+                    "X-Canvas-Size": result["resolution"],
                 },
             )
 

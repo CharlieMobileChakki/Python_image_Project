@@ -91,6 +91,30 @@ class TestProviderAgnosticQwenClient(unittest.TestCase):
         self.assertEqual(sent_input["width"], 1024)
         self.assertEqual(sent_input["height"], 1024)
 
+    def test_tryon_sends_primary_in_lossless_png_with_secondary_jpeg(self):
+        from app.core.flow_b import qwen_client
+
+        face = Image.new("RGB", (1280, 1280), (161, 117, 95))
+        garment = Image.new("RGB", (1000, 800), (24, 50, 72))
+        response = {
+            "image_base64": base64.b64encode(_make_png_bytes()).decode("ascii"),
+            "metadata": {"reference_detail_preserved": True},
+        }
+        endpoint = "https://api.runpod.ai/v2/test"
+        with patch.object(qwen_client, "is_gpu_worker_configured", return_value=(True, endpoint)), patch.object(
+            qwen_client, "_ordered_urls_for_request", return_value=[endpoint]
+        ), patch.object(qwen_client, "_call_runpod_endpoint", return_value=response) as send:
+            qwen_client.generate_garment_via_gpu([face, garment], "Try-on", preserve_reference=True)
+
+        payload = send.call_args.args[1]
+        raw_face, raw_garment = (base64.b64decode(raw) for raw in payload["images_base64"])
+        with Image.open(io.BytesIO(raw_face)) as primary, Image.open(io.BytesIO(raw_garment)) as secondary:
+            self.assertEqual((primary.format, primary.size), ("PNG", face.size))
+            self.assertEqual(primary.tobytes(), face.tobytes())
+            self.assertEqual(secondary.format, "JPEG")
+        files = qwen_client._build_http_files_payload([raw_face, raw_garment])
+        self.assertEqual([payload[2] for _, payload in files], ["image/png", "image/jpeg"])
+
     def test_runpod_in_queue_polls_same_job_id_without_duplicate_run(self):
         from app.core.flow_b import qwen_client
 
@@ -249,6 +273,17 @@ class TestGpuWorkerAndStudioPipeline(unittest.TestCase):
             self.assertIn("image_base64", result)
             self.assertEqual(infer.call_args.kwargs["ref_img"].size, (1536, 1100))
             self.assertTrue(infer.call_args.kwargs["preserve_reference"])
+
+            garment = base64.b64encode(_make_png_bytes(size=(800, 600))).decode("ascii")
+            with patch.object(rp_handler, "run_inference_sync", return_value=(out_bytes, {}, fake_meta)) as infer:
+                result = rp_handler.handler({"input": {
+                    "images_base64": [detail_source, garment],
+                    "prompt": "Try on the requested garment.",
+                    "preserve_reference": True,
+                }})
+            self.assertIn("image_base64", result)
+            refs = infer.call_args.kwargs["ref_img"]
+            self.assertEqual([image.size for image in refs], [(1536, 1100), (512, 384)])
 
     def test_http_worker_and_backend_routes_clean(self):
         worker_dir = str(Path(__file__).resolve().parent.parent / "gpu_worker")

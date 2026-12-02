@@ -86,14 +86,11 @@ def handler(job: dict[str, Any]) -> dict[str, Any]:
         return {"error": "Missing 'prompt' in job input."}
 
     preserve_reference = job_input.get("preserve_reference") is True
-    if preserve_reference and len(raw_bytes_list) != 1:
-        return {"error": "Detail-preserving mode takes one reference photo."}
-
     try:
-        if preserve_reference:
+        if len(raw_bytes_list) > 1:
+            ref_img = prepare_ref_images(raw_bytes_list, preserve_reference=preserve_reference)
+        elif preserve_reference:
             ref_img = prepare_ref_image(raw_bytes_list[0], max_in=DETAIL_REFERENCE_EDGE)
-        elif len(raw_bytes_list) > 1:
-            ref_img = prepare_ref_images(raw_bytes_list)
         else:
             ref_img = prepare_ref_image(raw_bytes_list[0])
         steps = int(job_input.get("steps") or 12)

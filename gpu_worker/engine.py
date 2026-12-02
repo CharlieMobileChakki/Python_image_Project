@@ -276,14 +276,19 @@ def _adaptive_multi_edge(idx: int, total_refs: int) -> int:
     return 384
 
 
-def prepare_ref_images(raw_bytes_list: list[bytes], max_in: int | None = None) -> list[Image.Image]:
+def prepare_ref_images(
+    raw_bytes_list: list[bytes], max_in: int | None = None, *, preserve_reference: bool = False
+) -> list[Image.Image]:
     """Decode up to 10 EXIF-corrected RGB condition images with adaptive VRAM-safe resolution scaling."""
     if not raw_bytes_list:
         raise ValueError("At least one reference image is required.")
     capped = raw_bytes_list[:10]
     total = len(capped)
     return [
-        prepare_ref_image(raw, max_in=max_in if max_in is not None else _adaptive_multi_edge(idx, total))
+        prepare_ref_image(raw, max_in=(
+            DETAIL_REFERENCE_EDGE if preserve_reference and idx == 0
+            else (max_in if max_in is not None else _adaptive_multi_edge(idx, total))
+        ))
         for idx, raw in enumerate(capped)
     ]
 
@@ -334,7 +339,10 @@ def run_inference_sync(
 
     is_multi = len(ref_list) > 1
     if is_multi:
-        ref_list = [_cap_pil_edge(img, _adaptive_multi_edge(idx, len(ref_list))) for idx, img in enumerate(ref_list)]
+        ref_list = [
+            img if preserve_reference and idx == 0 else _cap_pil_edge(img, _adaptive_multi_edge(idx, len(ref_list)))
+            for idx, img in enumerate(ref_list)
+        ]
     pipe_image: Image.Image | list[Image.Image] = ref_list[0] if len(ref_list) == 1 else ref_list
 
     target_w = int(width) if width and int(width) > 0 else OUTPUT_WIDTH
@@ -377,7 +385,7 @@ def run_inference_sync(
             "use_kv_cache": len(ref_list) <= 2,
             "generator": generator,
         }
-        if preserve_reference:
+        if preserve_reference and not is_multi:
             ref_width, ref_height = ref_list[0].size
             # Qwen uses this value for its internal reference resize even with explicit output dimensions.
             pipe_kwargs["output_resolution"] = max(1024, round((ref_width * ref_height) ** 0.5))
@@ -415,8 +423,11 @@ def run_inference_sync(
                 if cuda_available:
                     torch.cuda.empty_cache()
                 _set_low_vram_mode(pipe, enabled=True, slice_attention=True)
-                if not preserve_reference:
-                    compact_refs = [_cap_pil_edge(img, 384) for img in ref_list]
+                if is_multi or not preserve_reference:
+                    compact_refs = [
+                        img if preserve_reference and idx == 0 else _cap_pil_edge(img, 384)
+                        for idx, img in enumerate(ref_list)
+                    ]
                     pipe_kwargs["image"] = compact_refs[0] if len(compact_refs) == 1 else compact_refs
                 pipe_kwargs["use_kv_cache"] = False
                 pipe_kwargs["generator"] = torch.Generator("cpu").manual_seed(used_seed)
@@ -434,7 +445,8 @@ def run_inference_sync(
 
     t_save = time.perf_counter()
     buf = io.BytesIO()
-    out_img.save(buf, format="PNG", compress_level=1)
+    compression = 6 if target_w * target_h >= 3_000_000 else 1
+    out_img.save(buf, format="PNG", compress_level=compression)
     logger.info("PNG encode finished in %.2fs", time.perf_counter() - t_save)
 
     elapsed = round(time.perf_counter() - t0, 2)

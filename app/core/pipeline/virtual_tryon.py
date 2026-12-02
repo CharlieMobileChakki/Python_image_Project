@@ -12,7 +12,7 @@ from typing import Any
 import uuid
 
 import numpy as np
-from PIL import Image, ImageEnhance, ImageFilter, ImageStat
+from PIL import Image, ImageFilter
 
 logger = logging.getLogger(__name__)
 
@@ -31,15 +31,15 @@ from app.core.image_processing import image_to_base64_data_uri, load_image_bytes
 from app.core.pipeline.pipeline_config import OUTPUT_DIR
 import os
 
-TRYON_OUTPUT_WIDTH = int(os.getenv("TRYON_OUTPUT_WIDTH", "1024"))
-TRYON_OUTPUT_HEIGHT = int(os.getenv("TRYON_OUTPUT_HEIGHT", "1344"))
+TRYON_OUTPUT_WIDTH = int(os.getenv("TRYON_OUTPUT_WIDTH", "1536"))
+TRYON_OUTPUT_HEIGHT = int(os.getenv("TRYON_OUTPUT_HEIGHT", "2048"))
 TRYON_DEFAULT_STEPS = int(os.getenv("TRYON_INFERENCE_STEPS", "14"))
 TRYON_DEFAULT_GUIDANCE = float(os.getenv("TRYON_GUIDANCE_SCALE", "1.4"))
 
 QUALITY_PRESETS: dict[str, dict[str, Any]] = {
     "standard": {"width": 832, "height": 1152, "steps": 12, "guidance_scale": 1.3},
-    "high": {"width": 896, "height": 1280, "steps": 14, "guidance_scale": 1.5},
-    "ultra": {"width": 1024, "height": 1344, "steps": 18, "guidance_scale": 1.8},
+    "high": {"width": 1536, "height": 2048, "steps": 14, "guidance_scale": 1.5},
+    "ultra": {"width": 1696, "height": 2528, "steps": 18, "guidance_scale": 1.8},
 }
 
 
@@ -70,6 +70,13 @@ def clean_studio_backdrop(img: Image.Image) -> Image.Image:
         y_coords = np.arange(h).astype(np.float32) / max(1.0, float(h))
         floor_mask = np.clip((y_coords - 0.88) / 0.10, 0.0, 1.0)[..., None]
         bg_affinity = bg_affinity * (1.0 - floor_mask * np.clip((230.0 - luma) / 30.0, 0.0, 1.0))
+
+        # Restrict backdrop cleanup to bright regions connected to the canvas border.
+        import cv2
+
+        _, labels = cv2.connectedComponents((bg_affinity > 0.05).astype(np.uint8))
+        border = np.unique(np.concatenate((labels[0], labels[-1], labels[:, 0], labels[:, -1])))
+        bg_affinity *= np.isin(labels, border[border != 0])
 
         if bg_affinity.max() > 0.05:
             # Softly blend background towards clean target to eliminate vertical seams
@@ -218,12 +225,13 @@ def prepare_face_identity_ref(
     max_head_dim = int(canvas_size * 0.92)
     head_crop.thumbnail((max_head_dim, max_head_dim), Image.Resampling.LANCZOS)
     rw, rh = head_crop.size
+    canvas_size = min(canvas_size, round(max(rw, rh) / 0.92))
     yy, xx = np.mgrid[0:rh, 0:rw].astype(np.float32)
 
     # Preserve 100% of face, hair volume, glasses, ears, temples, and chin crystal-clear.
-    # Soft vertical fade strictly across the bottom 18% where the avatar's old clothing collar begins.
+    # Soft vertical fade strictly across the bottom 8% where the avatar's old clothing collar begins.
     y_norm = yy / max(1.0, float(rh))
-    bottom_fade = np.clip((0.99 - y_norm) / 0.18, 0.0, 1.0)
+    bottom_fade = np.clip((0.99 - y_norm) / 0.08, 0.0, 1.0)
 
     # Subtle perimeter soften (outermost 4% of crop edges so raw rectangular photo borders don't show)
     x_edge = np.minimum(xx, rw - 1 - xx) / max(1.0, rw * 0.04)
@@ -300,7 +308,7 @@ def process_virtual_tryon_pipeline(
         tryon_steps = TRYON_DEFAULT_STEPS
         tryon_guidance = TRYON_DEFAULT_GUIDANCE
 
-    avatar_rgb = load_image_bytes(avatar_bytes)
+    avatar_rgb = load_image_bytes(avatar_bytes, normalize_color=True)
     garments = _decode_group_entries(garment_entries)
     accessories = _decode_group_entries(accessory_entries or [])
 
@@ -317,7 +325,7 @@ def process_virtual_tryon_pipeline(
     garment_by_idx = {g["garment_index"]: g for g in plan["garments"]}
     acc_by_idx = {a["accessory_index"]: a for a in plan["accessories"]}
     combos = plan["combinations"]
-    identity_avatar_img = prepare_face_identity_ref(avatar_rgb, plan.get("avatar_face_box_2d"))
+    identity_avatar_img = prepare_face_identity_ref(avatar_rgb, plan.get("avatar_face_box_2d"), canvas_size=1280)
 
     def _synthesize_combo(combo_idx: int, combo: dict[str, Any]) -> dict[str, Any]:
         g_indices = combo["selected_garment_indices"]
@@ -345,6 +353,7 @@ def process_virtual_tryon_pipeline(
             complement_top=comp_top,
             complement_bottom=comp_bottom,
             forensic_face_details=plan.get("forensic_face_details", ""),
+            eyewear_on_face=plan.get("eyewear_on_face"),
             photography_style=photography_style,
             pose_preference=pose_preference,
             pose_variant=combo_idx,
@@ -365,18 +374,9 @@ def process_virtual_tryon_pipeline(
             seed=combo_seed,
             width=out_w,
             height=out_h,
+            preserve_reference=True,
         )
-
-        # 1. Clean studio backdrop: eliminates vertical wall seams, panel stripes, and background smudges
         out_img = clean_studio_backdrop(out_img)
-
-
-        # 3. Gentle micro-contrast polish
-        try:
-            enhancer = ImageEnhance.Sharpness(out_img)
-            out_img = enhancer.enhance(1.05)
-        except Exception:
-            pass
 
         OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
         out_filename = f"{job_id}_look_{combo_idx + 1:03d}.png"

@@ -5,7 +5,7 @@ Orchestrates:
 2. Forensic facial and outfit analysis via ChatGPT Vision (with deterministic fallback).
 3. 2D vector art prompt synthesis with pastel circular halo badge and minimalist doodles.
 4. Conditioned image generation via remote Qwen-Image-2.1-Turbo GPU worker.
-5. High-definition 1024x1024 PNG persistence and response serialization.
+5. High-definition native PNG persistence and response serialization.
 """
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 
 def process_avatar_pipeline(
     image_bytes: bytes,
-    style: str = "vector_art",
+    style: str = "realistic",
     halo_color: str = "auto",
     doodle_accent: str = "auto",
     quality: str = "standard",
@@ -55,14 +55,14 @@ def process_avatar_pipeline(
     )
 
     # 1. Decode user photo into RGB PIL image
-    raw_img = load_image_bytes(image_bytes).convert("RGB")
+    raw_img = load_image_bytes(image_bytes, normalize_color=True)
 
     # 2. Extract visual identity details via ChatGPT Vision
     avatar_info = analyze_avatar_identity(raw_img)
 
     # 3. Crop centered bust-up portrait reference using YuNet / Vision coordinates
     face_box_2d = avatar_info.get("face_box_2d")
-    cropped_ref = crop_bust_up_portrait(raw_img, face_box_2d=face_box_2d, target_size=1024)
+    cropped_ref = crop_bust_up_portrait(raw_img, face_box_2d=face_box_2d, target_size=1536)
 
     # 4. Synthesize stylized prompt with halo badge and doodle accents
     prompt, resolved_halo, resolved_doodle = build_avatar_stylized_prompt(
@@ -82,25 +82,27 @@ def process_avatar_pipeline(
     )
 
     # 5. Call GPU worker (Qwen-Image-2.1-Turbo)
-    # 1024x1024 resolution is the gold standard for avatar profile pictures (PFP)
-    # Guidance 1.35 preserves soft skin shading and lifelike digital painting without cartoon edge burning
-    steps = 16 if quality in ("high", "ultra") else 14
-    guidance = 1.35
+    size = 2048 if quality.strip().lower() in ("high", "ultra") else 1536
+    steps = int(os.getenv("QWEN_AVATAR_STEPS", "8"))
 
     try:
         generated_img, diagnostics = generate_garment_via_gpu(
             reference_image=cropped_ref,
             prompt=prompt,
             steps=steps,
-            guidance_scale=guidance,
-            width=1024,
-            height=1024,
+            guidance_scale=1.0,
+            width=size,
+            height=size,
+            preserve_reference=True,
         )
     except Exception as exc:
         logger.error("GPU worker synthesis failed for avatar | job_id=%s error=%s", job_id, exc)
         raise RuntimeError(f"Avatar synthesis failed on GPU worker: {exc}") from exc
 
-    # 6. Save generated 1024x1024 PNG to outputs directory
+    if generated_img.size != (size, size):
+        raise RuntimeError(f"Qwen did not return the requested {size}x{size} avatar.")
+
+    # 6. Save generated PNG to outputs directory
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     out_filename = f"{job_id}_avatar.png"
     out_path = OUTPUT_DIR / out_filename
@@ -141,7 +143,7 @@ def process_avatar_pipeline(
         "halo_color": resolved_halo,
         "doodle_accent": resolved_doodle,
         "identity_features": identity_obj.model_dump(),
-        "resolution": "1024x1024",
+        "resolution": f"{generated_img.width}x{generated_img.height}",
         "processing_time_sec": elapsed_sec,
         "execution_time_ms": elapsed_ms,
         "prompt_used": prompt,
