@@ -100,6 +100,36 @@ def test_necklace_only_prompt_uses_plain_bust_without_companions():
     assert "earring" not in prompt.lower()
 
 
+def test_engagement_ring_prompt_preserves_split_band_and_uses_unobstructed_support(monkeypatch):
+    from app.core.flow_b import prompt_generator
+
+    construction = (
+        "Two split arms create open gaps on either side of the four-prong head. "
+        "One arm has accent stones and the other is polished plain metal."
+    )
+    vision = Mock(return_value={
+        "jewelry_item": {
+            "category": "engagement_ring",
+            "item_count": 1,
+            "visible_piece_types": ["ring"],
+            "stand_type": "slotted_mount",
+            "ring_construction": construction,
+        }
+    })
+    monkeypatch.setattr(prompt_generator, "_jewelry_vision", vision)
+
+    plan = prompt_generator.analyze_jewelry_and_build_prompts(Image.new("RGB", (64, 64)))
+
+    assert "ring_construction" in vision.call_args.args[0]
+    assert plan["stand_type"] == "ring_support"
+    prompt = plan["prompt"]
+    assert construction in prompt
+    assert "open spaces between them" in prompt
+    assert "touches only the bottom of the band" in prompt
+    assert "source viewing angle" in prompt
+    assert "slotted" not in prompt
+
+
 @pytest.mark.parametrize("runpod", [True, False])
 def test_jewelry_worker_receives_lossless_detail_reference(monkeypatch, runpod):
     reference = Image.new("RGB", (1400, 1100), (142, 92, 57))

@@ -2687,7 +2687,7 @@ def analyze_garment_and_build_prompts(
 JEWELRY_DISPLAY_RULES = (
     "Photograph the jewelry mounted on a clearly visible upright matte ivory display stand. "
     "Use a front or slight three-quarter product view that shows the shape of the stand and how it supports each piece. "
-    "Replace the source staging, pose and camera angle. No flat lay, overhead view or loose pieces on the floor."
+    "Replace the source staging. Choose an angle that shows the original construction clearly. No flat lay, overhead view or loose pieces on the floor."
 )
 
 JEWELRY_STAND_KINDS = {
@@ -2703,7 +2703,14 @@ JEWELRY_STAND_INSTRUCTIONS = {
         "with its focal ornament facing forward. Leave all unused areas of the bust bare."
     ),
     "earrings": "Mount the visible pieces upright on an earring holder with their drops hanging freely.",
-    "ring": "Mount the visible pieces upright in a raised slotted ring stand.",
+    "ring": (
+        "Keep the ring's exact band construction from the source, including the number and paths of visible arms, "
+        "open spaces between them, the setting and prongs, and exactly which sections carry accent stones. "
+        "Keep split or crossing arms distinct wherever the source shows them. "
+        "Support the ring on a low matte ivory display stand that touches only the bottom of the band. "
+        "Keep the shoulders, open spaces and setting unobstructed and clearly in focus. Use the source viewing "
+        "angle or the nearest front three-quarter angle that still shows these details. Keep the ring large in the frame."
+    ),
     "bracelet": "Mount the visible pieces on a raised bracelet bar.",
     "other": "Use a fitted upright holder shaped to support only the visible pieces.",
 }
@@ -2730,13 +2737,18 @@ For a single type, use a short snake_case product category. List each confirmed 
 Use simple values such as necklace, earrings, ring, bracelet, anklet, or brooch.
 Describe each visible component and its relative size, shape, ordering, color, finish and texture. Pay attention to
 alternating or localized bead and stone rows, engraved shapes, settings, links, fringes and clasps when visible.
+For rings, explicitly describe the visible band in ring_construction. Trace how each visible arm runs from
+the rear band to the center setting. Record any splits, crossings, openings, relative band thickness, which
+sections have accent stones versus plain metal, and the visible center setting and prongs. State what is
+visible without assuming hidden details. Use null for ring_construction on photos without rings.
 Choose a stand_type for the visible pieces. Use an upright neck bust for a necklace set, an earring holder for
-standalone earrings, a slotted mount for rings, a raised bar for bangles or bracelets, or another suitable upright holder.
+standalone earrings, ring_support for a low stand that leaves the band visible, a raised bar for bangles or
+bracelets, or another suitable upright holder.
 Report jewelry design separately from the original styling, placement and camera angle.
 Return a JSON object with jewelry_item containing category, recognized_label, positive integer item_count,
 visible_piece_types (array of confirmed types), piece_descriptor (counts by type as a phrase),
 form_factor, metal_type (observed color and finish),
-gemstone_type (visible accent materials and colors), jewelry_description and stand_type (short snake_case).
+gemstone_type (visible accent materials and colors), jewelry_description, ring_construction and stand_type (short snake_case).
 A category hint is secondary to the photo."""
 
 
@@ -2761,16 +2773,29 @@ def is_jewelry_domain(text: Any) -> bool:
     return any(kw in t for kw in jewelry_keywords)
 
 
-def _jewelry_stand_instructions(jewelry_data: dict[str, Any]) -> list[str]:
+def _jewelry_stand_kinds(jewelry_data: dict[str, Any]) -> list[str]:
     category = str(jewelry_data.get("category", "")).strip().lower()
-    kinds = [JEWELRY_STAND_KINDS.get(category, "other")]
+    category_kind = JEWELRY_STAND_KINDS.get(category)
+    if category_kind:
+        return [category_kind]
     visible_types = jewelry_data.get("visible_piece_types")
-    count = jewelry_data.get("item_count")
-    if category == "jewelry_set" and type(count) is int and count > 1 and isinstance(visible_types, list):
+    kinds = []
+    if isinstance(visible_types, list):
         kinds = list(dict.fromkeys(
             JEWELRY_STAND_KINDS.get(kind.strip().lower(), "other")
             for kind in visible_types if isinstance(kind, str) and kind.strip()
-        )) or kinds
+        ))
+    count = jewelry_data.get("item_count")
+    if category == "jewelry_set" and type(count) is int and count > 1 and kinds:
+        return kinds
+    if category.endswith("_ring") and category not in {"nose_ring", "ear_ring"}:
+        return ["ring"]
+    if len(kinds) == 1:
+        return kinds
+    return ["other"]
+
+
+def _jewelry_stand_instructions(kinds: list[str]) -> list[str]:
     if "necklace" in kinds and "earrings" in kinds:
         shared_bust = (
             "Use one sculpted neck bust and drape the necklace around both shoulders, facing forward. "
@@ -2788,7 +2813,10 @@ def _build_final_jewelry_prompt(jewelry_data: dict[str, Any], custom_prompt: str
     if type(count) is int and count > 0:
         quantity = "one jewelry piece" if count == 1 else f"{count} jewelry pieces"
         sections.append(f"Show exactly {quantity} from the source photo. Leave all unused mounting space empty.")
-    sections.extend(_jewelry_stand_instructions(jewelry_data))
+    kinds = _jewelry_stand_kinds(jewelry_data)
+    if "ring" in kinds and (construction := jewelry_data.get("ring_construction")):
+        sections.append(f"Observed ring construction to preserve exactly: {construction}")
+    sections.extend(_jewelry_stand_instructions(kinds))
     sections.append(JEWELRY_REFERENCE_RULES)
     if piece_descriptor := jewelry_data.get("piece_descriptor"):
         sections.append(f"Display {piece_descriptor} together in one frame.")
@@ -2886,5 +2914,7 @@ def analyze_jewelry_and_build_prompts(
         if evidence := parsed.get("product_evidence"):
             plan["jewelry_description"] = evidence
 
+    if _jewelry_stand_kinds(plan) == ["ring"]:
+        plan["stand_type"] = "ring_support"
     plan["prompt"] = _build_final_jewelry_prompt(plan, custom_prompt)
     return plan
