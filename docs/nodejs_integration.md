@@ -1,0 +1,443 @@
+# Node.js Integration Guide — Arangtik Garment & Jewelry AI
+
+Complete backend integration reference for connecting a **Node.js / Express / NestJS** server to the Arangtik Python FastAPI service.
+
+> **Important Architecture Rule (Strict Separation)**  
+> Cloth and Jewelry have **2 strictly separate APIs** with fail-closed AI validation:
+> - **Cloth API** (`POST /api/generate-cloth`) accepts **only clothing/garments** and returns **HTTP 422** if jewelry is uploaded.
+> - **Jewelry API** (`POST /api/generate-jewelry`) accepts **only jewelry** and returns **HTTP 422** if clothing is uploaded.
+
+---
+
+## 1. Base URL, Limits & Health Check
+
+- **Base URL:** `http://<PYTHON_HOST>:8000` (local dev: `http://127.0.0.1:8000`)
+- **Supported Image Formats:** `image/jpeg`, `image/png`, `image/webp`
+- **Max Upload Size:** `15 MB` per file (`MAX_UPLOAD_BYTES` env, default `15 * 1024 * 1024`; `/api/qwen-image` allows `25 MB`)
+- **Timeouts:** Generation calls typically take **5–30 seconds** (or longer on cold GPU start), so configure Node.js HTTP timeouts to **60–120 seconds**.
+
+### Health Check
+- `GET /health` (or `GET /api/health`)
+
+```json
+{
+  "status": "ok",
+  "service": "arangtik-garment-ai",
+  "version": "4.1.0",
+  "model": "Qwen/Qwen-Image-2.1-Turbo",
+  "models_loaded": {
+    "openai_vision_configured": true,
+    "qwen_gpu_worker_online": true
+  },
+  "hardware": {
+    "gpu_name": "NVIDIA RTX A6000",
+    "vram_gb": 48.0,
+    "workers_live": 1,
+    "workers_total": 1,
+    "batch_concurrency": 1
+  }
+}
+```
+
+---
+
+## 2. Cloth API (Clothing / Garments Only)
+
+### `POST /api/generate-cloth`
+Generates `1024x1024` white-background (`#FFFFFF`) studio catalog PNG(s) from a clothing photo (single garment or multi-piece outfit such as shirt + pants or kurta + salwar + dupatta).
+
+- **Content-Type:** `multipart/form-data`
+- **Strictly Rejects:** Jewelry uploads (`subject === "jewelry"`), non-clothing accessories, portraits without garments, and jewelry `target_garment` values (`necklace`, `ring`, `earrings`, `bangles`) with **HTTP 422**.
+
+#### Form Fields
+| Field | Type | Required | Default | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `file` | File | **Yes** | — | Clothing image (`JPG`, `PNG`, `WEBP`, max `15 MB`). **Single file only.** |
+| `target_garment` | string | No | `"all"` | `"all"`, `"upper_clothes"`, `"tie"`, `"pants"`, `"dress"`, `"skirt"`, `"saree"`, `"lehenga"` |
+| `include_base64` | boolean | No | `false` | If `true`, includes `output_png_base64` data URI in each item |
+| `response_format` | string | No | `"json"` | `"json"` (default) or `"image_direct"` (binary PNG stream when 1 item is generated) |
+| `custom_prompt` | string | No | `null` | Optional prompt override |
+| `item_count_override` | integer | No | `null` | Optional manual quantity override |
+
+#### Success Response (`200 OK`, `response_format="json"`)
+```json
+{
+  "status": "success",
+  "success": true,
+  "job_id": "a1b2c3d4e5",
+  "mode": "studio_generation",
+  "processing_route": "route_c_human_worn",
+  "total_garments": 1,
+  "processing_time_sec": 11.4,
+  "execution_time_ms": 11420.5,
+  "garments": [
+    {
+      "garment_id": "garment_001",
+      "category": "upper_clothes",
+      "title": "Olive Cotton Shirt",
+      "recognized_label": "Olive Cotton Shirt",
+      "url": "http://127.0.0.1:8000/api/outputs/a1b2c3d4e5_garment_001.png",
+      "output_png_url": "http://127.0.0.1:8000/api/outputs/a1b2c3d4e5_garment_001.png",
+      "resolution": "1024x1024",
+      "presentation_mode": "ghost_mannequin",
+      "detected_item_count": 1,
+      "output_png_base64": null,
+      "validation_metrics": {
+        "verified": true,
+        "quality_tier": "gold",
+        "delta_e": 2.4
+      }
+    }
+  ],
+  "outfit_group": null,
+  "diagnostics": {}
+}
+```
+
+#### Wrong-Upload Rejection (`422 Unprocessable Entity`)
+If a user uploads a necklace/ring/earrings/bangle to the Cloth feature:
+```json
+{
+  "detail": "Jewelry detected. Please upload clothing/garment photos only to the Cloth API; use /api/generate-jewelry for jewelry."
+}
+```
+
+---
+
+## 3. Jewelry API (Jewelry Only)
+
+### `POST /api/generate-jewelry`
+Generates a `2048x2048` luxury studio display-stand PNG from **1 primary photo** or **up to 4 multi-angle photos** of the same jewelry piece.
+
+- **Content-Type:** `multipart/form-data`
+- **Strictly Rejects:** Clothing/garment uploads (`subject === "garment"`), non-jewelry accessories (`watch`, `shoes`, `bag`), loose wrist threads, and clothing `jewelry_type` values (`dress`, `shirt`, `pants`, etc.) with **HTTP 422**.
+
+#### Form Fields
+| Field | Type | Required | Default | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `file` | File | **Yes*** | — | Primary jewelry image (`JPG`, `PNG`, `WEBP`, max `15 MB`) |
+| `files` | File[] | No* | — | Optional additional angles (up to 4 total images combined across `file` + `files`) |
+| `jewelry_type` | string | No | `"auto"` | `"auto"`, `"necklace"`, `"ring"`, `"earrings"`, `"bangles"` (also accepts `"jhumkas"`, `"kada"`, `"pendant"`, `"choker"`, `"bracelet"`, etc.) |
+| `item_count_override` | integer | No | `null` | Optional manual piece count (e.g., `1` for 1 kada, `2` for a pair) |
+| `include_base64` | boolean | No | `false` | If `true`, includes `output_png_base64` data URI in response |
+| `response_format` | string | No | `"json"` | `"json"` (default) or `"image_direct"` (binary PNG stream) |
+| `custom_prompt` | string | No | `null` | Optional prompt override |
+
+> *At least one image must be sent in either `file` or `files`.
+
+#### Success Response (`200 OK`, `response_format="json"`)
+```json
+{
+  "status": "success",
+  "success": true,
+  "job_id": "f6e5d4c3b2",
+  "mode": "jewelry_studio",
+  "total_garments": 1,
+  "processing_time_sec": 14.8,
+  "execution_time_ms": 14810.2,
+  "garments": [
+    {
+      "garment_id": "jewelry_001",
+      "category": "necklace",
+      "title": "22K Antique Gold Temple Necklace",
+      "recognized_label": "22K Antique Gold Temple Necklace",
+      "url": "http://127.0.0.1:8000/api/outputs/f6e5d4c3b2_jewelry_necklace.png",
+      "output_png_url": "http://127.0.0.1:8000/api/outputs/f6e5d4c3b2_jewelry_necklace.png",
+      "resolution": "2048x2048",
+      "stand_type": "beige_velvet_brass_neck_bust",
+      "presentation_mode": "mode_c_display_stand",
+      "detected_item_count": 1,
+      "views_analyzed": 2
+    }
+  ],
+  "diagnostics": {
+    "category": "necklace",
+    "stand_type": "beige_velvet_brass_neck_bust",
+    "views_analyzed": 2
+  }
+}
+```
+
+#### Wrong-Upload Rejection (`422 Unprocessable Entity`)
+If a user goes into the Jewelry feature and uploads a shirt/dress/jeans:
+```json
+{
+  "detail": "Clothing/garment detected. Please upload jewelry photos only to the Jewelry API; use /api/generate-cloth for clothing."
+}
+```
+
+---
+
+## 4. Other Available Endpoints
+
+| Endpoint | Method | Purpose | Key Form Fields |
+| :--- | :--- | :--- | :--- |
+| `/api/qwen-image` | `POST` | Direct **Cloth-only** binary PNG response (`image/png`) | `original_image` (File, max 25 MB), `target_garment`, `prompt`, `steps` (`8`), `guidance_scale` (`1.0`), `seed` |
+| `/api/virtual-tryon` | `POST` | Multi-garment + accessory outfit try-on on user face/avatar | `avatar` (File), `garments`/`tops`/`bottoms`/`outerwears`/`neckwears`/`drapes` (File[]), `accessories` (File[]), `max_combinations` (`1..4`), `occasion`, `photography_style`, `pose_preference`, `quality` |
+| `/api/generate-avatar` | `POST` | Stylized 2D vector profile avatar (`1024x1024`) | `file` (File), `style` (`vector_art` / `digital_illustration` / `anime_portrait`), `halo_color`, `doodle_accent`, `response_format` |
+| `/api/outputs/{filename}` | `GET` | Download generated PNG image | Path param: `filename` |
+| `/api/download-batch-zip/{job_id}` | `GET` | Download all generated PNGs for a `job_id` as `.zip` | Path param: `job_id` |
+
+---
+
+## 5. HTTP Status Codes to Handle in Node.js
+
+| Status | Meaning | Recommended Node.js Handling |
+| :--- | :--- | :--- |
+| `200` | Success | Return `garments` array / image URL to client |
+| `400` | Missing or empty file | Return 400 validation message to frontend |
+| `413` | File exceeds 15 MB limit | Reject file size on client/API |
+| `415` | Unsupported file type (must be JPG/PNG/WEBP) | Reject file format |
+| `422` | Wrong item type (e.g., cloth uploaded to jewelry API or jewelry uploaded to cloth API) or invalid category | Pass `detail` directly to frontend user so they upload in the right feature |
+| `503` | OpenAI Vision or GPU worker unavailable | Retry or show temporary service unavailable |
+| `500` | Unexpected pipeline failure | Log & return generic error |
+
+---
+
+## 6. Node.js Integration Code Examples
+
+### Option A: Native Node.js (Node 18+ / 20+ — Zero Extra Dependencies)
+
+Create a reusable client module `arangtikClient.js`:
+
+```js
+import fs from "node:fs/promises";
+
+const AI_BASE_URL = process.env.ARANGTIK_AI_URL || "http://127.0.0.1:8000";
+
+class ArangtikApiError extends Error {
+  constructor(status, detail) {
+    super(detail || `AI API error (${status})`);
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
+async function postFormData(endpoint, formData, timeoutMs = 120_000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const res = await fetch(`${AI_BASE_URL}${endpoint}`, {
+      method: "POST",
+      body: formData,
+      signal: controller.signal,
+    });
+
+    const contentType = res.headers.get("content-type") || "";
+    const payload = contentType.includes("application/json")
+      ? await res.json()
+      : await res.text();
+
+    if (!res.ok) {
+      const detail = typeof payload === "object" ? payload.detail : payload;
+      throw new ArangtikApiError(res.status, detail);
+    }
+
+    return payload;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Cloth Studio API (POST /api/generate-cloth)
+ * Accepts ONLY clothing/garment images. Rejects jewelry with HTTP 422.
+ */
+export async function processClothImage({
+  buffer,
+  filename = "cloth.jpg",
+  mimeType = "image/jpeg",
+  targetGarment = "all",
+  includeBase64 = false,
+}) {
+  const form = new FormData();
+  form.append("file", new Blob([buffer], { type: mimeType }), filename);
+  form.append("target_garment", targetGarment);
+  form.append("include_base64", String(includeBase64));
+  form.append("response_format", "json");
+
+  return postFormData("/api/generate-cloth", form);
+}
+
+/**
+ * Jewelry Studio API (POST /api/generate-jewelry)
+ * Accepts ONLY jewelry images (1 to 4 angles). Rejects clothing with HTTP 422.
+ */
+export async function processJewelryImages({
+  images, // Array of { buffer, filename, mimeType }
+  jewelryType = "auto",
+  itemCountOverride = null,
+  includeBase64 = false,
+}) {
+  if (!images || images.length === 0) {
+    throw new Error("At least one jewelry image is required.");
+  }
+
+  const form = new FormData();
+  const [primary, ...extraAngles] = images.slice(0, 4);
+
+  form.append(
+    "file",
+    new Blob([primary.buffer], { type: primary.mimeType || "image/jpeg" }),
+    primary.filename || "jewelry_1.jpg"
+  );
+
+  for (const extra of extraAngles) {
+    form.append(
+      "files",
+      new Blob([extra.buffer], { type: extra.mimeType || "image/jpeg" }),
+      extra.filename || "jewelry_angle.jpg"
+    );
+  }
+
+  form.append("jewelry_type", jewelryType);
+  if (itemCountOverride !== null && itemCountOverride !== undefined) {
+    form.append("item_count_override", String(itemCountOverride));
+  }
+  form.append("include_base64", String(includeBase64));
+  form.append("response_format", "json");
+
+  return postFormData("/api/generate-jewelry", form);
+}
+
+/**
+ * Download generated studio PNG from output_png_url into a Buffer (e.g. to save to S3/disk)
+ */
+export async function downloadStudioPng(outputPngUrl) {
+  const res = await fetch(outputPngUrl);
+  if (!res.ok) {
+    throw new Error(`Failed to download studio PNG: HTTP ${res.status}`);
+  }
+  const arrayBuffer = await res.arrayBuffer();
+  return Buffer.from(arrayBuffer);
+}
+
+// --- Example usage ---
+// const clothBuf = await fs.readFile("./shirt.jpg");
+// const clothResult = await processClothImage({ buffer: clothBuf, filename: "shirt.jpg", mimeType: "image/jpeg" });
+// console.log(clothResult.garments[0].output_png_url);
+//
+// const ringBuf = await fs.readFile("./ring.jpg");
+// const jewelryResult = await processJewelryImages({
+//   images: [{ buffer: ringBuf, filename: "ring.jpg", mimeType: "image/jpeg" }],
+//   jewelryType: "ring",
+// });
+// console.log(jewelryResult.garments[0].output_png_url);
+```
+
+---
+
+### Option B: Express.js Backend Router Example (`multer` + `axios`)
+
+Install dependencies:
+```bash
+npm install express multer axios form-data
+```
+
+```js
+import express from "express";
+import multer from "multer";
+import axios from "axios";
+import FormData from "form-data";
+
+const router = express.Router();
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 15 * 1024 * 1024 }, // 15 MB
+});
+
+const AI_BASE_URL = process.env.ARANGTIK_AI_URL || "http://127.0.0.1:8000";
+
+function forwardAxiosError(res, err) {
+  if (err.response) {
+    return res.status(err.response.status).json(err.response.data);
+  }
+  return res.status(503).json({ detail: "AI service unreachable." });
+}
+
+// 1. Express route for Cloth Feature -> calls Python Cloth API
+router.post("/studio/cloth", upload.single("image"), async (req, res) => {
+  if (!req.file) {
+    return res.status(400).json({ detail: "Cloth image is required." });
+  }
+
+  try {
+    const form = new FormData();
+    form.append("file", req.file.buffer, {
+      filename: req.file.originalname,
+      contentType: req.file.mimetype,
+    });
+    form.append("target_garment", req.body.target_garment || "all");
+    form.append("response_format", "json");
+
+    const { data } = await axios.post(`${AI_BASE_URL}/api/generate-cloth`, form, {
+      headers: form.getHeaders(),
+      timeout: 120_000,
+    });
+
+    return res.json(data);
+  } catch (err) {
+    return forwardAxiosError(res, err);
+  }
+});
+
+// 2. Express route for Jewelry Feature -> calls Python Jewelry API
+router.post("/studio/jewelry", upload.array("images", 4), async (req, res) => {
+  const files = req.files || [];
+  if (!files.length) {
+    return res.status(400).json({ detail: "At least one jewelry image is required." });
+  }
+
+  try {
+    const form = new FormData();
+    form.append("file", files[0].buffer, {
+      filename: files[0].originalname,
+      contentType: files[0].mimetype,
+    });
+
+    for (const extra of files.slice(1, 4)) {
+      form.append("files", extra.buffer, {
+        filename: extra.originalname,
+        contentType: extra.mimetype,
+      });
+    }
+
+    form.append("jewelry_type", req.body.jewelry_type || "auto");
+    if (req.body.item_count_override) {
+      form.append("item_count_override", String(req.body.item_count_override));
+    }
+    form.append("response_format", "json");
+
+    const { data } = await axios.post(`${AI_BASE_URL}/api/generate-jewelry`, form, {
+      headers: form.getHeaders(),
+      timeout: 120_000,
+    });
+
+    return res.json(data);
+  } catch (err) {
+    return forwardAxiosError(res, err);
+  }
+});
+
+export default router;
+```
+
+---
+
+## 7. Quick cURL Verification Commands
+
+Test Cloth API:
+```bash
+curl -X POST http://127.0.0.1:8000/api/generate-cloth \
+  -F "file=@shirt.jpg;type=image/jpeg" \
+  -F "target_garment=all"
+```
+
+Test Jewelry API (Single or Multi-Angle):
+```bash
+curl -X POST http://127.0.0.1:8000/api/generate-jewelry \
+  -F "file=@necklace_front.jpg;type=image/jpeg" \
+  -F "files=@necklace_side.jpg;type=image/jpeg" \
+  -F "jewelry_type=necklace"
+```

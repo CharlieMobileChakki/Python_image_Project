@@ -415,18 +415,20 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
         self.assertTrue(
             {
                 "/api/virtual-tryon",
-                "/api/background-removal",
+                "/api/generate-cloth",
+                "/api/generate-jewelry",
                 "/api/qwen-image",
-                "/api/jewelry-studio",
                 "/api/forward-downstream",
                 "/api/outputs/{filename}",
             }.issubset(openapi_paths)
         )
-        self.assertIn("/generate-garment", {getattr(r, "path", None) for r in api_router.routes})
+        self.assertNotIn("/api/background-removal", openapi_paths)
+        self.assertNotIn("/api/jewelry-studio", openapi_paths)
         self.assertIn("/virtual-tryon", {getattr(r, "path", None) for r in virtual_tryon_router.routes})
 
         index_html = (Path(__file__).resolve().parent.parent / "app" / "static" / "index.html").read_text(encoding="utf-8")
-        self.assertIn("/api/background-removal", index_html)
+        self.assertIn("/api/generate-cloth", index_html)
+        self.assertIn("/api/generate-jewelry", index_html)
         self.assertIn("/api/virtual-tryon", index_html)
         self.assertIn("tryonAvatarInput", index_html)
         self.assertIn("tryonGarmentsInput", index_html)

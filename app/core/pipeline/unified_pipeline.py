@@ -692,7 +692,7 @@ def process_garment_pipeline(
     item_count_override: int | None = None,
     force_jewelry: bool = False,
 ) -> dict[str, Any]:
-    """Execute the Direct 1024x1024 Studio Generation Pipeline (Apparel & Jewelry)."""
+    """Execute the Direct 1024x1024 Studio Generation Pipeline (strictly separated Cloth vs Jewelry)."""
     t_start = time.perf_counter()
     job_id = uuid.uuid4().hex[:10]
 
@@ -704,7 +704,20 @@ def process_garment_pipeline(
     if not images_rgb:
         raise ValueError("No valid image data provided to pipeline.")
 
-    if len(images_rgb) > 1 or force_jewelry or is_jewelry_domain(target_garment):
+    target_norm = (target_garment or "all").strip().lower()
+
+    if force_jewelry:
+        apparel_only_targets = {
+            "upper_clothes", "shirt", "tshirt", "t-shirt", "top", "kurta", "kurti",
+            "pants", "jeans", "trousers", "chinos", "shorts", "skirt", "palazzo",
+            "salwar", "churidar", "sharara", "dress", "gown", "saree", "sari",
+            "lehenga", "blouse", "jacket", "blazer", "coat", "hoodie", "tie", "dupatta",
+        }
+        if target_norm in apparel_only_targets:
+            raise ValueError(
+                f"Clothing category '{target_garment}' is not supported on the Jewelry API. "
+                "Please use POST /api/generate-cloth for clothing."
+            )
         return execute_jewelry_studio_pipeline(
             images_rgb=images_rgb,
             job_id=job_id,
@@ -713,6 +726,17 @@ def process_garment_pipeline(
             include_base64=include_base64,
             t_start=t_start,
             item_count_override=item_count_override,
+        )
+
+    if is_jewelry_domain(target_garment):
+        raise ValueError(
+            f"Jewelry category '{target_garment}' is not supported on the Cloth API. "
+            "Please use POST /api/generate-jewelry for jewelry."
+        )
+
+    if len(images_rgb) > 1:
+        raise ValueError(
+            "Cloth pipeline accepts 1 image per request. Multi-angle fusion is reserved for POST /api/generate-jewelry."
         )
 
     primary_image = images_rgb[0]

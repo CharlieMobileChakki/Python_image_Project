@@ -260,7 +260,10 @@ class TestGpuWorkerAndStudioPipeline(unittest.TestCase):
         from app.api.reconstruction import reconstruction_router
         api_paths = {getattr(r, "path", None) for r in api_router.routes}
         recon_paths = {getattr(r, "path", None) for r in reconstruction_router.routes}
-        self.assertTrue({"/background-removal", "/generate-garment", "/jewelry-studio", "/forward-downstream", "/set-gpu-url"}.issubset(api_paths))
+        self.assertTrue({"/generate-cloth", "/generate-jewelry", "/forward-downstream", "/set-gpu-url"}.issubset(api_paths))
+        self.assertNotIn("/background-removal", api_paths)
+        self.assertNotIn("/generate-garment", api_paths)
+        self.assertNotIn("/jewelry-studio", api_paths)
         self.assertIn("/qwen-image", recon_paths)
 
     def test_direct_1024_studio_endpoint_and_ui(self):
@@ -269,17 +272,25 @@ class TestGpuWorkerAndStudioPipeline(unittest.TestCase):
 
         openapi = main_app.openapi()
         paths = openapi["paths"]
-        self.assertIn("/api/background-removal", paths)
+        self.assertIn("/api/generate-cloth", paths)
+        self.assertIn("/api/generate-jewelry", paths)
+        self.assertNotIn("/api/background-removal", paths)
         self.assertNotIn("/api/generate-garment", paths)
+        self.assertNotIn("/api/jewelry-studio", paths)
         self.assertIn("/api/qwen-image", paths)
-        self.assertIn("/api/jewelry-studio", paths)
         self.assertIn("/api/forward-downstream", paths)
 
         ui_html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
-        self.assertIn("/api/background-removal", ui_html)
+        self.assertIn("/api/generate-cloth", ui_html)
+        self.assertIn("/api/generate-jewelry", ui_html)
+        self.assertIn("modeBtnJewelry", ui_html)
+        self.assertIn("jewelryWorkspace", ui_html)
+        self.assertIn("jewelryTypeSelect", ui_html)
         self.assertIn("trackerStep2", ui_html)
         self.assertNotIn("trackerStep3", ui_html)
+        self.assertNotIn("/api/background-removal", ui_html)
         self.assertNotIn("/api/generate-garment", ui_html)
+        self.assertNotIn("/api/jewelry-studio", ui_html)
         self.assertNotIn("checkerboard", ui_html)
 
         style_css = (STATIC_DIR / "style.css").read_text(encoding="utf-8")

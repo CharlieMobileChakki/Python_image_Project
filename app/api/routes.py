@@ -14,6 +14,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from starlette.concurrency import run_in_threadpool
 
+from app.core.flow_b.prompt_generator import is_jewelry_domain
 from app.core.pipeline import OUTPUT_DIR, process_garment_pipeline
 from app.schemas import ProcessGarmentResponse
 
@@ -76,6 +77,7 @@ async def _collect_uploaded_images(
     file: UploadFile | None,
     files: list[UploadFile] | None,
     empty_detail: str,
+    expected: str = "product",
 ) -> tuple[bytes | list[bytes], list[UploadFile]]:
     """Collect and validate up to 4 uploaded images, returning payload bytes and file handles."""
     upload_list: list[UploadFile] = []
@@ -87,8 +89,13 @@ async def _collect_uploaded_images(
         raise HTTPException(status_code=400, detail=empty_detail)
 
     image_bytes_list: list[bytes] = []
-    for f in upload_list[:4]:
-        image_bytes_list.append(await validate_and_read_image(f))
+    try:
+        for f in upload_list[:4]:
+            image_bytes_list.append(await validate_and_read_image(f, expected=expected))
+    except Exception:
+        for f in upload_list:
+            await f.close()
+        raise
 
     payload: bytes | list[bytes] = image_bytes_list[0] if len(image_bytes_list) == 1 else image_bytes_list
     return payload, upload_list
@@ -143,34 +150,47 @@ def _format_garment_items(
     return formatted
 
 
+ALLOWED_JEWELRY_TYPES = {
+    "auto", "all", "jewelry", "jewellery", "necklace", "haar", "choker", "pendant",
+    "mangalsutra", "chain", "ring", "earrings", "earring", "jhumka", "jhumkas",
+    "bangles", "bangle", "kada", "bracelet", "anklet", "payal",
+}
+
+
 @router.post(
-    "/background-removal",
+    "/generate-cloth",
     response_model=ProcessGarmentResponse,
     response_model_exclude_none=True,
-    summary="Direct 1024x1024 Studio Garment & Jewelry Generator API",
-)
-@router.post(
-    "/generate-garment",
-    response_model=ProcessGarmentResponse,
-    response_model_exclude_none=True,
-    summary="Direct 1024x1024 Studio Garment & Jewelry Generator API (Alias)",
-    include_in_schema=False,
+    summary="Direct 1024x1024 Studio Cloth & Garment Generator API",
 )
 async def generate_garment_endpoint(
     request: Request,
-    file: UploadFile = File(None, description="Primary input image (apparel, model-worn, flat-lay, or jewelry)"),
-    files: list[UploadFile] = File(None, description="Optional multi-angle input images (up to 4 photos for jewelry)"),
-    target_garment: str = Form("all", description="Target filter: 'all', 'upper_clothes', 'pants', 'dress', 'saree', 'necklace', 'ring', 'earrings', 'bangles'"),
+    file: UploadFile = File(None, description="Input clothing/garment image (model-worn or flat-lay apparel only)"),
+    target_garment: str = Form("all", description="Target clothing filter: 'all', 'upper_clothes', 'tie', 'pants', 'dress', 'skirt', 'saree', 'lehenga'"),
     include_base64: bool = Form(False, description="Include Base64 data URI in JSON"),
     response_format: str = Form("json", description="'json' (default for API / UI) or 'image_direct' for binary PNG stream"),
     custom_prompt: str | None = Form(None, description="Optional custom prompt override"),
-    item_count_override: int | None = Form(None, description="Optional manual quantity override (e.g. 1 for 1 kada)"),
+    item_count_override: int | None = Form(None, description="Optional manual quantity override"),
 ) -> Any:
-    """Direct AI Studio Product Generation API (`1024x1024` white-background PNG)."""
-    payload_bytes, upload_list = await _collect_uploaded_images(
-        file, files, "No image file provided. Please upload at least one image."
-    )
-    payload_size = sum(len(b) for b in payload_bytes) if isinstance(payload_bytes, list) else len(payload_bytes)
+    """Direct AI Studio Clothing/Garment Generation API (`1024x1024` white-background PNG)."""
+    if is_jewelry_domain(target_garment):
+        if file is not None:
+            await file.close()
+        raise HTTPException(
+            status_code=422,
+            detail="Jewelry categories are not supported on the Cloth API. Please use POST /api/generate-jewelry.",
+        )
+
+    if not file:
+        raise HTTPException(status_code=400, detail="No clothing image provided. Please upload an apparel image.")
+
+    try:
+        payload_bytes = await validate_and_read_image(file, expected="garment")
+    except Exception:
+        await file.close()
+        raise
+
+    payload_size = len(payload_bytes)
     client_host = request.client.host if request.client else "unknown"
     t_req = time.perf_counter()
     logger.info(
@@ -191,6 +211,7 @@ async def generate_garment_endpoint(
                 include_base64=include_base64,
                 custom_prompt=custom_prompt,
                 item_count_override=item_count_override,
+                force_jewelry=False,
             )
     except ValueError as exc:
         logger.warning("Validation error on %s (%s): %s", request.url.path, client_host, exc)
@@ -202,8 +223,7 @@ async def generate_garment_endpoint(
         logger.exception("Unhandled error on %s (%s): %s", request.url.path, client_host, exc)
         raise HTTPException(status_code=500, detail=f"Pipeline processing error: {exc}") from exc
     finally:
-        for f in upload_list:
-            await f.close()
+        await file.close()
 
     logger.info(
         "Completed %s in %.2fs | job_id=%s items=%d",
@@ -255,22 +275,40 @@ async def generate_garment_endpoint(
 
 
 @router.post(
-    "/jewelry-studio",
+    "/generate-jewelry",
     response_model=ProcessGarmentResponse,
     response_model_exclude_none=True,
-    summary="Dedicated 3D Luxury Jewelry Studio (Single or Multi-Angle)",
+    summary="Dedicated 3D Luxury Jewelry Studio API (Single or Multi-Angle)",
 )
 async def jewelry_studio_endpoint(
     request: Request,
-    file: UploadFile = File(None, description="Primary jewelry image"),
+    file: UploadFile = File(None, description="Primary jewelry image (jewelry only)"),
     files: list[UploadFile] = File(None, description="Up to 4 multi-angle views of the jewelry piece"),
     jewelry_type: str = Form("auto", description="Category: 'auto', 'necklace', 'ring', 'earrings', 'bangles'"),
     custom_prompt: str | None = Form(None, description="Optional custom prompt override"),
     include_base64: bool = Form(False, description="Include Base64 data URI in JSON"),
+    response_format: str = Form("json", description="'json' (default) or 'image_direct' for binary PNG stream"),
+    item_count_override: int | None = Form(None, description="Optional manual quantity override (e.g. 1 for 1 kada)"),
 ) -> Any:
-    """Dedicated 3D Luxury Jewelry Studio Endpoint."""
+    """Dedicated 3D Luxury Jewelry Studio Endpoint (strictly rejects clothing/garment uploads)."""
+    jewelry_norm = (jewelry_type or "auto").strip().lower()
+    if jewelry_norm not in ALLOWED_JEWELRY_TYPES:
+        for f in [x for x in ([file] + list(files or [])) if x is not None]:
+            await f.close()
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Invalid jewelry_type '{jewelry_type}'. Allowed values: "
+                "'auto', 'necklace', 'ring', 'earrings', 'bangles'. "
+                "Please use POST /api/generate-cloth for clothing."
+            ),
+        )
+
     payload_bytes, upload_list = await _collect_uploaded_images(
-        file, files, "No jewelry image provided. Please upload at least one image."
+        file,
+        files,
+        "No jewelry image provided. Please upload at least one jewelry image.",
+        expected="jewelry",
     )
 
     try:
@@ -281,6 +319,7 @@ async def jewelry_studio_endpoint(
                 target_garment=jewelry_type,
                 include_base64=include_base64,
                 custom_prompt=custom_prompt,
+                item_count_override=item_count_override,
                 force_jewelry=True,
             )
     except ValueError as exc:
@@ -293,6 +332,28 @@ async def jewelry_studio_endpoint(
         for f in upload_list:
             await f.close()
 
+    accept_hdr = request.headers.get("accept", "").lower()
+    wants_image = (
+        response_format.lower() in ("image_direct", "direct", "image", "stream", "png")
+        or ("image/" in accept_hdr and "application/json" not in accept_hdr)
+    )
+    if wants_image and result.get("garments"):
+        top_item = result["garments"][0]
+        png_path = OUTPUT_DIR / Path(top_item["output_png_url"]).name
+        if png_path.exists():
+            return FileResponse(
+                path=png_path,
+                media_type="image/png",
+                filename=png_path.name,
+                headers={
+                    "X-Flow-Mode": result.get("mode", "jewelry_studio"),
+                    "X-Garment-Category": top_item["category"],
+                    "X-Garment-Label": top_item["recognized_label"],
+                    "X-Execution-Time-Ms": str(result.get("execution_time_ms", 0)),
+                    "X-Canvas-Size": "2048x2048",
+                },
+            )
+
     clean_items = _format_garment_items(
         result, _resolve_base_url(request), include_base64, default_title="Luxury Jewelry Studio"
     )
@@ -303,6 +364,9 @@ async def jewelry_studio_endpoint(
         "total_garments": len(clean_items),
         "garments": clean_items,
         "processing_time_sec": total_time_sec,
+        "execution_time_ms": result.get("execution_time_ms", int(total_time_sec * 1000)),
+        "mode": result.get("mode", "jewelry_studio"),
+        "diagnostics": result.get("diagnostics", {}),
         "job_id": result.get("job_id"),
         "success": True,
     }

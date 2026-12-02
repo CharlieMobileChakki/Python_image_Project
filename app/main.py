@@ -3,12 +3,12 @@
 Provides:
 - Browser Studio UI (served at / and /ui).
 - Production APIs:
-  - POST /api/background-removal (ChatGPT Vision + Remote GPU Qwen-Image-2.1-Turbo -> 1024x1024 Studio PNG; alias: /api/generate-garment)
+  - POST /api/generate-cloth (Clothing-only ChatGPT Vision + Remote GPU Qwen-Image-2.1-Turbo -> 1024x1024 Studio PNG)
+  - POST /api/generate-jewelry (Jewelry-only Multi-angle luxury jewelry generator -> 2048x2048 Display Stand PNG)
   - POST /api/virtual-tryon (ChatGPT Vision Outfit Stylist + Multi-Image Qwen 2.1 Avatar Try-On)
-  - POST /api/qwen-image (Direct single-image Qwen 2.1 PNG endpoint)
-  - POST /api/jewelry-studio (Multi-angle luxury jewelry generator)
+  - POST /api/qwen-image (Direct single-image Clothing Qwen 2.1 PNG endpoint)
   - POST /api/forward-downstream (Forward generated PNGs to external API)
-  - GET /api/outputs/{filename} (Direct 1024x1024 studio PNG retrieval)
+  - GET /api/outputs/{filename} (Direct studio PNG retrieval)
 """
 from __future__ import annotations
 

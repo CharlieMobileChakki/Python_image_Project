@@ -385,7 +385,9 @@ class TestProductionWebUIApiIntegration:
             (OUTPUT_DIR / Path(g["output_png_url"]).name).unlink(missing_ok=True)
         preview_file.unlink(missing_ok=True)
 
-        assert "/api/background-removal" in app.openapi()["paths"]
+        assert "/api/generate-cloth" in app.openapi()["paths"]
+        assert "/api/generate-jewelry" in app.openapi()["paths"]
+        assert "/api/background-removal" not in app.openapi()["paths"]
         html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
         assert "Complete Outfit Preview" in html
         assert "GARMENT NEEDS REVIEW" in html

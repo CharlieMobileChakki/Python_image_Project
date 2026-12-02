@@ -15,6 +15,7 @@ from app.core.flow_b import (
     analyze_garment_and_build_prompts,
     generate_garment_via_gpu,
     is_gpu_worker_configured,
+    is_jewelry_domain,
 )
 from app.core.image_processing.smart_router import (
     ProcessingRoute,
@@ -55,12 +56,18 @@ def _run_qwen_pipeline_sync(
     guidance_scale: float,
     seed: Optional[int],
 ) -> tuple[bytes, dict]:
-    """Execute ChatGPT Vision -> Remote GPU Qwen -> Direct 1024x1024 White-BG PNG."""
+    """Execute ChatGPT Vision -> Remote GPU Qwen -> Direct 1024x1024 White-BG PNG (Cloth/Garment only)."""
     from app.core.image_processing.content_validation import validate_image_subject
+
+    if is_jewelry_domain(target_garment):
+        raise HTTPException(
+            status_code=422,
+            detail="Jewelry categories are not supported on the Cloth API. Please use POST /api/generate-jewelry.",
+        )
 
     validation_buffer = io.BytesIO()
     original_pil.save(validation_buffer, format="PNG")
-    validate_image_subject(validation_buffer.getvalue())
+    validate_image_subject(validation_buffer.getvalue(), expected="garment")
     # Check if image is already an isolated catalogue garment on clean white background (Route A)
     route_info = classify_image_processing_route(original_pil, target_garment=target_garment)
     if route_info.route == ProcessingRoute.ROUTE_A_ISOLATED_CATALOGUE:

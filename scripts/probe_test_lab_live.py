@@ -127,11 +127,11 @@ def main() -> None:
             Path(out_name).write_bytes(er.content)
             print("EXPORT_OK:", ep, len(er.content), "bytes")
 
-        # 7. Probe actual Web UI API endpoint /api/background-removal on real photo input/bvv.jfif (Black Embroidered Suit)
+        # 7. Probe actual Web UI API endpoint /api/generate-cloth on real photo input/bvv.jfif (Black Embroidered Suit)
         bvv_path = Path("input/bvv.jfif")
         if bvv_path.exists():
             api_r = client.post(
-                f"{base}/api/background-removal",
+                f"{base}/api/generate-cloth",
                 files={"file": ("bvv.jfif", bvv_path.read_bytes(), "image/jpeg")},
                 data={"target_garment": "all"},
             )

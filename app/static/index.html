@@ -36,7 +36,10 @@
   <main>
     <div class="workspace-switcher" role="tablist" aria-label="Workspace Mode">
       <button id="modeBtnStudio" class="mode-switch-btn active" onclick="switchWorkspaceMode('studio')">
-        <span>⚡</span> Studio Product Generator
+        <span>⚡</span> Cloth Studio
+      </button>
+      <button id="modeBtnJewelry" class="mode-switch-btn" onclick="switchWorkspaceMode('jewelry')">
+        <span>💍</span> Jewelry Studio
       </button>
       <button id="modeBtnTryon" class="mode-switch-btn" onclick="switchWorkspaceMode('tryon')">
         <span>👗</span> Virtual Try-On &amp; Outfit Stylist
@@ -53,31 +56,27 @@
       <div class="banner-content">
         <div class="banner-icon">⚡</div>
         <div class="banner-details">
-          <h3>Direct 3D Studio Generator (API &amp; Web UI)</h3>
-          <p>Direct Pipeline: ChatGPT Vision ➔ Remote GPU Qwen-Image-2.1-Turbo ➔ 1024×1024 White-BG PNG (Ready for API Forward)</p>
+          <h3>Direct 3D Cloth Studio (API &amp; Web UI)</h3>
+          <p>Clothing-Only Pipeline (POST /api/generate-cloth): ChatGPT Vision ➔ Remote GPU Qwen-Image-2.1-Turbo ➔ 1024×1024 White-BG PNG</p>
         </div>
       </div>
       <div class="banner-tags">
         <span id="bannerGpuPill" class="mode-pill flow-b">Connecting GPU...</span>
-        <span class="mode-pill flow-a">1024×1024 Studio PNG</span>
+        <span class="mode-pill flow-a">1024×1024 Cloth PNG</span>
       </div>
     </div>
 
     <div class="control-bar">
       <div class="control-group">
         <div class="setting-item">
-          <label for="targetGarmentSelect">Category:</label>
+          <label for="targetGarmentSelect">Clothing Category:</label>
           <select id="targetGarmentSelect" class="studio-select">
-            <option value="all">⚡ Auto-Detect (Apparel / Jewelry)</option>
+            <option value="all">⚡ Auto-Detect Clothing</option>
             <option value="upper_clothes">👕 Upper Clothes (Shirt / T-Shirt / Kurta)</option>
             <option value="tie">👔 Necktie / Bowtie (Studio Tie)</option>
             <option value="pants">👖 Bottoms (Jeans / Pants / Trousers)</option>
             <option value="dress">👗 Dress / Full Kurta Set / Gown</option>
             <option value="saree">🥻 Saree / Lehenga Ensemble</option>
-            <option value="necklace">📿 Jewelry: Necklace / Haar (Neck Bust Stand)</option>
-            <option value="ring">💍 Jewelry: Ring / Angoothi (3D Display Block)</option>
-            <option value="earrings">✨ Jewelry: Earrings / Jhumkas (T-Bar Stand)</option>
-            <option value="bangles">💫 Jewelry: Bangles / Kada (Cylindrical Bar)</option>
           </select>
         </div>
 
@@ -91,11 +90,6 @@
             <option value="4">4 Pieces</option>
           </select>
         </div>
-
-        <label class="toggle-switch" title="Combine up to 4 photos of the same jewelry item (top, sides, angle) into 1 master 3D studio photo">
-          <input type="checkbox" id="multiAngleToggle" />
-          <span style="color: #F59E0B; font-weight: 600;">💍 Multi-Angle Fusion (Up to 4 Photos)</span>
-        </label>
       </div>
 
       <div class="control-group">
@@ -227,6 +221,163 @@
         </div>
       </div>
     </div>
+    </div>
+
+    <div id="jewelryWorkspace" style="display: none;">
+      <div class="unified-studio-banner">
+        <div class="banner-content">
+          <div class="banner-icon">💍</div>
+          <div class="banner-details">
+            <h3>Dedicated 3D Luxury Jewelry Studio (API &amp; Web UI)</h3>
+            <p>Jewelry-Only Pipeline (POST /api/generate-jewelry): ChatGPT Vision Gemologist ➔ Remote GPU Qwen-Image-2.1-Turbo ➔ 2048×2048 Display Stand PNG</p>
+          </div>
+        </div>
+        <div class="banner-tags">
+          <span class="mode-pill flow-b">Jewelry API Only</span>
+          <span class="mode-pill flow-a">2048×2048 Display Stand PNG</span>
+        </div>
+      </div>
+
+      <div class="control-bar">
+        <div class="control-group">
+          <div class="setting-item">
+            <label for="jewelryTypeSelect">Jewelry Type:</label>
+            <select id="jewelryTypeSelect" class="studio-select">
+              <option value="auto">💎 Auto-Detect Jewelry</option>
+              <option value="necklace">📿 Necklace / Haar (Neck Bust Stand)</option>
+              <option value="ring">💍 Ring / Angoothi (3D Display Block)</option>
+              <option value="earrings">✨ Earrings / Jhumkas (T-Bar Stand)</option>
+              <option value="bangles">💫 Bangles / Kada (Cylindrical Bar)</option>
+            </select>
+          </div>
+
+          <div class="setting-item">
+            <label for="jewelryCountOverride">Quantity:</label>
+            <select id="jewelryCountOverride" class="studio-select" style="min-width: 95px;">
+              <option value="auto" selected>Auto</option>
+              <option value="1">1 Piece</option>
+              <option value="2">2 Pieces</option>
+              <option value="3">3 Pieces</option>
+              <option value="4">4 Pieces</option>
+            </select>
+          </div>
+
+          <label class="toggle-switch" title="Combine up to 4 photos of the same jewelry item (top, sides, angle) into 1 master 3D studio photo">
+            <input type="checkbox" id="jewelryMultiAngleToggle" />
+            <span style="color: #F59E0B; font-weight: 600;">💍 Multi-Angle Fusion (Up to 4 Photos)</span>
+          </label>
+        </div>
+
+        <div class="control-group">
+          <input type="file" id="jewelryFileInput" multiple accept="image/jpeg,image/png,image/webp" style="display: none;" onchange="handleJewelryFileSelect(event)" />
+          <button class="btn-secondary" onclick="document.getElementById('jewelryFileInput').click()">
+            <span>➕</span> Add Jewelry
+          </button>
+          <button id="jewelryProcessCurrentBtn" class="btn-primary" onclick="processCurrentJewelry()" disabled>
+            <span>💍</span> Generate Jewelry Image
+          </button>
+          <button id="jewelryProcessAllBtn" class="btn-secondary" onclick="processAllJewelry()" disabled>
+            <span>▶</span> Process All (<span id="jewelryBatchCountNum">0</span>)
+          </button>
+          <button id="jewelryDownloadAllBtn" class="btn-secondary" onclick="downloadAllJewelry()" disabled>
+            <span>⬇</span> Download Jewelry PNGs
+          </button>
+          <button class="btn-secondary" style="color: var(--text-muted);" onclick="clearAllJewelryQueue()">
+            Clear
+          </button>
+        </div>
+      </div>
+
+      <div class="studio-grid">
+        <div class="studio-panel">
+          <div class="panel-header">
+            <h3>Jewelry Queue (<span id="jewelryQueueBadgeCount">0</span>)</h3>
+            <span style="font-size: 11px; color: var(--text-muted);">Select to inspect</span>
+          </div>
+          <div class="queue-list" id="jewelryQueueList">
+            <div class="dropzone" id="jewelryEmptyDropzone" onclick="document.getElementById('jewelryFileInput').click()">
+              <div class="icon-upload">💍</div>
+              <strong style="font-size: 13px;">Drop Jewelry Photos Here</strong>
+              <p style="font-size: 11px; color: var(--text-secondary);">Necklaces, Rings, Earrings, Bangles (JPG, PNG, WEBP)</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="studio-panel">
+          <div class="panel-header">
+            <h3>Input Jewelry Photo</h3>
+            <span id="jewelrySelectedMeta" style="font-size: 11px; color: var(--text-secondary);">No image selected</span>
+          </div>
+          <div class="panel-body">
+            <div class="image-viewport" id="jewelryInputViewport">
+              <div id="jewelryNoSelectionPlaceholder" style="text-align: center; color: var(--text-muted);">
+                <div style="font-size: 36px; margin-bottom: 8px; opacity: 0.4;">💎</div>
+                <p style="font-size: 13px;">Select or drop a jewelry photo in the queue.</p>
+              </div>
+              <img id="jewelrySelectedInputPreview" class="viewport-img" style="display: none;" alt="Selected Jewelry" />
+
+              <div id="jewelryScanOverlay" class="scan-overlay">
+                <div class="hud-corner tl"></div>
+                <div class="hud-corner tr"></div>
+                <div class="hud-corner bl"></div>
+                <div class="hud-corner br"></div>
+                <div class="hud-badge">✦ GEMOLOGIST AI ANALYZING METAL &amp; STONES...</div>
+                <div class="scan-beam">
+                  <div class="scan-line"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="studio-panel">
+          <div class="panel-header">
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <h3>Jewelry Studio Output</h3>
+              <span class="status-badge done" style="font-size: 10px;">2048×2048 Stand</span>
+            </div>
+
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <div class="view-tabs" id="jewelryViewModeTabs">
+                <button class="view-tab jewelry-view-tab active" data-view="studio" onclick="switchJewelryOutputView('studio')">✦ Studio View</button>
+                <button class="view-tab jewelry-view-tab" data-view="compare" onclick="switchJewelryOutputView('compare')">↔ Compare</button>
+              </div>
+              <button id="jewelryDownloadCurrentBtn" class="btn-primary" style="padding: 4px 10px; font-size: 11px; display: none;" onclick="downloadActiveJewelry()">
+                ⬇ Download PNG
+              </button>
+            </div>
+          </div>
+
+          <div class="panel-body studio-output-bg" id="jewelryOutputPanelBody">
+            <div id="jewelryOutputPlaceholder" style="text-align: center; color: var(--text-muted);">
+              <div style="font-size: 36px; margin-bottom: 8px; opacity: 0.4;">✨</div>
+              <p style="font-size: 13px; font-weight: 500;">Generated 2048×2048 luxury stand image will appear here.</p>
+              <p style="font-size: 11px; color: var(--text-dim); margin-top: 4px;">Click "Generate Jewelry Image" to start.</p>
+            </div>
+
+            <div id="jewelryActiveResultContainer" style="display: none; width: 100%; height: 100%; flex-direction: column; align-items: center; justify-content: center;">
+              <img id="jewelryActiveOutputPreview" class="viewport-img" alt="2048x2048 Jewelry Output" />
+
+              <div id="jewelryCompareContainer" class="compare-container" style="display: none;">
+                <img id="jewelryCompareBeforeImg" class="compare-img" alt="Before Original" />
+                <div id="jewelryCompareOverlay" class="compare-overlay">
+                  <img id="jewelryCompareAfterImg" class="compare-img" alt="After Jewelry Studio" />
+                </div>
+                <div id="jewelryCompareHandle" class="compare-handle">⟨ ⟩</div>
+              </div>
+
+              <div class="telemetry-row" id="jewelryTelemetryRow"></div>
+            </div>
+
+            <div id="jewelryProgressContainer" class="progress-card" style="display: none;">
+              <div class="pulse-spinner"></div>
+              <h4 style="font-size: 14px; font-weight: 700; color: var(--text-primary);">Generating 2048×2048 Luxury Jewelry Studio...</h4>
+              <p id="jewelryProgressSubtitle" style="font-size: 12px; color: var(--text-secondary); margin-top: 4px;">Analyzing jewelry &amp; mounting on studio stand</p>
+              <span id="jewelryElapsedTimer" style="display: inline-block; margin-top: 12px; font-size: 11px; font-family: monospace; color: var(--accent-primary);">Time: 0.0s</span>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
 
     <div id="tryonWorkspace" style="display: none;">
@@ -890,13 +1041,6 @@
       const formData = new FormData();
       formData.append('file', item.file);
 
-      const multiAngleActive = document.getElementById('multiAngleToggle')?.checked;
-      if (multiAngleActive && fileQueue.length > 1) {
-        fileQueue.slice(0, 4).forEach(it => {
-          formData.append('files', it.file);
-        });
-      }
-
       const selectedCat = document.getElementById('targetGarmentSelect').value;
       const countVal = document.getElementById('itemCountOverride')?.value;
       formData.append('target_garment', selectedCat);
@@ -905,7 +1049,7 @@
       }
       formData.append('response_format', 'json');
 
-      const res = await fetch('/api/background-removal', {
+      const res = await fetch('/api/generate-cloth', {
         method: 'POST',
         body: formData,
       });
@@ -1328,14 +1472,357 @@
 
     function switchWorkspaceMode(mode) {
       const isStudio = mode === 'studio';
+      const isJewelry = mode === 'jewelry';
       const isTryon = mode === 'tryon';
       const isAvatar = mode === 'avatar';
       document.getElementById('studioWorkspace').style.display = isStudio ? 'block' : 'none';
+      document.getElementById('jewelryWorkspace').style.display = isJewelry ? 'block' : 'none';
       document.getElementById('tryonWorkspace').style.display = isTryon ? 'block' : 'none';
       document.getElementById('avatarWorkspace').style.display = isAvatar ? 'block' : 'none';
       document.getElementById('modeBtnStudio').classList.toggle('active', isStudio);
+      document.getElementById('modeBtnJewelry').classList.toggle('active', isJewelry);
       document.getElementById('modeBtnTryon').classList.toggle('active', isTryon);
       document.getElementById('modeBtnAvatar').classList.toggle('active', isAvatar);
+    }
+
+    // =========================================================================
+    // Jewelry Studio State & Event Handlers (POST /api/generate-jewelry)
+    // =========================================================================
+    let jewelryQueue = [];
+    let jewelrySelectedIndex = -1;
+    let jewelryOutputView = 'studio';
+    let jewelryProcessing = false;
+    let jewelryTimerId = null;
+
+    function handleJewelryFileSelect(e) {
+      const files = Array.from(e.target.files || []);
+      if (!files.length) return;
+      addJewelryFilesToQueue(files);
+      e.target.value = '';
+    }
+
+    function addJewelryFilesToQueue(files) {
+      const allowed = ['image/jpeg', 'image/png', 'image/webp'];
+      let added = 0;
+      files.forEach(file => {
+        if (!allowed.includes(file.type)) return;
+        jewelryQueue.push({
+          id: Math.random().toString(36).substring(2, 9),
+          file,
+          objectUrl: URL.createObjectURL(file),
+          status: 'pending',
+          result: null,
+          errorMsg: null,
+        });
+        added++;
+      });
+      if (added > 0 && jewelrySelectedIndex === -1) {
+        jewelrySelectedIndex = jewelryQueue.length - added;
+      }
+      renderJewelryQueue();
+      updateJewelryToolbar();
+      if (jewelrySelectedIndex >= 0) displaySelectedJewelry(jewelrySelectedIndex);
+    }
+
+    const jewelryQueueListEl = document.getElementById('jewelryQueueList');
+    if (jewelryQueueListEl) {
+      jewelryQueueListEl.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+      jewelryQueueListEl.addEventListener('drop', (e) => {
+        e.preventDefault();
+        if (e.dataTransfer.files.length) addJewelryFilesToQueue(Array.from(e.dataTransfer.files));
+      });
+    }
+
+    function renderJewelryQueue() {
+      const listEl = document.getElementById('jewelryQueueList');
+      document.getElementById('jewelryQueueBadgeCount').textContent = jewelryQueue.length;
+      document.getElementById('jewelryBatchCountNum').textContent = jewelryQueue.length;
+      if (jewelryQueue.length === 0) {
+        listEl.innerHTML = `
+          <div class="dropzone" id="jewelryEmptyDropzone" onclick="document.getElementById('jewelryFileInput').click()">
+            <div class="icon-upload">💍</div>
+            <strong style="font-size: 13px;">Drop Jewelry Photos Here</strong>
+            <p style="font-size: 11px; color: var(--text-secondary);">Necklaces, Rings, Earrings, Bangles (JPG, PNG, WEBP)</p>
+          </div>
+        `;
+        return;
+      }
+      listEl.innerHTML = jewelryQueue.map((item, idx) => {
+        const isActive = idx === jewelrySelectedIndex ? 'active' : '';
+        const sizeMB = (item.file.size / (1024 * 1024)).toFixed(1);
+        const statusBadge = item.status === 'done'
+          ? '<span class="status-badge done">ready</span>'
+          : `<span class="status-badge ${item.status}">${item.status}</span>`;
+        return `
+          <div class="queue-item ${isActive}" onclick="selectJewelryIndex(${idx})">
+            <img class="queue-thumb" src="${item.objectUrl}" alt="thumb" />
+            <div class="queue-info">
+              <div class="queue-name" title="${escapeHtml(item.file.name)}">${escapeHtml(item.file.name)}</div>
+              <div class="queue-meta"><span>${sizeMB} MB</span>${statusBadge}</div>
+            </div>
+            <button class="queue-remove-btn" onclick="removeJewelryIndex(event, ${idx})" title="Remove">&times;</button>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function selectJewelryIndex(idx) {
+      if (idx < 0 || idx >= jewelryQueue.length) return;
+      jewelrySelectedIndex = idx;
+      renderJewelryQueue();
+      displaySelectedJewelry(idx);
+    }
+
+    function removeJewelryIndex(e, idx) {
+      e.stopPropagation();
+      if (jewelryProcessing) return;
+      const removed = jewelryQueue.splice(idx, 1)[0];
+      if (removed && removed.objectUrl) URL.revokeObjectURL(removed.objectUrl);
+      if (jewelrySelectedIndex === idx) {
+        jewelrySelectedIndex = jewelryQueue.length > 0 ? Math.min(idx, jewelryQueue.length - 1) : -1;
+      } else if (jewelrySelectedIndex > idx) {
+        jewelrySelectedIndex--;
+      }
+      renderJewelryQueue();
+      updateJewelryToolbar();
+      if (jewelrySelectedIndex >= 0) displaySelectedJewelry(jewelrySelectedIndex);
+      else resetJewelryViewports();
+    }
+
+    function clearAllJewelryQueue() {
+      if (jewelryProcessing) return;
+      jewelryQueue.forEach(item => { if (item.objectUrl) URL.revokeObjectURL(item.objectUrl); });
+      jewelryQueue = [];
+      jewelrySelectedIndex = -1;
+      renderJewelryQueue();
+      updateJewelryToolbar();
+      resetJewelryViewports();
+    }
+
+    function updateJewelryToolbar() {
+      const count = jewelryQueue.length;
+      const completed = jewelryQueue.filter(i => i.status === 'done').length;
+      document.getElementById('jewelryProcessCurrentBtn').disabled = jewelrySelectedIndex < 0 || jewelryProcessing;
+      document.getElementById('jewelryProcessAllBtn').disabled = count === 0 || jewelryProcessing || completed === count;
+      document.getElementById('jewelryDownloadAllBtn').disabled = completed === 0;
+    }
+
+    function displaySelectedJewelry(idx) {
+      const item = jewelryQueue[idx];
+      if (!item) return;
+      document.getElementById('jewelryNoSelectionPlaceholder').style.display = 'none';
+      const inputImg = document.getElementById('jewelrySelectedInputPreview');
+      inputImg.src = item.objectUrl;
+      inputImg.style.display = 'block';
+      document.getElementById('jewelrySelectedMeta').textContent = `${item.file.name} (${(item.file.size / (1024 * 1024)).toFixed(2)} MB)`;
+      if (item.status === 'done' && item.result) renderJewelryOutputResult(item.result);
+      else if (item.status === 'error') showJewelryErrorState(item.errorMsg);
+      else showJewelryEmptyState();
+      updateJewelryToolbar();
+    }
+
+    function resetJewelryViewports() {
+      document.getElementById('jewelryNoSelectionPlaceholder').style.display = 'block';
+      document.getElementById('jewelrySelectedInputPreview').style.display = 'none';
+      document.getElementById('jewelrySelectedMeta').textContent = 'No image selected';
+      document.getElementById('jewelryScanOverlay').classList.remove('active');
+      showJewelryEmptyState();
+    }
+
+    function showJewelryEmptyState() {
+      document.getElementById('jewelryOutputPlaceholder').innerHTML = `
+        <div style="font-size: 36px; margin-bottom: 8px; opacity: 0.4;">✨</div>
+        <p style="font-size: 13px; font-weight: 500;">Generated 2048×2048 luxury stand image will appear here.</p>
+        <p style="font-size: 11px; color: var(--text-dim); margin-top: 4px;">Click "Generate Jewelry Image" to start.</p>
+      `;
+      document.getElementById('jewelryOutputPlaceholder').style.display = 'block';
+      document.getElementById('jewelryActiveResultContainer').style.display = 'none';
+      document.getElementById('jewelryProgressContainer').style.display = 'none';
+      document.getElementById('jewelryDownloadCurrentBtn').style.display = 'none';
+    }
+
+    function showJewelryErrorState(msg) {
+      document.getElementById('jewelryOutputPlaceholder').innerHTML = `
+        <div style="font-size: 36px; margin-bottom: 8px; color: var(--status-offline);">⚠️</div>
+        <p style="font-size: 13px; color: var(--status-offline); font-weight: 600;">Jewelry Validation / Generation Failed</p>
+        <p style="font-size: 11px; color: var(--text-secondary); margin-top: 4px;">${escapeHtml(msg || 'Unknown error')}</p>
+      `;
+      document.getElementById('jewelryOutputPlaceholder').style.display = 'block';
+      document.getElementById('jewelryActiveResultContainer').style.display = 'none';
+      document.getElementById('jewelryProgressContainer').style.display = 'none';
+      document.getElementById('jewelryDownloadCurrentBtn').style.display = 'none';
+    }
+
+    function startJewelryScanning() {
+      document.getElementById('jewelryScanOverlay').classList.add('active');
+      document.getElementById('jewelryOutputPlaceholder').style.display = 'none';
+      document.getElementById('jewelryActiveResultContainer').style.display = 'none';
+      document.getElementById('jewelryProgressContainer').style.display = 'block';
+      document.getElementById('jewelryDownloadCurrentBtn').style.display = 'none';
+      const t0 = Date.now();
+      if (jewelryTimerId) clearInterval(jewelryTimerId);
+      jewelryTimerId = setInterval(() => {
+        const sec = ((Date.now() - t0) / 1000).toFixed(1);
+        document.getElementById('jewelryElapsedTimer').textContent = `Time: ${sec}s`;
+      }, 100);
+    }
+
+    function stopJewelryScanning() {
+      document.getElementById('jewelryScanOverlay').classList.remove('active');
+      document.getElementById('jewelryProgressContainer').style.display = 'none';
+      if (jewelryTimerId) clearInterval(jewelryTimerId);
+      jewelryTimerId = null;
+    }
+
+    async function processJewelryItem(item) {
+      const fd = new FormData();
+      fd.append('file', item.file);
+      const multiAngle = document.getElementById('jewelryMultiAngleToggle')?.checked;
+      if (multiAngle && jewelryQueue.length > 1) {
+        jewelryQueue.slice(0, 4).forEach(it => {
+          if (it !== item) fd.append('files', it.file);
+        });
+      }
+      fd.append('jewelry_type', document.getElementById('jewelryTypeSelect').value);
+      const countVal = document.getElementById('jewelryCountOverride')?.value;
+      if (countVal && countVal !== 'auto') {
+        fd.append('item_count_override', parseInt(countVal, 10));
+      }
+      fd.append('response_format', 'json');
+
+      const res = await fetch('/api/generate-jewelry', { method: 'POST', body: fd });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }));
+        throw new Error(err.detail || 'Jewelry inference error');
+      }
+      return await res.json();
+    }
+
+    async function processCurrentJewelry() {
+      if (jewelrySelectedIndex < 0 || jewelryProcessing) return;
+      const item = jewelryQueue[jewelrySelectedIndex];
+      if (!item) return;
+      jewelryProcessing = true;
+      item.status = 'processing';
+      renderJewelryQueue();
+      updateJewelryToolbar();
+      startJewelryScanning();
+      try {
+        const result = await processJewelryItem(item);
+        item.result = result;
+        item.status = 'done';
+        stopJewelryScanning();
+        renderJewelryOutputResult(result);
+      } catch (err) {
+        item.status = 'error';
+        item.errorMsg = err.message;
+        stopJewelryScanning();
+        showJewelryErrorState(err.message);
+      } finally {
+        jewelryProcessing = false;
+        renderJewelryQueue();
+        updateJewelryToolbar();
+      }
+    }
+
+    async function processAllJewelry() {
+      if (!jewelryQueue.length || jewelryProcessing) return;
+      const pending = jewelryQueue.map((it, idx) => (it.status !== 'done' ? idx : -1)).filter(i => i >= 0);
+      if (!pending.length) return;
+      jewelryProcessing = true;
+      updateJewelryToolbar();
+      for (const i of pending) {
+        const item = jewelryQueue[i];
+        item.status = 'processing';
+        selectJewelryIndex(i);
+        startJewelryScanning();
+        try {
+          const result = await processJewelryItem(item);
+          item.result = result;
+          item.status = 'done';
+          stopJewelryScanning();
+          renderJewelryOutputResult(result);
+        } catch (err) {
+          item.status = 'error';
+          item.errorMsg = err.message;
+          stopJewelryScanning();
+          showJewelryErrorState(err.message);
+        }
+        renderJewelryQueue();
+      }
+      jewelryProcessing = false;
+      updateJewelryToolbar();
+    }
+
+    function renderJewelryOutputResult(result) {
+      document.getElementById('jewelryOutputPlaceholder').style.display = 'none';
+      document.getElementById('jewelryProgressContainer').style.display = 'none';
+      document.getElementById('jewelryActiveResultContainer').style.display = 'flex';
+      document.getElementById('jewelryDownloadCurrentBtn').style.display = 'inline-flex';
+      const items = result.garments || [];
+      if (!items.length) return;
+      const active = items[0];
+      document.getElementById('jewelryActiveOutputPreview').src = active.output_png_url;
+      const cur = jewelryQueue[jewelrySelectedIndex];
+      if (cur) {
+        document.getElementById('jewelryCompareBeforeImg').src = cur.objectUrl;
+        document.getElementById('jewelryCompareAfterImg').src = active.output_png_url;
+      }
+      const elapsedSec = ((result.execution_time_ms || (result.processing_time_sec ? result.processing_time_sec * 1000 : 0)) / 1000).toFixed(1);
+      document.getElementById('jewelryTelemetryRow').innerHTML = `
+        <div class="telemetry-badge">Type: <strong>${escapeHtml(active.recognized_label || active.category)}</strong></div>
+        ${active.stand_type ? `<div class="telemetry-badge">Stand: <strong>${escapeHtml(active.stand_type)}</strong></div>` : ''}
+        ${active.views_analyzed > 1 ? `<div class="telemetry-badge" style="color: #F59E0B;">Angles Fused: <strong>${active.views_analyzed} views</strong></div>` : ''}
+        <div class="telemetry-badge">Canvas: <strong>${escapeHtml(active.resolution || '2048x2048')} PNG</strong></div>
+        <div class="telemetry-badge">Time: <strong>${elapsedSec}s</strong></div>
+      `;
+      switchJewelryOutputView(jewelryOutputView);
+    }
+
+    function switchJewelryOutputView(view) {
+      jewelryOutputView = view;
+      document.querySelectorAll('.jewelry-view-tab').forEach(b => {
+        b.classList.toggle('active', b.dataset.view === view);
+      });
+      const img = document.getElementById('jewelryActiveOutputPreview');
+      const cmp = document.getElementById('jewelryCompareContainer');
+      if (view === 'compare') {
+        img.style.display = 'none';
+        cmp.style.display = 'block';
+        bindCompareSlider('jewelryCompareContainer', 'jewelryCompareOverlay', 'jewelryCompareHandle');
+      } else {
+        img.style.display = 'block';
+        cmp.style.display = 'none';
+      }
+    }
+
+    function downloadActiveJewelry() {
+      const item = jewelryQueue[jewelrySelectedIndex];
+      if (!item || !item.result || !item.result.garments || !item.result.garments.length) return;
+      const g = item.result.garments[0];
+      const baseName = item.file.name.replace(/\.[^/.]+$/, '');
+      const a = document.createElement('a');
+      a.href = g.output_png_url;
+      a.download = `${baseName}_${g.category}_${g.resolution || '2048x2048'}.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+
+    async function downloadAllJewelry() {
+      const done = jewelryQueue.filter(i => i.status === 'done' && i.result && i.result.garments);
+      for (const item of done) {
+        const baseName = item.file.name.replace(/\.[^/.]+$/, '');
+        item.result.garments.forEach(g => {
+          const a = document.createElement('a');
+          a.href = g.output_png_url;
+          a.download = `${baseName}_${g.category}_${g.resolution || '2048x2048'}.png`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        });
+        await new Promise(r => setTimeout(r, 200));
+      }
     }
 
     function updateTryonButtons() {

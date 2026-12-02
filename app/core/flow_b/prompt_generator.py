@@ -2230,6 +2230,7 @@ def analyze_garment_and_build_prompts(
     image_rgb: Image.Image,
     target_garment: str = "all",
     custom_prompt: str | None = None,
+    allow_jewelry: bool = False,
 ) -> list[dict[str, str]]:
     """Analyze a model-worn photo using ChatGPT Vision and build Qwen generation prompts.
 
@@ -2237,10 +2238,16 @@ def analyze_garment_and_build_prompts(
         image_rgb: Original model-worn PIL RGB image.
         target_garment: Optional category filter ('all', 'upper_clothes', 'pants', 'dress', 'skirt', 'saree', 'lehenga').
         custom_prompt: Optional caller-supplied prompt override.
+        allow_jewelry: Whether jewelry items are permitted in this prompt builder (default False for Cloth API).
 
     Returns:
         List of garment prompt dicts: [{category, recognized_label, garment_description, prompt, prompt_source}].
     """
+    if not allow_jewelry and is_jewelry_domain(target_garment):
+        raise ValueError(
+            "Jewelry categories are not supported on the Cloth API. Please use POST /api/generate-jewelry."
+        )
+
     if custom_prompt and custom_prompt.strip():
         cat = target_garment if target_garment and target_garment != "all" else "dress"
         return [
@@ -2318,11 +2325,15 @@ def analyze_garment_and_build_prompts(
             "       * Entry 3 (if visibly worn): Dupatta / Scarf (category 'dupatta'), box_2d tightly around the draped dupatta fabric [e.g. ymin=150..200, ymax=850..950]! "
             "   STRICTLY IGNORE and DO NOT extract any casual/incidental jewelry (such as small rings on fingers, ear studs, thin bracelets, wrist threads) worn by the model. "
             "   Allowed categories: 'dress', 'upper_clothes', 'pants', 'saree', 'lehenga', 'skirt', 'tie', 'dupatta'. "
-            "2. STANDALONE JEWELRY SHOWCASE: ONLY if the photo is a dedicated macro jewelry showcase (NOT a casual accessory on a clothed person): "
-            "   - If a dedicated jewelry set (e.g. Necklace AND matching Earrings on display): return multiple entries (necklace, earrings, ring). "
-            "   - If single jewelry item: categorize strictly as 'necklace', 'earrings', 'ring', or 'bangles' with high-precision gemologist deconstruction. "
-            "   - Enforce >= 85% prominence: only extract jewelry if it is the primary hero subject with >= 85% visual clarity and prominence. "
-            "3. If the photo contains APPAREL: Categorize as 'upper_clothes', 'pants', 'dress', 'skirt', 'saree', 'lehenga', or 'tie' with full textile weave, dye darkness, and pose straightening. "
+            + (
+                "2. STANDALONE JEWELRY SHOWCASE: ONLY if the photo is a dedicated macro jewelry showcase (NOT a casual accessory on a clothed person): "
+                "   - If a dedicated jewelry set (e.g. Necklace AND matching Earrings on display): return multiple entries (necklace, earrings, ring). "
+                "   - If single jewelry item: categorize strictly as 'necklace', 'earrings', 'ring', or 'bangles' with high-precision gemologist deconstruction. "
+                "   - Enforce >= 85% prominence: only extract jewelry if it is the primary hero subject with >= 85% visual clarity and prominence. "
+                if allow_jewelry
+                else "2. STRICT APPAREL-ONLY RULE: This pipeline is strictly for CLOTHING / APPAREL ONLY. Do NOT extract jewelry items as standalone products. "
+            )
+            + "3. If the photo contains APPAREL: Categorize as 'upper_clothes', 'pants', 'dress', 'skirt', 'saree', 'lehenga', or 'tie' with full textile weave, dye darkness, and pose straightening. "
             "   CRITICAL PULLOVER vs SHIRT & COLOR LOCK: If it is a T-shirt, athletic jersey, or polo, classify it strictly as a PULLOVER with a solid seamless front panel (ZERO buttons down torso). Inspect both sides of the chest for any authentic brand logos, crests, or emblems and describe all of them without omitting any. "
             "   CRITICAL DE-FOLDING & SPOTLESS FABRIC: If the garment is folded diagonally or crumpled on a bed/floor, command full de-folding into a complete symmetrical 3D garment with pristine unsmudged sleeves. "
             "4. Surface Rejection: If placed on a bedsheet, blanket, table, or floor, the surface is 100% BACKGROUND."
@@ -2475,6 +2486,11 @@ def analyze_garment_and_build_prompts(
                 "masculine boxy cut, added logos, distorted patterns, human skin, human face, mannequin body"
             )
 
+            # Strictly exclude jewelry when running in Cloth-only mode
+            if not allow_jewelry and (cat in JEWELRY_CATS or is_jewelry_domain(cat)):
+                logger.info("Filtered out jewelry item '%s' (category=%s) in cloth-only pipeline.", label, cat)
+                continue
+
             # Incidental jewelry filter: when apparel is present, drop minor/incidental jewelry (<85% prominence)
             if cat in JEWELRY_CATS and has_apparel and target_norm not in JEWELRY_CATS:
                 prominence = int(item.get("prominence_score") or item.get("clarity_percentage") or 0)
@@ -2608,8 +2624,20 @@ def analyze_garment_and_build_prompts(
             )
 
         if not results and items:
+            if not allow_jewelry and all(
+                str(it.get("category", "")).strip().lower() in JEWELRY_CATS
+                or is_jewelry_domain(it.get("category"))
+                for it in items
+            ):
+                raise ValueError(
+                    "Jewelry detected in Cloth pipeline. Please use POST /api/generate-jewelry for jewelry."
+                )
             first = items[0]
             cat = str(first.get("category", "dress")).strip().lower()
+            if not allow_jewelry and (cat in JEWELRY_CATS or is_jewelry_domain(cat)):
+                raise ValueError(
+                    "Jewelry detected in Cloth pipeline. Please use POST /api/generate-jewelry for jewelry."
+                )
             label = str(first.get("recognized_label", "Studio Garment")).strip()
             desc = str(first.get("garment_description", "the primary garment")).strip()
             metal = str(first.get("metal_type", "")).strip() or None
@@ -2648,6 +2676,8 @@ def analyze_garment_and_build_prompts(
 
         return results or _fallback_garment_plan(target_garment)
 
+    except ValueError:
+        raise
     except Exception as exc:
         logger.warning("ChatGPT Vision prompt generation failed (%s); using fallback prompt.", exc)
         return _fallback_garment_plan(target_garment)
