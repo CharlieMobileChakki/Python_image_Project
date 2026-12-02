@@ -152,7 +152,7 @@ A necklace and matching earrings visible together in one photo appear together i
       "url": "http://127.0.0.1:8000/api/outputs/f6e5d4c3b2_001_jewelry_jewelry_set.png",
       "output_png_url": "http://127.0.0.1:8000/api/outputs/f6e5d4c3b2_001_jewelry_jewelry_set.png",
       "resolution": "2048x2048",
-      "stand_type": "matte_ivory_set_display",
+      "stand_type": "upright_neck_bust",
       "detected_item_count": 3
     },
     {
@@ -162,7 +162,7 @@ A necklace and matching earrings visible together in one photo appear together i
       "url": "http://127.0.0.1:8000/api/outputs/f6e5d4c3b2_002_jewelry_ring.png",
       "output_png_url": "http://127.0.0.1:8000/api/outputs/f6e5d4c3b2_002_jewelry_ring.png",
       "resolution": "2048x2048",
-      "stand_type": "matte_ivory_ring_block",
+      "stand_type": "ring_support",
       "detected_item_count": 1
     }
   ]

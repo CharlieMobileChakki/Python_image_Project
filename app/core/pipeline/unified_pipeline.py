@@ -728,14 +728,21 @@ def execute_jewelry_studio_pipeline(
 
     t_gpu_start = time.perf_counter()
     canvas_size = (2048, 2048)
+    bust_options = {
+        "negative_prompt": (
+            "diagonal flat lay, overhead view, tilted display plaque, off-center necklace, exposed clasp at front, "
+            "floating jewelry, jewelry lying beside the display, added pieces"
+        ),
+    } if stand == "upright_neck_bust" else {}
     generated, gpu_meta = generate_garment_via_gpu(
         reference_image=image_rgb,
         prompt=prompt,
         width=canvas_size[0],
         height=canvas_size[1],
         steps=int(os.getenv("QWEN_JEWELRY_STEPS", "8")),
-        guidance_scale=1.0,
+        guidance_scale=2.5 if bust_options else 1.0,
         preserve_reference=True,
+        **bust_options,
     )
     gpu_time_ms = round((time.perf_counter() - t_gpu_start) * 1000, 2)
     if generated.size != canvas_size:

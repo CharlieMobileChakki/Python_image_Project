@@ -2702,17 +2702,28 @@ JEWELRY_DISPLAY_RULES = (
 )
 
 JEWELRY_STAND_KINDS = {
-    **dict.fromkeys(("necklace", "choker", "pendant", "haar", "mangalsutra", "chain"), "necklace"),
+    **dict.fromkeys(("necklace", "necklaces", "necklace set", "choker", "pendant", "haar", "mangalsutra", "chain"), "necklace"),
     **dict.fromkeys(("earring", "earrings", "jhumka", "jhumkas"), "earrings"),
     **dict.fromkeys(("ring", "rings"), "ring"),
     **dict.fromkeys(("bangle", "bangles", "kada", "kadas", "cuff", "cuffs"), "bangle"),
     **dict.fromkeys(("bracelet", "bracelets"), "bracelet"),
 }
 
+JEWELRY_STAND_TYPES = {
+    "necklace": "upright_neck_bust",
+    "earrings": "earring_holder",
+    "ring": "ring_support",
+    "bangle": "bangle_support",
+    "bracelet": "bracelet_holder",
+    "other": "matte_ivory_display",
+}
+
 JEWELRY_STAND_INSTRUCTIONS = {
     "necklace": (
-        "Use a plain sculpted neck bust and drape the necklace around both shoulders, "
-        "with its focal ornament facing forward. Leave all unused areas of the bust bare."
+        "Use a plain sculpted neck bust with a raised neck, two level shoulders, a curved chest and a visible base. "
+        "Show the bust upright and straight on at eye level. Center the necklace around the neck, seated against "
+        "both shoulders. Let the necklace follow the curved chest and any pendant hang vertically under the neck, "
+        "facing the camera. Leave all unused areas of the bust bare."
     ),
     "earrings": "Mount the visible pieces upright on an earring holder with their drops hanging freely.",
     "ring": (
@@ -2744,8 +2755,9 @@ JEWELRY_REFERENCE_RULES = (
     "Edit the supplied product photo into one photorealistic jewelry catalog image. Change only the staging, "
     "background and lighting. Use the source photo as the authority for every visible jewelry component. "
     "Preserve piece count and each piece's proportions, metal hue and finish, stone and pearl colors, material "
-    "placement, bead-row spacing, engraving, links, settings and fringe wherever visible. Retain natural "
-    "asymmetry, patina and fine texture. Keep every visible member of a matching set in one frame at its "
+    "placement, bead-row spacing, engraving, links, settings and fringe wherever visible. Retain asymmetry in "
+    "the jewelry's construction, patina and fine texture. Replace the source positions, tilt and camera angle. "
+    "Keep every visible member of a matching set in one frame at its "
     "correct relative size. Do not add pieces, stones, motifs, or details that cannot be seen in the source. "
     "Remove people, unrelated objects and clutter from the source scene. "
     "Use a seamless soft white or off-white studio background, neutral diffuse light and subtle contact shadows. "
@@ -2815,8 +2827,6 @@ def _jewelry_stand_kind(category: str) -> str | None:
 def _jewelry_stand_kinds(jewelry_data: dict[str, Any]) -> list[str]:
     category = str(jewelry_data.get("category", "")).strip().lower()
     category_kind = _jewelry_stand_kind(category)
-    if category_kind and category_kind != "bracelet":
-        return [category_kind]
     visible_types = jewelry_data.get("visible_piece_types")
     kinds = []
     if isinstance(visible_types, list):
@@ -2825,8 +2835,10 @@ def _jewelry_stand_kinds(jewelry_data: dict[str, Any]) -> list[str]:
             for kind in visible_types if isinstance(kind, str) and kind.strip()
         ))
     count = jewelry_data.get("item_count")
-    if category == "jewelry_set" and type(count) is int and count > 1 and kinds:
+    if len(kinds) > 1 and (count is None or (type(count) is int and count >= len(kinds))):
         return kinds
+    if category_kind and category_kind != "bracelet":
+        return [category_kind]
     if category.endswith("_ring") and category not in {"nose_ring", "ear_ring"}:
         return ["ring"]
     if category_kind == "bracelet":
@@ -2841,29 +2853,36 @@ def _jewelry_stand_kinds(jewelry_data: dict[str, Any]) -> list[str]:
 
 
 def _jewelry_stand_instructions(kinds: list[str]) -> list[str]:
+    instructions = [JEWELRY_STAND_INSTRUCTIONS[kind] for kind in kinds]
     if "necklace" in kinds and "earrings" in kinds:
-        shared_bust = (
-            "Use one sculpted neck bust and drape the necklace around both shoulders, facing forward. "
-            "Mount the confirmed earrings upright above the necklace on the same bust with their drops hanging freely."
-        )
-        return [shared_bust] + [
-            JEWELRY_STAND_INSTRUCTIONS[kind] for kind in kinds if kind not in {"necklace", "earrings"}
+        instructions = [
+            JEWELRY_STAND_INSTRUCTIONS["necklace"],
+            "Mount the confirmed earrings upright above the necklace on the same bust. Attach their tops to the "
+            "upper front of the bust using discreet mounting points. For a pair, place one on either side of the "
+            "centerline at equal height, both facing the camera, with drops hanging freely. Keep them fully inside "
+            "the silhouette of the bust and clear of the necklace.",
+            *[JEWELRY_STAND_INSTRUCTIONS[kind] for kind in kinds if kind not in {"necklace", "earrings"}],
         ]
-    return [JEWELRY_STAND_INSTRUCTIONS[kind] for kind in kinds]
+    if "necklace" in kinds:
+        instructions.append(
+            "Recompose from scratch around the upright bust. Avoid a slanted plaque, diagonal necklace loop, "
+            "exposed clasp at the top front, or a display placed behind the source flat-lay arrangement."
+        )
+    return instructions
 
 
 def _build_final_jewelry_prompt(jewelry_data: dict[str, Any], custom_prompt: str | None = None) -> str:
     sections = [JEWELRY_DISPLAY_RULES]
+    kinds = _jewelry_stand_kinds(jewelry_data)
+    sections.extend(_jewelry_stand_instructions(kinds))
     count = jewelry_data.get("item_count")
     if type(count) is int and count > 0:
         quantity = "one jewelry piece" if count == 1 else f"{count} jewelry pieces"
         sections.append(f"Show exactly {quantity} from the source photo. Leave all unused mounting space empty.")
-    kinds = _jewelry_stand_kinds(jewelry_data)
     if "ring" in kinds and (construction := jewelry_data.get("ring_construction")):
         sections.append(f"Observed ring construction to preserve exactly: {construction}")
     if "bangle" in kinds and (construction := jewelry_data.get("bangle_construction")):
         sections.append(f"Observed bangle construction to preserve exactly: {construction}")
-    sections.extend(_jewelry_stand_instructions(kinds))
     sections.append(JEWELRY_REFERENCE_RULES)
     if piece_descriptor := jewelry_data.get("piece_descriptor"):
         sections.append(f"Display {piece_descriptor} together in one frame.")
@@ -2948,6 +2967,22 @@ def analyze_jewelry_and_build_prompts(
             parsed = {}
 
     inventory = parsed.get("jewelry_item", {} if validate_upload else parsed)
+    if validate_upload and (
+        not isinstance(inventory, dict)
+        or _jewelry_stand_kinds(inventory or {"jewelry_description": parsed.get("product_evidence")}) == ["other"]
+        or (inventory.get("category") == "jewelry_set" and len(_jewelry_stand_kinds(inventory)) < 2)
+    ):
+        try:
+            inspected = _jewelry_vision(
+                SYSTEM_JEWELRY_VISION_PROMPT,
+                "Identify the confirmed individual jewelry types and counts for choosing a physical display.",
+                image,
+            )
+            recovered = inspected.get("jewelry_item", inspected)
+            if isinstance(recovered, dict) and _jewelry_stand_kinds(recovered) != ["other"]:
+                inventory = recovered
+        except (httpx.HTTPError, RuntimeError, ValueError, KeyError, IndexError, TypeError) as exc:
+            logger.warning("Jewelry display inventory could not be refined (%s).", type(exc).__name__)
     if isinstance(inventory, dict) and inventory:
         plan = inventory.copy()
         category = re.sub(r"[^a-z0-9_]+", "_", str(plan.get("category", "")).lower()).strip("_")
@@ -2962,11 +2997,11 @@ def analyze_jewelry_and_build_prompts(
             plan["jewelry_description"] = evidence
 
     kinds = _jewelry_stand_kinds(plan)
-    if kinds == ["ring"]:
-        plan["stand_type"] = "ring_support"
-    elif kinds == ["bangle"]:
-        plan["stand_type"] = "bangle_support"
-        if plan["category"] in {"jewelry", "jewellery", "auto"}:
-            plan["category"] = "bangle"
+    main_kind = "necklace" if "necklace" in kinds else kinds[0]
+    plan["stand_type"] = JEWELRY_STAND_TYPES[main_kind]
+    if len(kinds) > 1:
+        plan["category"] = "jewelry_set"
+    elif main_kind != "other" and plan["category"] in {"jewelry", "jewellery", "auto"}:
+        plan["category"] = main_kind
     plan["prompt"] = _build_final_jewelry_prompt(plan, custom_prompt)
     return plan

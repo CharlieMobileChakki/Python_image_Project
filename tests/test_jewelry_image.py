@@ -35,7 +35,8 @@ def test_jewelry_endpoint_prepares_one_prompt_and_generates_with_qwen(monkeypatc
         "confidence": 0.98,
         "product_evidence": "Beaded necklace and two matching earrings",
         "jewelry_item": {
-            "category": "jewelry_set",
+            "category": "jewelry",
+            "stand_type": "none",
             "item_count": 3,
             "visible_piece_types": ["necklace", "earrings"],
             "piece_descriptor": "one necklace and two matching earrings",
@@ -64,16 +65,18 @@ def test_jewelry_endpoint_prepares_one_prompt_and_generates_with_qwen(monkeypatc
     assert "one necklace and two matching earrings together" in params["prompt"]
     assert "ivory pearl fringe" in params["prompt"]
     assert params["prompt"].startswith("Photograph the jewelry mounted on a clearly visible upright matte ivory display stand.")
-    assert "drape the necklace around both shoulders" in params["prompt"]
+    assert "Center the necklace around the neck, seated against both shoulders" in params["prompt"]
     assert "Mount the confirmed earrings upright above the necklace on the same bust" in params["prompt"]
     assert "No flat lay, overhead view" in params["prompt"]
     assert "Keep the jewelry flat on the tabletop" not in params["prompt"]
     assert (params["width"], params["height"]) == (2048, 2048)
     assert params["steps"] == 8
-    assert params["guidance_scale"] == 1.0
+    assert params["guidance_scale"] > 1.0
+    assert "tilted display plaque" in params["negative_prompt"]
     assert params["preserve_reference"] is True
     item, = response.json()["garments"]
     assert item["category"] == "jewelry_set"
+    assert item["stand_type"] == "upright_neck_bust"
     assert item["detected_item_count"] == 3
     assert item["engine"] == "Qwen/Qwen-Image-2.1-Turbo"
     output_path, = tmp_path.iterdir()
@@ -98,6 +101,28 @@ def test_necklace_only_prompt_uses_plain_bust_without_companions():
     assert "Leave all unused areas of the bust bare" in prompt
     assert "one attached pendant" in prompt
     assert "earring" not in prompt.lower()
+
+
+def test_jewelry_upload_refines_missing_display_inventory(monkeypatch):
+    from app.core.flow_b import prompt_generator
+    from app.core.image_processing import content_validation
+
+    monkeypatch.setattr(content_validation, "validate_image_subject", Mock(return_value={
+        "product_evidence": "A necklace with a pair of matching earrings",
+    }))
+    recognize = Mock(return_value={"jewelry_item": {
+        "category": "jewelry_set",
+        "visible_piece_types": ["necklace", "earrings"],
+        "item_count": 3,
+    }})
+    monkeypatch.setattr(prompt_generator, "_jewelry_vision", recognize)
+    plan = prompt_generator.analyze_jewelry_and_build_prompts(
+        Image.new("RGB", (64, 64)), validate_upload=True,
+    )
+    recognize.assert_called_once()
+    assert plan["category"] == "jewelry_set"
+    assert plan["stand_type"] == "upright_neck_bust"
+    assert "Show exactly 3 jewelry pieces" in plan["prompt"]
 
 
 def test_engagement_ring_prompt_preserves_split_band_and_uses_unobstructed_support(monkeypatch):
