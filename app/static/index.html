@@ -1241,6 +1241,7 @@
       const qualityTier = String(valMetrics.quality_tier || (isVerified ? 'silver' : 'rejected')).toLowerCase();
       const isRejected = qualityTier === 'rejected';
       const isNeedsReview = !isVerified && !isRejected;
+      const isAssembledOutfit = valMetrics.validation_scope === 'assembled_outfit';
 
       // Render Prominent Banner for Rejected or Needs Review items
       const rejBanner = document.getElementById('rejectionBanner');
@@ -1267,10 +1268,10 @@
           rejBanner.innerHTML = `
             <div style="background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.55); border-radius: 8px; padding: 12px 16px; margin: 12px 0;">
               <div style="display: flex; align-items: center; gap: 8px; font-weight: 700; color: #F59E0B; font-size: 13px;">
-                GARMENT NEEDS REVIEW — LIGHTING / DETAIL THRESHOLD BORDERLINE
+                ${isAssembledOutfit ? 'OUTFIT NEEDS REVIEW' : 'GARMENT NEEDS REVIEW · LIGHTING / DETAIL THRESHOLD BORDERLINE'}
               </div>
               <div style="margin-top: 4px; font-size: 12px; color: #D97706;">
-                Measured Fidelity: ${Math.round((valMetrics.mask_quality || 0) * 100)}%, ΔE₀₀: ${valMetrics.delta_e !== undefined && valMetrics.delta_e !== null ? valMetrics.delta_e.toFixed(1) : 'N/A'}. Verify subtle attributes before approving.
+                ${isAssembledOutfit ? escapeHtml((valMetrics.errors || []).join(' ')) : `Measured Fidelity: ${Math.round((valMetrics.mask_quality || 0) * 100)}%, ΔE₀₀: ${valMetrics.delta_e !== undefined && valMetrics.delta_e !== null ? valMetrics.delta_e.toFixed(1) : 'N/A'}. Verify subtle attributes before approving.`}
               </div>
             </div>
           `;
@@ -1286,7 +1287,9 @@
             ? `<div class="telemetry-badge" style="color: #F59E0B; border-color: rgba(245, 158, 11, 0.5); background: rgba(245, 158, 11, 0.1);">Status: <strong>⚠ NEEDS REVIEW</strong></div>`
             : `<div class="telemetry-badge" style="color: #EF4444; border-color: rgba(239, 68, 68, 0.5); background: rgba(239, 68, 68, 0.1);">Status: <strong>✗ REJECTED (${qualityTier.toUpperCase()})</strong></div>`);
 
-      const quantityBadge = `<div class="telemetry-badge" style="color: ${isVerified ? '#10B981' : '#F59E0B'};">Items: <strong>${valMetrics.detected_count || activeGarment.detected_item_count || 1}/${valMetrics.expected_count || 1} ${isVerified ? 'Verified' : 'Extracted'}</strong></div>`;
+      const quantityBadge = isAssembledOutfit
+        ? `<div class="telemetry-badge">Source pieces: <strong>${valMetrics.source_component_count}</strong></div>`
+        : `<div class="telemetry-badge" style="color: ${isVerified ? '#10B981' : '#F59E0B'};">Items: <strong>${valMetrics.detected_count || activeGarment.detected_item_count || 1}/${valMetrics.expected_count || 1} ${isVerified ? 'Verified' : 'Extracted'}</strong></div>`;
 
       const hasDeltaE = valMetrics.delta_e !== undefined && valMetrics.delta_e !== null && !Number.isNaN(Number(valMetrics.delta_e));
       const deltaNum = hasDeltaE ? Number(valMetrics.delta_e) : null;

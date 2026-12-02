@@ -354,8 +354,11 @@ class TestProductionWebUIApiIntegration:
 
         gpu.assert_called_once()
         call = gpu.call_args.kwargs
-        assert call["reference_image"].size == scene_photo.size
-        assert call["reference_image"].tobytes() == scene_photo.tobytes()
+        full_reference, dupatta_reference = call["reference_image"]
+        assert full_reference.tobytes() == scene_photo.tobytes()
+        assert dupatta_reference.tobytes() == scene_photo.crop((41, 82, 369, 461)).tobytes()
+        assert call["prompt"].startswith("<image1> is the complete outfit and <image2> is a close view")
+        assert "Required visible outfit piece: retain the uploaded dupatta" in call["prompt"]
         assert call["preserve_reference"] is True
         assert "single invisible ghost mannequin" in call["prompt"]
         assert "pink floral embroidery" in call["prompt"]
@@ -389,6 +392,13 @@ class TestProductionWebUIApiIntegration:
         assert g0["gpu_job_id"] == "rp-live-test-1"
         assert g0["trace"]["vision_plan"]["outfit_component_count"] == 3
         assert g0["detected_item_count"] == 3
+        metrics = g0["validation_metrics"]
+        assert metrics["quality_tier"] == "needs_review"
+        assert metrics["validation_scope"] == "assembled_outfit"
+        assert metrics["verified"] is False
+        assert metrics["source_component_count"] == 3
+        assert "delta_e" not in metrics
+        assert "border_preservation_score" not in metrics
         assert "crop_dimensions" in g0["trace"]
         assert payload["outfit_group"]["outfit_category"] == "salwar_suit"
         assert payload["outfit_group"]["component_count"] == 3
@@ -408,6 +418,7 @@ class TestProductionWebUIApiIntegration:
         html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
         assert "Complete Outfit Preview" in html
         assert "GARMENT NEEDS REVIEW" in html
+        assert "OUTFIT NEEDS REVIEW" in html
         assert "Reconstruction Prompt:" in html
 
 

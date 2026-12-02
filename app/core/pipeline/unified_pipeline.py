@@ -243,13 +243,30 @@ def _build_outfit_generation_plan(
     sections = [
         "Create one full-length white-background catalog photograph of the complete outfit assembled on a "
         "single invisible ghost mannequin. Show all listed pieces layered in their normal wearing positions "
-        "from neckline to the lowest hem. The top and bottom form one continuous dressed silhouette, and "
-        "any visible drape hangs naturally over a shoulder with its border and the underlying outfit visible. "
+        "from neckline to the lowest hem. The pieces form one continuous dressed silhouette. "
         "Use one centered, front-facing composition. Exclude people, skin, scenery, extra garments, a collage, "
         "or separately displayed pieces.",
         "Preserve the observed cut, length, colors, fabric, embroidery, trim and drape of each visible garment "
         "from the source image. Preserve how the pieces are worn together. Keep the full outfit inside the frame.",
     ]
+    drape = next(
+        (garment for piece, garment in zip(outfit.components, garments) if piece.role.value == "dupatta"),
+        None,
+    )
+    described_drape = next(
+        (garment["dupatta_description"] for garment in garments if garment.get("dupatta_description")),
+        None,
+    )
+    if drape or described_drape:
+        sections.insert(0, (
+            "Required visible outfit piece: retain the uploaded dupatta as one separate continuous fabric drape "
+            "on the same mannequin. Drape it over a shoulder and show a hanging panel with its original "
+            "border and visible end beside the outfit. Keep enough of the kurta front, sleeve details and "
+            "embroidered hem exposed, with the bottom garment visible below. Reproduce the dupatta's original "
+            "color, transparency and border from the reference."
+        ))
+        if not drape and described_drape:
+            sections.append(f"Visible dupatta in the source: {described_drape}.")
     for piece, garment in zip(outfit.components, garments):
         description = garment.get("garment_description") or piece.title
         sections.append(f"{piece.role.value.replace('_', ' ')}: {piece.title}. {description}")
@@ -267,8 +284,32 @@ def _build_outfit_generation_plan(
         "gender_category": outfit.gender_category,
         "is_part_of_ensemble": True,
         "outfit_component_count": outfit.component_count,
+        "dupatta_box_2d": drape.get("box_2d") if drape else None,
         "has_embroidery": any(garment.get("has_embroidery") for garment in garments),
     }
+
+
+def _crop_outfit_dupatta(image: Image.Image, box: Any) -> Image.Image | None:
+    """Extract the source drape region when Vision provides a usable box."""
+    if not isinstance(box, (list, tuple)) or len(box) != 4:
+        return None
+    try:
+        coords = [float(value) for value in box]
+    except (TypeError, ValueError):
+        return None
+    scale = 1 if max(coords) <= 1 else 1000
+    ymin, xmin, ymax, xmax = coords
+    if not (0 <= ymin < ymax <= scale and 0 <= xmin < xmax <= scale):
+        return None
+    left, top, right, bottom = (
+        round(xmin * image.width / scale),
+        round(ymin * image.height / scale),
+        round(xmax * image.width / scale),
+        round(ymax * image.height / scale),
+    )
+    if right - left < 16 or bottom - top < 16 or (left, top, right, bottom) == (0, 0, *image.size):
+        return None
+    return image.crop((left, top, right, bottom))
 
 
 def _process_single_planned_garment(
@@ -337,8 +378,15 @@ def _process_single_planned_garment(
 
     t_gpu_start = time.perf_counter()
     reference_options = {"preserve_reference": True} if is_complete_outfit else {}
+    drape_ref = _crop_outfit_dupatta(image_rgb, plan.get("dupatta_box_2d")) if is_complete_outfit else None
+    if drape_ref is not None:
+        qwen_prompt = (
+            "<image1> is the complete outfit and <image2> is a close view of its same dupatta. "
+            "Use <image2> to preserve the visible cut, fabric and border of the single shoulder drape. "
+            "Render one outfit with one dupatta on the same mannequin.\n" + qwen_prompt
+        )
     generated_raw, gpu_meta = generate_garment_via_gpu(
-        reference_image=item_ref_image,
+        reference_image=[item_ref_image, drape_ref] if drape_ref is not None else item_ref_image,
         prompt=qwen_prompt,
         negative_prompt=negative_prompt_val,
         steps=gpu_steps,
@@ -364,10 +412,21 @@ def _process_single_planned_garment(
         OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
         final_output.save(OUTPUT_DIR / out_filename, format="PNG", compress_level=1)
         stand = None
-        val_res = validate_product_output(item_ref_image, final_output, expected_count=1, plan=plan)
+        if is_complete_outfit:
+            # A worn source scene and a layered studio render have different framing and occlusion.
+            # The single-garment masks cannot reliably measure color or hem embroidery per component.
+            val_res = {
+                "verified": False,
+                "quality_tier": "needs_review",
+                "validation_scope": "assembled_outfit",
+                "source_component_count": plan["outfit_component_count"],
+                "errors": ["Compare the assembled image with the source for every piece, fabric color and embroidered border."],
+            }
+        else:
+            val_res = validate_product_output(item_ref_image, final_output, expected_count=1, plan=plan)
     postprocess_ms = round((time.perf_counter() - t_post_start) * 1000, 2)
 
-    val_conf = val_res.get("mask_quality", 0.98)
+    val_conf = val_res.get("mask_quality", None if is_complete_outfit else 0.98)
     b64_data = image_to_base64_data_uri(final_output) if include_base64 else None
     tax_node = resolve_fashion_taxonomy(cat_key, label=cat_label, description=qwen_prompt)
 
@@ -397,7 +456,9 @@ def _process_single_planned_garment(
         "height": 2048 if is_jewelry else 1024,
         "image_dimensions": [2048, 2048] if is_jewelry else [1024, 1024],
         "output_png_base64": b64_data,
-        "garment_preservation_status": "preserved" if val_res.get("verified", True) else "modified",
+        "garment_preservation_status": (
+            "needs_review" if is_complete_outfit else ("preserved" if val_res.get("verified", True) else "modified")
+        ),
         "validation_errors": val_res.get("errors", []),
         "processing_route": route_label,
         "gender_category": plan.get("gender_category"),
@@ -435,6 +496,7 @@ def _process_single_planned_garment(
             "conditioning_mode": gpu_meta.get("conditioning_mode"),
             "vision_input_sha256": _sha256_pil_rgb(image_rgb),
             "reference_crop_sha256": _sha256_pil_rgb(item_ref_image),
+            "dupatta_reference_dimensions": list(drape_ref.size) if drape_ref is not None else None,
             "output_image_sha256": _sha256_bytes((OUTPUT_DIR / out_filename).read_bytes()) if (OUTPUT_DIR / out_filename).exists() else None,
             "negative_constraints": negative_prompt_val,
             "prompt": qwen_prompt,
