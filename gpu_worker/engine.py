@@ -352,19 +352,20 @@ def run_inference_sync(
         prompt,
     )
 
-    if torch.cuda.is_available():
-        props = torch.cuda.get_device_properties(0)
-        total_vram_gb = props.total_memory / (1024 ** 3)
-        mem_gb = torch.cuda.memory_allocated(0) / (1024 ** 3)
-        if is_multi or mem_gb > max(20.0, total_vram_gb * 0.85):
-            gc.collect()
-            torch.cuda.empty_cache()
-
     call_params = inspect.signature(pipe.__call__).parameters
     if preserve_reference and ("image" not in call_params or "output_resolution" not in call_params):
         raise RuntimeError("The installed Qwen pipeline does not support detailed image conditioning.")
 
     with _pipe_lock, torch.inference_mode():
+        cuda_available = torch.cuda.is_available()
+        if cuda_available:
+            free_vram, total_vram = torch.cuda.mem_get_info(0)
+            logger.info("CUDA VRAM before inference: %.2f GiB free / %.2f GiB total.",
+                        free_vram / (1024 ** 3), total_vram / (1024 ** 3))
+            if is_multi or free_vram < total_vram * 0.15:
+                gc.collect()
+                torch.cuda.empty_cache()
+
         if is_multi:
             _set_low_vram_mode(pipe, enabled=True, slice_attention=False)
 
@@ -390,20 +391,28 @@ def run_inference_sync(
             pipe_kwargs["negative_prompt"] = str(negative_prompt)
 
         t_pipe = time.perf_counter()
+        retry_after_oom = False
         try:
             try:
                 result = pipe(**pipe_kwargs)
             except Exception as oom_exc:
                 if not _is_cuda_oom(oom_exc):
                     raise
+                retry_after_oom = True
                 logger.warning(
-                    "CUDA OOM on refs=%d (%s); retrying with attention slicing (preserve_reference=%s).",
+                    "Qwen CUDA OOM at %dx%d with %d reference(s). Retrying with VAE tiling and sliced "
+                    "attention where supported (preserve_reference=%s): %s",
+                    target_w,
+                    target_h,
                     len(ref_list),
-                    oom_exc,
                     preserve_reference,
+                    str(oom_exc),
                 )
+
+            if retry_after_oom:
+                # A live exception traceback can still hold tensors from the failed attempt.
                 gc.collect()
-                if torch.cuda.is_available():
+                if cuda_available:
                     torch.cuda.empty_cache()
                 _set_low_vram_mode(pipe, enabled=True, slice_attention=True)
                 if not preserve_reference:
@@ -417,9 +426,9 @@ def run_inference_sync(
             del result
             logger.info("Qwen pipe execution finished in %.2fs", time.perf_counter() - t_pipe)
         finally:
-            if is_multi or preserve_reference or hasattr(pipe, "disable_attention_slicing"):
+            if is_multi or retry_after_oom:
                 _set_low_vram_mode(pipe, enabled=False, slice_attention=False)
-            if is_multi and torch.cuda.is_available():
+            if (is_multi or retry_after_oom) and cuda_available:
                 gc.collect()
                 torch.cuda.empty_cache()
 

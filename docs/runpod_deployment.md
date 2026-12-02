@@ -31,7 +31,7 @@ This guide explains how to deploy `gpu_worker/` cleanly onto **RunPod Serverless
      - **Max Workers:** `1` (or scale up to `5–10` when needed)
      - **Idle Timeout:** `10` seconds
      - **Initialization / Execution Timeout:** `600` seconds
-     - **CUDA Version:** `Use minimum CUDA version = 12.4`
+     - **CUDA Version:** Set the minimum to `12.8` for the default worker image.
    - **Container Disk:** `30 GB` minimum *(Qwen cached weights sit on `/runpod-volume/huggingface-cache`)*.
    - **Cached Models (Important!):** Add **`Qwen/Qwen-Image-2.1-Turbo`** in the **Model** field so RunPod mounts the weights from host NVMe cache.
 4. Click **Deploy Endpoint** and wait for the build to complete.
@@ -69,7 +69,8 @@ curl -s http://127.0.0.1:8000/health
   ```env
   QWEN_REMOTE_URL="http://<IP_1>:8001,http://<IP_2>:8001"
   ```
-- **Blackwell Cards (`B200` / `RTX PRO 6000` / `RTX 5090`):** Pass Docker build arg `--build-arg BASE_IMAGE=pytorch/pytorch:2.7.1-cuda12.8-cudnn9-runtime` without editing any source file.
+- **Blackwell GPUs (`B200`, `RTX PRO 6000`, `RTX 5090`):** Use the default PyTorch 2.7.1 / CUDA 12.8 worker image. Rebuild and redeploy if the endpoint still uses the older CUDA 12.4 image. The RTX PRO 6000 requires a PyTorch build that supports `sm_120`. A worker with the older build can load model weights and still fail the CUDA fitness check with `no kernel image is available for execution on the device`.
+- **Pre-Blackwell hosts limited to CUDA 12.4:** Build with `--build-arg BASE_IMAGE=pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime`.
 
 ## Troubleshooting a missing C compiler
 

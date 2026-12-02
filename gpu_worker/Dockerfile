@@ -1,17 +1,17 @@
 # =============================================================================
 # Slim Production Dockerfile for Arangtik Qwen-Image-2.1-Turbo GPU Worker
-# Uses slim official PyTorch 2.6 CUDA 12.4 runtime base (3.09 GB compressed)
+# Uses the official PyTorch 2.7.1 CUDA 12.8 runtime with Blackwell support
 # instead of bloated -devel/audio/cv2 stacks for faster RunPod Serverless pulls.
 #
 # Built from repository root:
 #   docker build -f gpu_worker/Dockerfile .
 #
-# Default CUDA 12.4 matches RunPod 48GB A6000 / A40 / L40S / A100 clusters.
-# For Blackwell (RTX 5090 / PRO 6000 / B200), pass:
-#   --build-arg BASE_IMAGE=pytorch/pytorch:2.7.1-cuda12.8-cudnn9-runtime
+# Use a RunPod host that supports CUDA 12.8 for the default image.
+# For older pre-Blackwell hosts limited to CUDA 12.4, pass:
+#   --build-arg BASE_IMAGE=pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime
 # =============================================================================
 
-ARG BASE_IMAGE=pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime
+ARG BASE_IMAGE=pytorch/pytorch:2.7.1-cuda12.8-cudnn9-runtime
 FROM ${BASE_IMAGE}
 
 ENV DEBIAN_FRONTEND=noninteractive

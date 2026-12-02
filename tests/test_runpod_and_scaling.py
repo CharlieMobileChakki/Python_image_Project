@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import base64
+from contextlib import nullcontext
 import io
 import os
 import sys
 import tempfile
 import types
 import unittest
+import weakref
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -278,6 +280,67 @@ class TestGpuWorkerAndStudioPipeline(unittest.TestCase):
         self.assertNotIn("/generate-garment", api_paths)
         self.assertNotIn("/jewelry-studio", api_paths)
         self.assertIn("/qwen-image", recon_paths)
+
+    def test_jewelry_oom_retry_releases_failed_attempt_and_keeps_reference(self):
+        worker_dir = str(Path(__file__).resolve().parent.parent / "gpu_worker")
+        if worker_dir not in sys.path:
+            sys.path.insert(0, worker_dir)
+
+        class Allocation:
+            pass
+
+        class FakePipeline:
+            vae = MagicMock()
+
+            def __init__(self):
+                self.calls = []
+                self.failed_allocation = None
+
+            def __call__(self, *, image, width, height, output_resolution, use_kv_cache, **kwargs):
+                self.calls.append((image, width, height, output_resolution, use_kv_cache))
+                if len(self.calls) == 1:
+                    activation = Allocation()
+                    self.failed_allocation = weakref.ref(activation)
+                    raise RuntimeError("CUDA out of memory.")
+                return types.SimpleNamespace(images=[Image.new("RGB", (width, height))])
+
+        pipe = FakePipeline()
+        gib = 1024 ** 3
+
+        def empty_cache():
+            if pipe.failed_allocation is not None:
+                self.assertIsNone(pipe.failed_allocation())
+
+        fake_torch = types.ModuleType("torch")
+        fake_torch.cuda = types.SimpleNamespace(
+            is_available=lambda: True,
+            mem_get_info=lambda _: (60 * gib, 96 * gib),
+            empty_cache=MagicMock(side_effect=empty_cache),
+        )
+        fake_torch.Generator = MagicMock()
+        fake_torch.inference_mode = nullcontext
+
+        with patch.dict(sys.modules, {"torch": fake_torch}):
+            import engine
+
+            with patch.object(engine, "torch", fake_torch), patch.object(
+                engine, "load_qwen21_pipeline", return_value=pipe
+            ), patch.object(engine, "get_gpu_info", return_value={"gpu_name": "test", "vram_total_gb": 96}):
+                reference = Image.new("RGB", (1536, 1536))
+                data, _, metadata = engine.run_inference_sync(
+                    reference, "Stage this jewelry set", width=2048, height=2048, preserve_reference=True
+                )
+
+        self.assertEqual(pipe.calls, [
+            (reference, 2048, 2048, 1536, True),
+            (reference, 2048, 2048, 1536, False),
+        ])
+        self.assertEqual(fake_torch.cuda.empty_cache.call_count, 2)
+        pipe.vae.enable_tiling.assert_called_once()
+        pipe.vae.disable_tiling.assert_called_once()
+        self.assertTrue(metadata["reference_detail_preserved"])
+        with Image.open(io.BytesIO(data)) as output:
+            self.assertEqual(output.size, (2048, 2048))
 
     def test_direct_1024_studio_endpoint_and_ui(self):
         from app.core.pipeline import unified_pipeline
