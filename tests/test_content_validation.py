@@ -168,12 +168,12 @@ def test_jewelry_batch_generates_one_output_per_upload_in_order():
     photos = [b"matching-set", b"ring-1", b"ring-2", b"ring-3", b"ring-4"]
     uploads = [("files", (f"{index}.png", photo, "image/png")) for index, photo in enumerate(photos)]
     client = TestClient(app)
-    with patch("app.api.routes.validate_and_read_image") as validate, patch(
-        "app.api.routes.process_garment_pipeline", side_effect=generate
-    ) as pipeline:
+    with patch("app.api.routes.load_image_bytes", return_value=Image.new("RGB", (32, 32))), patch(
+        "app.api.routes.analyze_jewelry_and_build_prompts", return_value={"prompt": "Studio jewelry"}
+    ) as prepare_prompt, patch("app.api.routes.process_garment_pipeline", side_effect=generate) as pipeline:
         res = client.post("/api/generate-jewelry", files=uploads)
         assert res.status_code == 200
-        assert validate.await_count == len(photos)
+        assert prepare_prompt.call_count == len(photos)
         assert [call.kwargs["image_bytes"] for call in pipeline.call_args_list] == photos
         payload = res.json()
         assert payload["total_garments"] == len(photos)

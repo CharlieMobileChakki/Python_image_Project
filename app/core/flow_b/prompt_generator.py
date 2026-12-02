@@ -553,7 +553,7 @@ Return strictly valid JSON format (populate all applicable structured keys accur
 }"""
 
 
-def _encode_image_for_vision(image_rgb: Image.Image, max_edge: int = 1024) -> str:
+def _encode_image_for_vision(image_rgb: Image.Image, max_edge: int = 1024, *, quality: int = 85) -> str:
     """Resize and base64-encode PIL RGB image as JPEG for fast high-detail Vision API calls."""
     img = image_rgb.convert("RGB")
     w, h = img.size
@@ -562,7 +562,7 @@ def _encode_image_for_vision(image_rgb: Image.Image, max_edge: int = 1024) -> st
         img = img.resize((max(1, int(w * scale)), max(1, int(h * scale))), Image.Resampling.LANCZOS)
 
     buf = io.BytesIO()
-    img.save(buf, format="JPEG", quality=85)
+    img.save(buf, format="JPEG", quality=quality, subsampling=0 if quality >= 95 else -1)
     return base64.b64encode(buf.getvalue()).decode("utf-8")
 
 
@@ -2684,151 +2684,31 @@ def analyze_garment_and_build_prompts(
 
 
 # ==============================================================================
-# JEWELRY & PRECIOUS ORNAMENTS 3D LUXURY SHOWCASE STAND RULES
-# ------------------------------------------------------------------------------
-# Mounts authentic gold, diamond, and gemstone ornaments on luxury boutique stands:
-# - Earrings/Jhumkas: Sculpted Warm Beige Velvet Wishbone Wings + Polished Gold Brass Stem & Base (User Reference Standard)
-# - Necklaces/Chokers: Sculpted Warm Beige Velvet Neck Bust Mannequin + Polished Gold Brass Pedestal
-# - Rings/Bands: Angled 3D Warm Beige Velvet / Polished Brass Slotted Ring Display Block
-# - Bangles/Kadas: Horizontal Cylindrical Warm Beige Velvet Bangle Display Bar on Polished Brass Uprights
-# ==============================================================================
-
-JEWELRY_NECKLACE_STUDIO_RULES = (
-    "Pristine luxury jewelry boutique showcase catalog photograph (Tanishq / Kalyan Jewellers / Cartier luxury hero shot). "
-    "LUXURY SHOWCASE STAND & CONTRAST (BEIGE VELVET & POLISHED GOLD BRASS): The standalone authentic necklace is mounted and draped elegantly around the neck of a sculpted luxury boutique neck bust mannequin upholstered in premium soft warm beige / champagne micro-suede velvet, anchored on a weighted circular pedestal rimmed in gleaming polished gold brass. "
-    "The warm beige velvet texture and gleaming polished brass accents provide rich three-dimensional tactile depth and soft contact shadows that stand out with breathtaking elegance against the pure solid white studio background (#FFFFFF), ensuring the stand structure never blends or washes into the background! "
-    "MANDATORY E-COMMERCE DRAPE SYMMETRY (OVERRIDE REFERENCE POSE): Regardless of whether the reference photo shows the necklace laid flat, coiled, or tangled on a surface: "
-    "1. Centered upright, direct 0-degree straight frontal studio camera view. "
-    "2. The necklace loops naturally and symmetrically around both sides of the contoured warm beige velvet neck bust with equal curve, drape, and tension. "
-    "3. The central medallion / pendant rests completely flat, centered, and plumb along the vertical center axis of the bust chest. "
-    "4. Completely untangled, zero twists, zero asymmetry. "
-    "PRECIOUS METAL & POLISH LUSTER: Faithfully preserve the authentic precious metal alloy (rose gold, yellow gold, platinum, or rhodium-plated silver), gemstone facet cuts, crystal colors, and prong settings with 100% forensic accuracy directly from the reference photo(s). DO NOT change the metal alloy or gemstone colors! "
-    "8K ULTRA-HD MACRO RESOLUTION (EXTREME ZOOM CLARITY): Razor-sharp microscopic jewelry studio illumination. Every individual filigree thread, openwork jaali wire, embossed leaf vein, polished gold bead drop, and metal reflection must be rendered in ultra-crisp, tack-sharp microscopic focus with ZERO blur and ZERO pixelation even when deeply zoomed in. "
-    "SOLID STUDIO WHITE BACKGROUND (STAND INTACT): Pure solid pristine studio white background (#FFFFFF). The entire luxury beige velvet and brass neck bust display stand MUST remain 100% intact, fully visible, and seamlessly grounded on the pure solid white background with subtle realistic contact shadows. DO NOT make transparent and DO NOT cut or remove the display stand! Completely free of any human model, skin, neck, face, hands, clothes, table clutter, or props."
-)
-
-JEWELRY_RING_STUDIO_RULES = (
-    "Pristine luxury jewelry boutique showcase catalog photograph (Tiffany & Co. / BlueStone / CaratLane luxury hero shot). "
-    "LUXURY SHOWCASE STAND & CONTRAST (BEIGE VELVET & POLISHED GOLD BRASS): The standalone ring is mounted firmly upright inside the cushioned slot of a luxury angled warm beige / champagne velvet ring display block with polished gold brass metallic side trim. "
-    "The block has a distinct, refined warm beige velvet finish with gleaming gold metallic edges clearly defined against the pure solid white background (#FFFFFF) so the stand never washes into the background! "
-    "MANDATORY E-COMMERCE RING MOUNTING (OVERRIDE REFERENCE POSE): Regardless of whether the reference photo shows the ring lying flat on its side: "
-    "1. OPTIMAL 3D HERO PERSPECTIVE: Direct 30-degree to 45-degree three-quarter isometric 3D beauty angle. "
-    "2. CRITICAL SHANK & CROWN VISIBILITY: BOTH the top crown / center gemstone / head motif AND the intricate side shank carvings, side filigree, gallery jali, and band engravings must be SIMULTANEOUSLY prominent and clearly visible in this single photograph! "
-    "3. Upright and untilted inside the display slot. "
-    "PRECIOUS METAL & GEMSTONE FIDELITY: Reconstruct the exact precious metal alloy (22K/18K warm yellow gold, platinum, or rose gold), micro-pave prong settings, diamond facets, and side band engravings with 100% forensic precision from all reference angles. "
-    "8K ULTRA-HD MACRO RESOLUTION (EXTREME ZOOM CLARITY): Razor-sharp macro jewelry studio illumination with crisp facet reflections and tack-sharp microscopic focus. Every prong, facet, and carved metal grain must be crystal clear with zero blur when zoomed in. "
-    "SOLID STUDIO WHITE BACKGROUND (STAND INTACT): Pure solid clean studio white background (#FFFFFF). The beige velvet and brass ring display block must remain 100% intact and visible on the solid white background. DO NOT make transparent. Zero human fingers, NO hands, NO skin, and NO table props."
-)
-
-JEWELRY_EARRINGS_STUDIO_RULES = (
-    "Pristine luxury jewelry boutique showcase catalog photograph (Amazon Luxury / Tanishq / Kalyan Jewellers luxury hero shot). "
-    "LUXURY SHOWCASE STAND (BEIGE VELVET WISHBONE WINGS + POLISHED GOLD BRASS STEM & BASE): "
-    "The pair of matching earrings is displayed mounted on a luxury custom jewelry boutique showcase display stand: "
-    "A sculpted, contoured wishbone / dual-wing earring display cross-mount upholstered in premium soft warm beige / champagne micro-suede velvet, supported by a polished gleaming gold brass metallic vertical post/stem, anchored into a weighted circular base with matching warm beige velvet top inlay rimmed in polished gleaming gold brass. "
-    "The warm beige velvet wings and gleaming gold brass hardware provide rich three-dimensional tactile depth and soft contact shadows that stand out with breathtaking elegance against the pure solid white studio background (#FFFFFF), ensuring the stand structure never blends or washes into the white background! "
-    "MANDATORY E-COMMERCE DUAL-WING MOUNTING & SYMMETRICAL AIRBORNE SUSPENSION (OVERRIDE REFERENCE POSE): "
-    "DO NOT COPY ANY ASYMMETRIC, TILTED, LEANING, OR LYING-FLAT POSE FROM THE REFERENCE PHOTO! "
-    "Even if the reference photo shows the earrings lying flat on a surface/cloth, tilted at an angle, or overlapping: "
-    "1. WING-MOUNTED TOP STUDS / POSTS: Both earrings are mounted symmetrically onto the stand's sculpted beige velvet wings. Faithfully replicate the EXACT top ear-stud / post motif directly from the reference photo (whether a solid gold domed sphere, floral bead rosette, engraved button, or gemstone solitaire)—pinned cleanly on the front vertical faces of the left and right velvet wings. If the reference top stud is solid metal with NO stone in the center, replicate pure solid metal with ZERO added stones! If it has a gemstone or crystal, replicate that exact stone! "
-    "2. AIRBORNE FREE-HANGING BODIES: The main earring bodies (chandeliers, crystal clusters, dangle pendants, drops, or bell domes) and all bottom fringe drops hang freely suspended in mid-air below the wings. ABSOLUTELY NEVER let any earring rest, touch, lean, or lie on the bottom base, table, or pole! Both earrings must be 100% airborne and hanging straight down with natural gravitational drape. "
-    "3. PERFECT HORIZONTAL ALIGNMENT: Both earrings hang at the EXACT SAME vertical height, perfectly level and parallel to each other. Both must face directly forward straight to camera (0-degree direct plumb frontal view). "
-    "4. AMPLE HORIZONTAL SEPARATION (ZERO OVERLAP): The left and right earrings are widely and evenly separated by the stand's wishbone wings. There MUST be wide, clean, uniform spacing between the two earrings (like Amazon Luxury and Tanishq catalog hero shots). Absolutely ZERO overlap, zero touching, zero crowding! Every single gemstone facet, crystal prong, metal link, and drop is clearly visible with zero occlusion. "
-    "5. IDENTICAL UNTWISTED PAIR: Replicate the authentic matching pair in pristine upright hang, faithfully reproducing the exact top stud, articulation links, chandelier/drop bodies, and cascading crystal/pearl/bead drops in crisp, untangled vertical symmetry! "
-    "PRECIOUS CRAFTSMANSHIP, DYNAMIC MATERIAL & COLOR FIDELITY: Exact replication of authentic precious metal alloy (rich warm yellow gold, antique temple gold, rose gold, platinum, or rhodium-plated silver), surface luster, claw prong settings, and gemstone cuts directly from the reference photo! MANDATORY MATERIAL LOCK: Faithfully clone the authentic color palette! If the earrings are pure gold or gold with pearls, replicate the rich 22K yellow gold gleam and pearl luster with ZERO hallucinated diamonds or colored stones! If the earrings feature colored gemstones (such as rubies, emeralds, sapphires, or colored crystals), replicate all those colored gemstones across the stud, body, and drops with 100% color accuracy! "
-    "8K ULTRA-HD MACRO RESOLUTION (EXTREME ZOOM CLARITY): Ultra-sharp microscopic macro studio focus on every light-refracting crystal facet edge, prong claw, and metal reflection with zero blur and zero pixelation even when deeply zoomed in. "
-    "SOLID STUDIO WHITE BACKGROUND (STAND INTACT): Pure solid clean studio white background (#FFFFFF) with the beige velvet and polished brass display stand fully intact. DO NOT make transparent. Completely free of any human ears, hair, face, neck, skin, or hands."
-)
-
-JEWELRY_BANGLES_STUDIO_RULES = (
-    "Pristine luxury jewelry boutique showcase catalog photograph (Kalyan / Joyalukkas / Tanishq luxury hero shot). "
-    "LUXURY SHOWCASE STAND & CONTRAST (BEIGE VELVET & POLISHED GOLD BRASS): The bangles / kada / bracelet are mounted vertically upright around a horizontal cylindrical warm beige / champagne velvet jewelry bangle display bar supported on polished golden brass upright pillars and weighted circular base. "
-    "The stand has a distinct warm beige velvet tone and polished gold brass accents that stand out sharply against the pure solid white background (#FFFFFF)! "
-    "MANDATORY E-COMMERCE BANGLE DISPLAY (OVERRIDE REFERENCE POSE): Regardless of whether the reference photo shows bangles lying flat on a table: "
-    "1. 3D CIRCULAR PERSPECTIVE: Elegant three-quarter perspective highlighting the circular 3D wrist profile, outer circumference carvings, side filigree work, screw/clasp fastenings, and hollow inner curvature. "
-    "2. EXACT PIECE COUNT & UNIFORM SPACING: Mount the EXACT number of pieces from the reference photo! If there are 2 broad kadas in the reference photo, mount EXACTLY 2 kadas side-by-side with an elegant clean gap between them. ABSOLUTELY NEVER add 3, 4, or 5 extra bangles! "
-    "3. BROAD CUFF PROFILE PRESERVATION: If the reference shows broad thick cuff kadas with wide cylindrical walls, replicate the identical wide band width and thick cylindrical walls. DO NOT convert broad kadas into thin skinny round wire bangles! "
-    "PRECIOUS METAL FIDELITY: Exact replication of authentic precious metal alloy (yellow gold, rose gold, white gold, or silver), surface finish, and gemstone settings directly from the reference photo(s). "
-    "8K ULTRA-HD MACRO RESOLUTION (EXTREME ZOOM CLARITY): Hyper-detailed macro studio lighting with crisp specular reflections and tack-sharp detail across the entire circumference. "
-    "SOLID STUDIO WHITE BACKGROUND (STAND INTACT): Pure solid clean studio white background (#FFFFFF) with the beige velvet and brass cylindrical display bar fully intact. DO NOT make transparent. Completely free of any human wrist, hands, arms, or skin."
-)
-
-JEWELRY_STAND_RULES_MAP = {
-    "necklace": JEWELRY_NECKLACE_STUDIO_RULES,
-    "pendant": JEWELRY_NECKLACE_STUDIO_RULES,
-    "choker": JEWELRY_NECKLACE_STUDIO_RULES,
-    "haar": JEWELRY_NECKLACE_STUDIO_RULES,
-    "mangalsutra": JEWELRY_NECKLACE_STUDIO_RULES,
-    "ring": JEWELRY_RING_STUDIO_RULES,
-    "earrings": JEWELRY_EARRINGS_STUDIO_RULES,
-    "jhumkas": JEWELRY_EARRINGS_STUDIO_RULES,
-    "bangles": JEWELRY_BANGLES_STUDIO_RULES,
-    "kada": JEWELRY_BANGLES_STUDIO_RULES,
-    "bracelet": JEWELRY_BANGLES_STUDIO_RULES,
-}
-
 JEWELRY_REFERENCE_RULES = (
-    "Create one studio catalog image from the reference photo. Preserve every visible piece of the matching "
-    "jewelry set together, including the necklace and each visible matching earring or ring. Keep a visible "
-    "pair together. Preserve the exact designs, materials, colors and number of visible pieces. "
-    "Do not invent missing pieces, duplicate ornaments, or include unrelated accessories. Use suitable warm "
-    "beige velvet and brass display stands on a solid white background, with all pieces fully visible and "
-    "without overlap. Remove the person, clothing and other surroundings from the scene."
+    "Edit the supplied product photo into one photorealistic jewelry catalog image. Change only the staging, "
+    "background and lighting. Use the source photo as the authority for every visible jewelry component. "
+    "Preserve piece count, proportions, silhouette, metal hue and finish, stone and pearl colors, material "
+    "placement, bead-row spacing, engraving, links, settings and fringe wherever visible. Retain natural "
+    "asymmetry, patina and fine texture. Keep every visible member of a matching set in one frame at its "
+    "correct relative size. Do not add pieces, stones, motifs, or details that cannot be seen in the source. "
+    "Remove the person, unrelated objects, old display and clutter. Arrange the jewelry on an understated "
+    "matte ivory display suited to its shape. Present a matching set on one coordinated display when practical. "
+    "Use a seamless soft white or off-white studio background, neutral diffuse light and subtle contact shadows. "
+    "Keep every piece fully visible, separated and sharply in focus with comfortable margins. "
+    "Avoid warm color casts, inflated saturation, blown highlights, artificial smoothing, heavy props and text."
 )
 
-SYSTEM_JEWELRY_VISION_PROMPT = """You are a master jewelry gemologist, high-jewelry e-commerce catalog director, and 3D precious ornament analyst (Tanishq, Cartier, Tiffany & Co., CaratLane).
-
-Analyze one jewelry photograph and describe the product or matching set for one studio catalog image.
-If a photo shows a matching set with different jewelry types, such as a necklace with matching earrings, classify it
-as "jewelry_set". Describe every visible member of the set and how many of each are visible, including when worn.
-Count every visible matching component in item_count. Retain the usual category for a pair of the same jewelry type.
-
-CRITICAL PHYSICAL OBJECT COUNT & QUANTITY DISCRIMINATION:
-- Count the EXACT number of physical jewelry pieces visible in the image!
-- If the photo shows ONE SINGLE kada / bangle / bracelet / ring / necklace / earring:
-  Set "item_count": 1, and "piece_descriptor": "exactly 1 standalone single kada/bangle".
-  ABSOLUTELY NEVER default or duplicate a single kada into a pair of 2! ONE kada must remain ONE kada!
-- If the photo shows a pair of 2 matching kadas / bangles:
-  Set "item_count": 2, and "piece_descriptor": "a pair of exactly 2 matching kadas/bangles".
-- If the photo shows 1 pair of matching earrings:
-  Set "item_count": 2, and "piece_descriptor": "exactly 1 matching pair of 2 earrings".
-- Distinguish a single thick broad kada from multiple bangles: a wide cylindrical band with continuous rigid circular wall is ONE kada.
-
-CRITICAL JEWELRY DECONSTRUCTION RULES:
-1. FORENSIC COMPONENT-BY-COMPONENT DECONSTRUCTION:
-   Do NOT provide a short generic title! You must deconstruct the jewelry into its exact anatomical components:
-   - Top Element / Stud / Head Setting: Describe the exact shape (e.g. hemispherical domed center sphere with mirror polish, surrounded by a concentric floral halo of polished gold spherical granulation beads).
-   - Articulation / Connection: Describe the heavy polished jump ring or link connecting the stud to the body.
-   - Main Body / Dome / Medallion / Band: Describe the dome architecture (stepped conical bell, horizontal embossed bands, rows of micro granulation spheres, openwork jaali lattice filigree, engraved motifs).
-   - Hanging Fringe / Drops / Gemstones: Detail the exact dangling accents (e.g. dense cascading fringe of lustrous round natural white seed pearls interlinked with tiny hanging polished gold droplet beads).
-   - Precious Metal & Luster: Authentic metal alloy (22K yellow gold, antique temple gold, rose gold, silver, platinum) with realistic surface texture.
-
-2. VISIBLE DESIGN DETAILS:
-   - Describe the crown, side profile, filigree and engraving visible in the photograph.
-   - For a matching set, describe the construction and design of each visible piece.
-
-3. CATEGORY & LUXURY BOUTIQUE STAND ASSIGNMENT:
-   - "jewelry_set": Coordinated warm beige velvet and brass stands for all visible pieces in the set.
-   - "earrings": Luxury warm beige velvet dual-wing wishbone display stand on polished gold brass stem and circular base.
-   - "necklace": Sculpted luxury warm beige velvet neck bust mannequin stand on polished gold brass circular pedestal.
-   - "ring": Angled 3D warm beige velvet ring display block with polished gold brass trim (30-45 degree isometric hero angle).
-   - "bangles": Horizontal cylindrical warm beige velvet bangle display bar with polished gold brass uprights.
-
-Return strictly valid JSON:
-{
-  "jewelry_item": {
-    "category": "necklace" | "ring" | "earrings" | "bangles" | "jewelry_set",
-    "subcategory": "kada" | "bangle" | "bracelet" | "ring" | "necklace" | "earrings" | "jhumkas" | "pendant" | "jewelry_set",
-    "item_count": 1,
-    "piece_descriptor": "exactly 1 standalone single broad cuff kada",
-    "form_factor": "broad thick cuff kada with wide cylindrical band (approx 25-30mm wide) and thick rigid circular walls",
-    "recognized_label": "22K Antique Gold Hand-Carved Broad Cuff Kada",
-    "metal_type": "22K Antique Warm Yellow Gold with Matte Relief Luster",
-    "gemstone_type": "none (pure solid gold floral relief carvings, no multicolor enamel)",
-    "stand_type": "beige_velvet_brass_t_bar_stand" | "beige_velvet_brass_neck_bust" | "beige_velvet_brass_ring_block" | "beige_velvet_brass_bangle_bar" | "beige_velvet_brass_set_display",
-    "optimal_angle": "0-degree frontal" | "30-45 degree three-quarter isometric",
-    "jewelry_description": "Forensic, multi-component gemologist description detailing the cylindrical band width, floral relief carvings, micro-granulation tiers, and clasp droplets."
-  }
-}"""
+SYSTEM_JEWELRY_VISION_PROMPT = """Inventory the jewelry visible in one reference photograph for a product photo edit.
+Report only what you can see. Never assume purity, brand, hidden construction, missing matching pieces, or measurements.
+Exclude unrelated accessories and staging objects. Count visible items, including pieces in a pair individually.
+Use jewelry_set for coordinated pieces of different types. For other jewelry, use a short snake_case product category.
+Describe each visible component and its relative size, shape, ordering, color, finish and texture. Pay attention to
+alternating or localized bead and stone rows, engraved shapes, settings, links, fringes and clasps when visible.
+Describe a minimal display arrangement suitable for these specific pieces and their viewing angles.
+Return a JSON object with jewelry_item containing category, recognized_label, positive integer item_count,
+piece_descriptor (counts by type as a phrase), form_factor, metal_type (observed color and finish),
+gemstone_type (visible accent materials and colors), jewelry_description, stand_type (short snake_case),
+and display_plan. A category hint is secondary to the photo."""
 
 
 def is_jewelry_domain(text: Any) -> bool:
@@ -2852,276 +2732,101 @@ def is_jewelry_domain(text: Any) -> bool:
     return any(kw in t for kw in jewelry_keywords)
 
 
-def _build_final_jewelry_prompt(jewelry_data: dict[str, Any]) -> str:
-    """Build high-fidelity Qwen prompt for 3D jewelry catalog generation on luxury display stands."""
-    category = str(jewelry_data.get("category", "necklace")).strip().lower()
-    label = str(jewelry_data.get("recognized_label", "Fine Gold Jewelry")).strip()
-    metal = str(jewelry_data.get("metal_type", "22K Yellow Gold")).strip()
-    desc = str(jewelry_data.get("jewelry_description", "")).strip()
-    stand_type = str(jewelry_data.get("stand_type", "beige_velvet_brass_neck_bust")).strip()
+def _build_final_jewelry_prompt(jewelry_data: dict[str, Any], custom_prompt: str | None = None) -> str:
+    sections = [JEWELRY_REFERENCE_RULES]
+    if piece_descriptor := jewelry_data.get("piece_descriptor"):
+        sections.append(f"Display {piece_descriptor} together in one frame.")
+    for key, label in (
+        ("jewelry_description", "Visible construction"),
+        ("form_factor", "Shape and proportions"),
+        ("metal_type", "Observed metal color and finish"),
+        ("gemstone_type", "Observed accents"),
+        ("display_plan", "Display arrangement"),
+    ):
+        if value := jewelry_data.get(key):
+            sections.append(f"{label}: {value}")
+    if custom_prompt and custom_prompt.strip():
+        sections.append(f"Apply compatible staging preferences: {custom_prompt.strip()}")
+    sections.append("Resolve any conflict in favor of the reference jewelry and preserve all visible pieces.")
+    return "\n".join(sections)
 
-    if category == "jewelry_set":
-        return (
-            f"{JEWELRY_REFERENCE_RULES} Display {jewelry_data['piece_descriptor']} together in one frame. "
-            f"Match the reference design for each piece: {desc or label}."
+
+def _jewelry_vision(instruction: str, request: str, *images: Image.Image) -> dict[str, Any]:
+    api_key = os.getenv("OPENAI_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError("Jewelry vision is unavailable. Configure OPENAI_API_KEY.")
+    model = os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini").strip()
+    base_url = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+    content = [{"type": "text", "text": request}]
+    for image in images:
+        encoded = _encode_image_for_vision(image, max_edge=2048, quality=95)
+        content.append({"type": "image_url", "image_url": {
+            "url": f"data:image/jpeg;base64,{encoded}",
+            "detail": "high",
+        }})
+
+    with httpx.Client(timeout=60) as client:
+        response = client.post(
+            f"{base_url}/chat/completions",
+            headers={"Authorization": f"Bearer {api_key}"},
+            json={
+                "model": model,
+                "temperature": 0.1,
+                "max_tokens": 2000,
+                "response_format": {"type": "json_object"},
+                "messages": [
+                    {"role": "system", "content": instruction},
+                    {"role": "user", "content": content},
+                ],
+            },
         )
-
-    studio_rules = JEWELRY_STAND_RULES_MAP.get(category, JEWELRY_NECKLACE_STUDIO_RULES)
-
-    if category == "ring":
-        header = (
-            "Generate an empty luxury jewelry e-commerce studio catalog product photograph showing the standalone "
-            f"precious ring mounted upright inside the cushioned slot of a luxury angled warm beige velvet ring display block with polished gold brass trim. "
-            "OPTIMAL 3D HERO PERSPECTIVE: 30-degree to 45-degree three-quarter isometric angle. "
-            "CROWN AND SIDE DETAIL RECONSTRUCTION: Reconstruct BOTH the top crown / center gemstone AND the intricate "
-            "side shank carvings, side filigree, gallery openwork, and band engravings simultaneously in one single photograph! "
-        )
-    elif category in ("necklace", "pendant", "choker", "haar", "mangalsutra"):
-        header = (
-            "Generate an empty luxury jewelry e-commerce studio catalog product photograph showing the standalone "
-            f"precious {category} mounted and draped symmetrically on a sculpted luxury boutique warm beige velvet neck bust mannequin stand on polished gold brass pedestal. "
-            "0-degree direct frontal upright camera shot, with the necklace looping naturally around the contoured neck bust and "
-            "the central pendant resting flat, centered, and plumb on the front chest of the bust. "
-        )
-    elif category in ("earrings", "jhumkas"):
-        header = (
-            "Generate an empty luxury jewelry boutique showcase catalog product photograph (Amazon Luxury / Tanishq hero shot) showing the matching pair of "
-            f"standalone {category} mounted symmetrically on a luxury sculpted warm beige velvet wishbone dual-wing earring display stand on polished gold brass stem and circular base. "
-            "The top ear-studs / posts are pinned cleanly on the front faces of the beige velvet wings, and BOTH earring bodies (chandeliers, dangles, drops, or domes) hang fully suspended in mid-air below the wings with wide, clean horizontal spacing between them! "
-            "ABSOLUTELY NO EARRING LYING ON THE BASE, TABLE, OR POLE! ZERO OVERLAP! "
-        )
-    else:  # bangles, kada, bracelet
-        item_cnt = int(jewelry_data.get("item_count", 1) or 1)
-        subcat = str(jewelry_data.get("subcategory", category)).strip()
-        if item_cnt == 1:
-            header = (
-                "Generate an empty luxury jewelry boutique showcase catalog product photograph (Kalyan / Tanishq / Joyalukkas luxury hero shot) showing "
-                f"the standalone single {subcat} mounted upright around a horizontal cylindrical warm beige velvet jewelry display bar on polished golden brass upright pillars and weighted base. "
-                f"There must be EXACTLY ONE (1) {subcat} mounted on the bar, showing its wide cylindrical 3D band width and hollow inner circular aperture! "
-                "CRITICAL ZERO-DUPLICATION RULE: ABSOLUTELY DO NOT DUPLICATE OR CREATE A PAIR! EXACTLY 1 SINGLE KADA, NOT 2!"
-            )
-        else:
-            header = (
-                "Generate an empty luxury jewelry boutique showcase catalog product photograph (Kalyan / Tanishq / Joyalukkas luxury hero shot) showing "
-                f"the pair of exactly {item_cnt} matching {category} mounted upright side-by-side around a horizontal cylindrical warm beige velvet jewelry display bar on polished golden brass upright pillars and weighted base. "
-                f"There must be EXACTLY {item_cnt} {category} mounted on the bar, neatly spaced with an elegant clean gap between them, showing their wide cylindrical 3D band width and hollow inner circular apertures! "
-                f"ZERO EXTRA BANGLES! DO NOT generate 3, 4, 5, or more bangles! EXACTLY {item_cnt}!"
-            )
-
-    gemstone = str(jewelry_data.get("gemstone_type", "")).strip()
-    gem_lower = gemstone.lower()
-    has_stones = bool(gemstone) and not any(k in gem_lower for k in ("none", "no stone", "pure solid", "zero stone", "metal only", "no gem"))
-
-    # Dynamic precious metal lock with neutral balanced studio lighting (no artificial yellow tinting)
-    metal_lock = (
-        f"STRICT PRECIOUS METAL & NATURAL LIGHTING FIDELITY: Faithfully preserve the authentic real-world {metal} "
-        "color, tone, saturation, and finish directly from the reference photo! "
-        "DO NOT artificially oversaturate, yellow-tint, or alter the metal color. "
-        "If the metal is antique gold, pale gold, rose gold, silver, or platinum, replicate the exact authentic alloy hue, "
-        "matte finish, or polished reflection with balanced, neutral 5000K-5500K daylight-balanced studio lighting."
-    )
-
-    if has_stones:
-        gem_lock = (
-            f"STRICT GEMSTONE & COLOR FIDELITY: Replicate the authentic gemstone materials and colors ({gemstone}) "
-            "directly from the reference photo! Preserve the exact stone colors, faceted cuts, bezel/prong settings, and placements. "
-            "DO NOT substitute or change stone colors!"
-        )
-    else:
-        gem_lock = (
-            "PURE SOLID METAL FIDELITY (ZERO HALLUCINATED GEMS): The jewelry piece is crafted from pure solid precious metal! "
-            "ABSOLUTELY DO NOT add, embed, or hallucinate white diamonds, clear crystals, or random colored stones into the studs, body, or borders! "
-            "If the reference top stud or body is solid engraved/domed gold, it MUST remain 100% solid gold with zero stones!"
-        )
-
-    if category in ("earrings", "jhumkas"):
-        stud_solid_rule = (
-            "If the reference top stud is a solid gold dome, bead rosette, floral motif, or plate with no center stone, IT MUST BE 100% SOLID GOLD WITH ZERO CENTER DIAMOND OR STONE! "
-            if not has_stones or "pearl" in gem_lower else ""
-        )
-        earring_anatomy_lock = (
-            "STRICT EARRING ANATOMY & TOP STUD FIDELITY: "
-            "1. Top Ear-Stud: Replicate the EXACT top stud motif directly from the reference photo! "
-            f"{stud_solid_rule}"
-            "2. Main Body & Drop: Replicate the authentic silhouette, bells, chandeliers, or drops with 100% fidelity. "
-            "3. Zero jhumka bell distortion: keep the authentic hanging silhouette with pristine plumb hang and 0-degree frontal view."
-        )
-    else:
-        earring_anatomy_lock = ""
-
-    ultra_hd_zoom_lock = (
-        "CRITICAL 8K ULTRA-HD MASTER MACRO RESOLUTION (ZERO BLUR UNDER EXTREME ZOOM): "
-        "The final image MUST be rendered in tack-sharp microscopic macro catalog focus! "
-        "Every single millimeter of the jewelry piece—every individual filigree wire, embossed jaali texture, prong claw, "
-        "faceted diamond edge, gold reflection, and surface engraving—must be razor sharp, crisp, and hyper-detailed. "
-        "Zero blur, zero pixelation, zero digital noise, and zero compression fuzziness. Under extreme deep zoom, "
-        "every single pixel must remain tack-sharp, clean, and perfectly defined!"
-    )
-
-    white_background_lock = (
-        "CRITICAL SOLID STUDIO WHITE BACKGROUND (LUXURY BEIGE VELVET & BRASS STAND 100% INTACT, NOT TRANSPARENT): "
-        "The entire scene MUST be a finished, complete e-commerce studio catalog photograph on a pure solid white background (#FFFFFF). "
-        "DO NOT remove the background! DO NOT make transparent! The luxury display stand (sculpted beige velvet wishbone wings / neck bust / "
-        "ring block / bangle bar with polished gold brass stem and circular base) has a distinct, refined warm beige velvet finish with polished gold brass accents that stands out sharply and crisply against the pure solid white background (#FFFFFF) with subtle realistic contact shadows. "
-        "The stand MUST remain 100% fully intact, visible, and grounded on the pure solid white studio background."
-    )
-
-    item_cnt = int(jewelry_data.get("item_count", 1) or 1)
-    piece_desc = str(jewelry_data.get("piece_descriptor", f"exactly {item_cnt} piece(s)")).strip()
-    form_factor = str(jewelry_data.get("form_factor", "")).strip()
-
-    unit_count_lock = (
-        f"MANDATORY EXACT PIECE COUNT LOCK: The catalog photograph MUST display {piece_desc.upper()}! "
-        f"ABSOLUTELY DO NOT generate extra pieces! If the reference photo shows {item_cnt} piece(s), "
-        f"you MUST generate EXACTLY {item_cnt} piece(s) and NO MORE. "
-        f"Zero hallucinated extra bangles, zero extra rings, zero extra necklaces!"
-    )
-
-    form_factor_lock = (
-        f"MANDATORY FORM FACTOR & BAND PROFILE FIDELITY: Replicate the EXACT physical dimensions and silhouette: {form_factor}. "
-        "If the piece is a broad thick cuff kada, preserve the wide band width and thick cylindrical walls! "
-        "ABSOLUTELY DO NOT reduce broad cuff kadas into thin skinny round wire bangles!"
-    ) if form_factor else ""
-
-    surface_lock = (
-        "STRICT SURFACE TEXTURE & ACCENT FIDELITY: Replicate ONLY the authentic surface carvings, engravings, "
-        "and colors visible in the reference photo! DO NOT invent or hallucinate loud multicolor enamel (meenakari) "
-        "or random colored stones if the reference piece is solid gold with engraved metalwork!"
-    )
-
-    macro_framing_lock = (
-        "CRITICAL MACRO PRODUCT FRAMING (MAXIMUM CANVAS UTILIZATION): "
-        "The jewelry piece must fill 75% to 82% of the canvas frame! "
-        "Professional close-up macro studio crop focusing tightly and intimately on the precious jewelry piece and its luxury showcase mount. "
-        "Eliminate excessive empty dead space so that every micro-facet, gemstone prong, and filigree wire occupies maximum pixel density with razor-sharp zoom clarity!"
-    )
-
-    return (
-        f"{header} "
-        f"{macro_framing_lock} "
-        f"{ultra_hd_zoom_lock} "
-        f"{white_background_lock} "
-        f"{unit_count_lock} "
-        f"{form_factor_lock} "
-        f"{surface_lock} "
-        f"{metal_lock} "
-        f"{gem_lock} "
-        f"{earring_anatomy_lock} "
-        f"Exact jewelry piece to faithfully reconstruct from the reference photo: {desc or label}. "
-        f"{studio_rules}"
-    )
-
-
-def _fallback_jewelry_plan(jewelry_type: str = "auto") -> dict[str, Any]:
-    """Use the reference directly when detailed jewelry analysis is unavailable."""
-    category = jewelry_type if jewelry_type in JEWELRY_STAND_RULES_MAP else "product"
-    return {
-        "category": category,
-        "recognized_label": "Fine Jewelry",
-        "stand_type": "beige_velvet_brass_display",
-        "prompt": JEWELRY_REFERENCE_RULES,
-        "prompt_source": "default_fallback",
-    }
+        response.raise_for_status()
+    result = json.loads(response.json()["choices"][0]["message"]["content"])
+    if not isinstance(result, dict):
+        raise ValueError("Jewelry Vision did not return an object.")
+    return result
 
 
 def analyze_jewelry_and_build_prompts(
     image: Image.Image,
     jewelry_type: str = "auto",
     custom_prompt: str | None = None,
+    *,
+    validate_upload: bool = False,
 ) -> dict[str, Any]:
-    """Build one studio prompt for the jewelry or matching set in a single photo."""
-    if custom_prompt and custom_prompt.strip():
-        return {
-            **_fallback_jewelry_plan(jewelry_type),
-            "prompt": f"{JEWELRY_REFERENCE_RULES} Styling instructions: {custom_prompt.strip()}",
-            "prompt_source": "custom_prompt",
-        }
+    """Build a reference-grounded studio prompt for a single photo."""
+    if validate_upload:
+        from app.core.image_processing.content_validation import validate_image_subject
 
-    api_key = os.getenv("OPENAI_API_KEY", "").strip()
-    if not api_key:
-        logger.warning("OPENAI_API_KEY is not set; using default jewelry fallback plan.")
-        return _fallback_jewelry_plan(jewelry_type)
-
-    model_name = os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini").strip()
-    base_url = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
-
-    encoded_image = _encode_image_for_vision(image)
-    user_text = (
-        "Analyze this single reference photograph. Identify the jewelry or matching set, list every visible "
-        "piece, and describe its materials, stone colors, motifs, and construction. "
-        "If a necklace and matching earrings appear together, describe the whole set as jewelry_set. "
-        "A category hint never excludes matching pieces visible in the photo. "
-        f"Category hint: {jewelry_type}."
-    )
-    user_content = [
-        {"type": "text", "text": user_text},
-        {"type": "image_url", "image_url": {
-            "url": f"data:image/jpeg;base64,{encoded_image}",
-            "detail": "high",
-        }},
-    ]
-
-    payload: dict[str, Any] = {
-        "model": model_name,
-        "temperature": 0.1,
-        "max_tokens": 1000,
-        "response_format": {"type": "json_object"},
-        "messages": [
-            {"role": "system", "content": SYSTEM_JEWELRY_VISION_PROMPT},
-            {"role": "user", "content": user_content},
-        ],
-    }
-
-    try:
-        with httpx.Client(timeout=35.0) as client:
-            resp = client.post(
-                f"{base_url}/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {api_key}",
-                    "Content-Type": "application/json",
-                },
-                json=payload,
+        parsed = validate_image_subject(
+            image,
+            expected="jewelry",
+            prompt_instruction=f"{SYSTEM_JEWELRY_VISION_PROMPT} Category hint: {jewelry_type}.",
+        )
+    else:
+        try:
+            parsed = _jewelry_vision(
+                SYSTEM_JEWELRY_VISION_PROMPT,
+                f"Analyze the visible jewelry. Category hint: {jewelry_type}.",
+                image,
             )
-            resp.raise_for_status()
-            data = resp.json()
+        except (httpx.HTTPError, RuntimeError, ValueError, KeyError, IndexError, TypeError) as exc:
+            logger.warning("Jewelry prompt inventory unavailable (%s); using the source photo.", type(exc).__name__)
+            parsed = {}
 
-        raw_content = data["choices"][0]["message"]["content"]
-        parsed = json.loads(raw_content)
-        item = parsed.get("jewelry_item") or parsed
+    inventory = parsed.get("jewelry_item", {} if validate_upload else parsed)
+    if isinstance(inventory, dict) and inventory:
+        plan = inventory.copy()
+        category = re.sub(r"[^a-z0-9_]+", "_", str(plan.get("category", "")).lower()).strip("_")
+        plan["category"] = category[:48] or "jewelry"
+        count = plan.get("item_count")
+        if type(count) is not int or count < 1:
+            plan.pop("item_count", None)
+        plan["prompt_source"] = "openai_vision"
+    else:
+        plan = {"category": jewelry_type if jewelry_type != "auto" else "jewelry", "prompt_source": "reference"}
+        if evidence := parsed.get("product_evidence"):
+            plan["jewelry_description"] = evidence
 
-        category = str(item.get("category", "necklace")).strip().lower()
-        if category != "jewelry_set" and category not in JEWELRY_STAND_RULES_MAP:
-            category = "necklace"
-        subcat = str(item.get("subcategory", category)).strip().lower()
-        item_cnt = int(item.get("item_count", 1) or 1)
-        piece_desc = str(item.get("piece_descriptor", f"exactly {item_cnt} standalone piece")).strip()
-        form_fact = str(item.get("form_factor", "")).strip()
-        label = str(item.get("recognized_label", "Fine Gold Jewelry")).strip()
-        metal = str(item.get("metal_type", "22K Warm Yellow Gold")).strip()
-        gemstone = str(item.get("gemstone_type", "")).strip()
-        stand = str(item.get("stand_type", "white_neck_bust")).strip()
-        if category == "jewelry_set":
-            stand = "beige_velvet_brass_set_display"
-        angle = str(item.get("optimal_angle", "0-degree frontal")).strip()
-        desc = str(item.get("jewelry_description", label)).strip()
-
-        jewelry_data = {
-            "category": category,
-            "subcategory": subcat,
-            "item_count": item_cnt,
-            "piece_descriptor": piece_desc,
-            "form_factor": form_fact,
-            "recognized_label": label,
-            "metal_type": metal,
-            "gemstone_type": gemstone,
-            "stand_type": stand,
-            "optimal_angle": angle,
-            "jewelry_description": desc,
-        }
-        jewelry_data["prompt"] = _build_final_jewelry_prompt(jewelry_data)
-        jewelry_data["prompt_source"] = f"openai:{model_name}"
-        return jewelry_data
-
-    except Exception as exc:
-        logger.warning("ChatGPT Vision jewelry analysis failed (%s); using fallback.", exc)
-        return _fallback_jewelry_plan(jewelry_type)
+    plan["prompt"] = _build_final_jewelry_prompt(plan, custom_prompt)
+    return plan

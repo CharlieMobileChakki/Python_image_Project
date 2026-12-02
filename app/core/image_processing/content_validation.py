@@ -9,12 +9,26 @@ from fastapi import HTTPException
 from PIL import Image, ImageOps
 
 
-def validate_image_subject(image_bytes: bytes, expected: str = "product") -> None:
+def validate_image_subject(
+    source: bytes | Image.Image,
+    expected: str = "product",
+    *,
+    prompt_instruction: str = "",
+) -> dict:
+    """Validate the subject and optionally collect prompt details in the same request."""
     try:
-        image = ImageOps.exif_transpose(Image.open(io.BytesIO(image_bytes))).convert("RGB")
-        image.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
+        if isinstance(source, Image.Image):
+            image = source.copy()
+        else:
+            with Image.open(io.BytesIO(source)) as uploaded:
+                image = ImageOps.exif_transpose(uploaded).convert("RGB")
+        max_edge = 2048 if prompt_instruction else 1024
+        image.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
         buffer = io.BytesIO()
-        image.save(buffer, format="JPEG", quality=90)
+        if prompt_instruction:
+            image.save(buffer, format="JPEG", quality=95, subsampling=0)
+        else:
+            image.save(buffer, format="JPEG", quality=90)
     except Exception as exc:
         raise HTTPException(422, "Cannot decode uploaded image.") from exc
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
@@ -47,15 +61,21 @@ def validate_image_subject(image_bytes: bytes, expected: str = "product") -> Non
             "Classify it as jewelry when the set is prominent and its individual ornaments are clearly visible. "
             "Treat incidental jewelry on a photo focused on clothing or a portrait as incidental."
         )
+    if prompt_instruction:
+        instruction += (
+            "\nIf the upload is eligible jewelry, include the requested jewelry_item within the same JSON "
+            "object as the classification fields. Keep the classification fields in every response.\n"
+            + prompt_instruction
+        )
     try:
-        with httpx.Client(timeout=35.0) as client:
+        with httpx.Client(timeout=60.0 if prompt_instruction else 35.0) as client:
             response = client.post(
                 os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/") + "/chat/completions",
                 headers={"Authorization": f"Bearer {api_key}"},
                 json={
                     "model": os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini"),
                     "temperature": 0,
-                    "max_tokens": 300,
+                    "max_tokens": 2000 if prompt_instruction else 300,
                     "response_format": {"type": "json_object"},
                     "messages": [
                         {"role": "system", "content": instruction},
@@ -132,3 +152,4 @@ def validate_image_subject(image_bytes: bytes, expected: str = "product") -> Non
         message = "No supported clothing, jewelry or fashion accessory detected. Please upload a clear product photo."
     if not accepted:
         raise HTTPException(422, message)
+    return result

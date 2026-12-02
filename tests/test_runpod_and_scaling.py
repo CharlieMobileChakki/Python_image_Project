@@ -235,6 +235,19 @@ class TestGpuWorkerAndStudioPipeline(unittest.TestCase):
             self.assertIn("image_base64", res)
             self.assertEqual(res["metadata"]["gpu_name"], "RTX A6000")
 
+            detail_source = base64.b64encode(_make_png_bytes(size=(1536, 1100))).decode("ascii")
+            with patch.object(rp_handler, "run_inference_sync", return_value=(out_bytes, {}, fake_meta)) as infer:
+                result = rp_handler.handler({"input": {
+                    "image_base64": detail_source,
+                    "prompt": "Stage the matching jewelry set",
+                    "width": 2048,
+                    "height": 2048,
+                    "preserve_reference": True,
+                }})
+            self.assertIn("image_base64", result)
+            self.assertEqual(infer.call_args.kwargs["ref_img"].size, (1536, 1100))
+            self.assertTrue(infer.call_args.kwargs["preserve_reference"])
+
     def test_http_worker_and_backend_routes_clean(self):
         worker_dir = str(Path(__file__).resolve().parent.parent / "gpu_worker")
         if worker_dir not in sys.path:

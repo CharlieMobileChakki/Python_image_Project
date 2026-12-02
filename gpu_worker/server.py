@@ -29,6 +29,7 @@ from starlette.concurrency import run_in_threadpool
 from engine import (
     API_KEY,
     MODEL_ID,
+    DETAIL_REFERENCE_EDGE,
     OUTPUT_HEIGHT,
     OUTPUT_WIDTH,
     get_gpu_info,
@@ -57,6 +58,7 @@ def _verify_api_key(x_api_key: Optional[str]) -> None:
 async def _read_uploaded_ref_images(
     image: Optional[UploadFile],
     images: Optional[list[UploadFile]],
+    preserve_reference: bool = False,
 ) -> Image.Image | list[Image.Image]:
     """Decode one or multiple uploaded reference images cleanly via shared engine helpers."""
     uploads = [f for f in ([image] if image else []) + list(images or []) if f is not None]
@@ -73,7 +75,13 @@ async def _read_uploaded_ref_images(
             raise HTTPException(status_code=400, detail=f"Empty image uploaded ({upload.filename or 'file'}).")
         raw_bytes_list.append(raw)
 
+    if preserve_reference:
+        if len(raw_bytes_list) != 1:
+            raise HTTPException(status_code=400, detail="Detail-preserving mode takes one reference photo.")
+
     try:
+        if preserve_reference:
+            return prepare_ref_image(raw_bytes_list[0], max_in=DETAIL_REFERENCE_EDGE)
         return (
             prepare_ref_images(raw_bytes_list)
             if len(raw_bytes_list) > 1
@@ -101,6 +109,7 @@ def _background_job_runner(
     width: Optional[int] = None,
     height: Optional[int] = None,
     negative_prompt: Optional[str] = None,
+    preserve_reference: bool = False,
 ) -> None:
     with _jobs_lock:
         if job_id in _jobs:
@@ -116,6 +125,7 @@ def _background_job_runner(
             width=width,
             height=height,
             negative_prompt=negative_prompt,
+            preserve_reference=preserve_reference,
         )
         with _jobs_lock:
             if job_id in _jobs:
@@ -164,13 +174,14 @@ async def submit_job(
     seed: Optional[int] = Form(None),
     width: Optional[int] = Form(None),
     height: Optional[int] = Form(None),
+    preserve_reference: bool = Form(False),
     x_api_key: Optional[str] = Header(default=None),
 ):
     """Submit an async Qwen-Image-2.1-Turbo generation job."""
     _verify_api_key(x_api_key)
     _prune_old_jobs()
 
-    ref_img = await _read_uploaded_ref_images(image, images)
+    ref_img = await _read_uploaded_ref_images(image, images, preserve_reference)
 
     job_id = uuid.uuid4().hex[:12]
     with _jobs_lock:
@@ -184,7 +195,7 @@ async def submit_job(
 
     thread = threading.Thread(
         target=_background_job_runner,
-        args=(job_id, ref_img, prompt, steps, guidance_scale, seed, width, height, negative_prompt),
+        args=(job_id, ref_img, prompt, steps, guidance_scale, seed, width, height, negative_prompt, preserve_reference),
         daemon=True,
     )
     thread.start()
@@ -235,12 +246,13 @@ async def generate_garment(
     seed: Optional[int] = Form(None),
     width: Optional[int] = Form(None),
     height: Optional[int] = Form(None),
+    preserve_reference: bool = Form(False),
     x_api_key: Optional[str] = Header(default=None),
 ):
     """Run synchronous Qwen-Image-2.1-Turbo generation in worker thread so /health stays responsive."""
     _verify_api_key(x_api_key)
 
-    ref_img = await _read_uploaded_ref_images(image, images)
+    ref_img = await _read_uploaded_ref_images(image, images, preserve_reference)
 
     try:
         png_bytes, headers, _ = await run_in_threadpool(
@@ -253,6 +265,7 @@ async def generate_garment(
             width=width,
             height=height,
             negative_prompt=negative_prompt,
+            preserve_reference=preserve_reference,
         )
     except Exception as exc:
         logger.exception("Qwen-Image-2.1-Turbo inference error: %s", exc)

@@ -354,6 +354,8 @@ def _build_http_files_payload(
             ("images", (f"reference_{idx}.jpg", raw, "image/jpeg"))
             for idx, raw in enumerate(img_bytes[:10])
         ]
+    if img_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+        return {"image": ("reference.png", img_bytes, "image/png")}
     return {"image": ("reference.jpg", img_bytes, "image/jpeg")}
 
 
@@ -364,42 +366,43 @@ def _call_http_worker_generate(
     seed: int | None,
     timeout_sec: float,
 ) -> tuple[Image.Image, dict[str, Any]]:
-    """Call standard FastAPI HTTP GPU worker (`/generate` fast-path with `/jobs` fallback)."""
+    """Queue detailed jobs and use the direct fast path for standard jobs."""
     headers = _http_headers()
     files_payload = _build_http_files_payload(img_bytes)
     t_start = time.perf_counter()
     is_cloudflare = "trycloudflare.com" in remote_url
     direct_timeout = min(timeout_sec, 60.0 if is_cloudflare else 150.0)
 
-    try:
-        with httpx.Client(timeout=direct_timeout) as fast_client:
-            logger.info("Calling direct /generate on GPU worker %s (timeout=%.0fs)...", remote_url, direct_timeout)
-            gen_resp = fast_client.post(
-                f"{remote_url}/generate",
-                headers=headers,
-                files=files_payload,
-                data=form_data,
-            )
-            if gen_resp.status_code == 200 and gen_resp.headers.get("content-type", "").startswith("image/"):
-                out_img = Image.open(io.BytesIO(gen_resp.content)).convert("RGB")
-                gpu_time = gen_resp.headers.get("X-Inference-Time-Sec", str(round(time.perf_counter() - t_start, 2)))
-                meta = {
-                    "model": gen_resp.headers.get("X-Model-Name", "Qwen/Qwen-Image-2.1-Turbo"),
-                    "gpu_name": gen_resp.headers.get("X-GPU-Name", "NVIDIA GPU"),
-                    "vram_gb": gen_resp.headers.get("X-VRAM-GB", ""),
-                    "inference_time_sec": str(gpu_time),
-                    "seed": gen_resp.headers.get("X-Seed", str(seed or "")),
-                    "execution_mode": "http_direct_sync",
-                }
-                return out_img, meta
-    except httpx.ReadTimeout as timeout_exc:
-        if not is_cloudflare:
-            raise RuntimeError(
-                f"GPU Worker /generate timed out after {direct_timeout:.0f}s: {timeout_exc}"
-            ) from timeout_exc
-        logger.info("Direct /generate hit tunnel cutoff (%s), switching to async /jobs...", timeout_exc)
-    except Exception as fast_exc:
-        logger.info("Direct /generate unavailable (%s), falling back to /jobs queue...", fast_exc)
+    if form_data.get("preserve_reference") != "true":
+        try:
+            with httpx.Client(timeout=direct_timeout) as fast_client:
+                logger.info("Calling direct /generate on GPU worker %s (timeout=%.0fs)...", remote_url, direct_timeout)
+                gen_resp = fast_client.post(
+                    f"{remote_url}/generate",
+                    headers=headers,
+                    files=files_payload,
+                    data=form_data,
+                )
+                if gen_resp.status_code == 200 and gen_resp.headers.get("content-type", "").startswith("image/"):
+                    out_img = Image.open(io.BytesIO(gen_resp.content)).convert("RGB")
+                    gpu_time = gen_resp.headers.get("X-Inference-Time-Sec", str(round(time.perf_counter() - t_start, 2)))
+                    meta = {
+                        "model": gen_resp.headers.get("X-Model-Name", "Qwen/Qwen-Image-2.1-Turbo"),
+                        "gpu_name": gen_resp.headers.get("X-GPU-Name", "NVIDIA GPU"),
+                        "vram_gb": gen_resp.headers.get("X-VRAM-GB", ""),
+                        "inference_time_sec": str(gpu_time),
+                        "seed": gen_resp.headers.get("X-Seed", str(seed or "")),
+                        "execution_mode": "http_direct_sync",
+                    }
+                    return out_img, meta
+        except httpx.ReadTimeout as timeout_exc:
+            if not is_cloudflare:
+                raise RuntimeError(
+                    f"GPU Worker /generate timed out after {direct_timeout:.0f}s: {timeout_exc}"
+                ) from timeout_exc
+            logger.info("Direct /generate hit tunnel cutoff (%s), switching to async /jobs...", timeout_exc)
+        except Exception as fast_exc:
+            logger.info("Direct /generate unavailable (%s), falling back to /jobs queue...", fast_exc)
 
     with httpx.Client(timeout=45.0) as client:
         submit_resp = None
@@ -475,6 +478,8 @@ def _call_http_worker_generate(
         "gpu_name": result_resp.headers.get("X-GPU-Name", "NVIDIA GPU"),
         "vram_gb": result_resp.headers.get("X-VRAM-GB", "48.0"),
         "seed": result_resp.headers.get("X-Seed", str(seed or "")),
+        "conditioning_applied": {"true": True, "false": False}.get(result_resp.headers.get("X-Conditioning-Applied")),
+        "reference_detail_preserved": result_resp.headers.get("X-Reference-Detail-Preserved") == "true",
         "execution_mode": "http_async_queue",
     }
     return generated_img, metadata
@@ -489,6 +494,7 @@ def generate_garment_via_gpu(
     seed: int | None = None,
     width: int | None = None,
     height: int | None = None,
+    preserve_reference: bool = False,
     **kwargs: Any,
 ) -> tuple[Image.Image, dict[str, Any]]:
     """Generate studio PNG via configured GPU backend (single or multi-image RunPod/HTTP cluster)."""
@@ -500,7 +506,17 @@ def generate_garment_via_gpu(
     if not configured:
         raise RuntimeError(msg)
 
-    if isinstance(reference_image, list):
+    if preserve_reference:
+        if isinstance(reference_image, list):
+            raise ValueError("The detail-preserving mode takes one reference photo.")
+        reference = reference_image.convert("RGB")
+        reference.thumbnail((1536, 1536), Image.Resampling.LANCZOS)
+        buffer = io.BytesIO()
+        reference.save(buffer, format="PNG", compress_level=1)
+        http_files_input = buffer.getvalue()
+        img_bytes_list = [http_files_input]
+        is_multi = False
+    elif isinstance(reference_image, list):
         refs = [img for img in reference_image if img is not None][:10]
         if not refs:
             raise ValueError("reference_image list cannot be empty.")
@@ -534,6 +550,8 @@ def generate_garment_via_gpu(
                     "steps": int(steps),
                     "guidance_scale": float(guidance_scale),
                 }
+                if preserve_reference:
+                    payload["preserve_reference"] = True
                 if negative_prompt:
                     payload["negative_prompt"] = str(negative_prompt)
                 if is_multi:
@@ -553,6 +571,8 @@ def generate_garment_via_gpu(
                     raise RuntimeError("RunPod completed without 'image_base64' in output.")
                 out_img = Image.open(io.BytesIO(base64.b64decode(b64_out))).convert("RGB")
                 raw_meta = output.get("metadata") or {}
+                if preserve_reference and raw_meta.get("reference_detail_preserved") is not True:
+                    raise RuntimeError("RunPod worker must be redeployed to preserve jewelry reference detail.")
                 meta = {
                     "model": raw_meta.get("model", "Qwen/Qwen-Image-2.1-Turbo"),
                     "worker_version": raw_meta.get("worker_version", "remote_container_pre_telemetry"),
@@ -575,6 +595,8 @@ def generate_garment_via_gpu(
                 "steps": str(steps),
                 "guidance_scale": str(guidance_scale),
             }
+            if preserve_reference:
+                form_data["preserve_reference"] = "true"
             if negative_prompt:
                 form_data["negative_prompt"] = str(negative_prompt)
             if seed is not None:
@@ -584,7 +606,10 @@ def generate_garment_via_gpu(
             if height and height > 0:
                 form_data["height"] = str(height)
 
-            return _call_http_worker_generate(url, http_files_input, form_data, seed=seed, timeout_sec=timeout_sec)
+            out_img, meta = _call_http_worker_generate(url, http_files_input, form_data, seed=seed, timeout_sec=timeout_sec)
+            if preserve_reference and meta.get("reference_detail_preserved") is not True:
+                raise RuntimeError("HTTP GPU worker must be redeployed to preserve jewelry reference detail.")
+            return out_img, meta
 
         except Exception as exc:
             last_exc = exc

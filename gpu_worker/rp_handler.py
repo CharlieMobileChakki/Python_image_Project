@@ -22,6 +22,7 @@ import runpod
 
 from engine import (
     MODEL_ID,
+    DETAIL_REFERENCE_EDGE,
     OUTPUT_HEIGHT,
     OUTPUT_WIDTH,
     WORKER_VERSION,
@@ -84,12 +85,17 @@ def handler(job: dict[str, Any]) -> dict[str, Any]:
     if not prompt:
         return {"error": "Missing 'prompt' in job input."}
 
+    preserve_reference = job_input.get("preserve_reference") is True
+    if preserve_reference and len(raw_bytes_list) != 1:
+        return {"error": "Detail-preserving mode takes one reference photo."}
+
     try:
-        ref_img = (
-            prepare_ref_images(raw_bytes_list)
-            if len(raw_bytes_list) > 1
-            else prepare_ref_image(raw_bytes_list[0])
-        )
+        if preserve_reference:
+            ref_img = prepare_ref_image(raw_bytes_list[0], max_in=DETAIL_REFERENCE_EDGE)
+        elif len(raw_bytes_list) > 1:
+            ref_img = prepare_ref_images(raw_bytes_list)
+        else:
+            ref_img = prepare_ref_image(raw_bytes_list[0])
         steps = int(job_input.get("steps") or 12)
         guidance_scale = float(job_input.get("guidance_scale") or 1.4)
         raw_seed = job_input.get("seed")
@@ -109,6 +115,7 @@ def handler(job: dict[str, Any]) -> dict[str, Any]:
             width=width,
             height=height,
             negative_prompt=negative_prompt,
+            preserve_reference=preserve_reference,
         )
         return {
             "image_base64": base64.b64encode(png_bytes).decode("ascii"),

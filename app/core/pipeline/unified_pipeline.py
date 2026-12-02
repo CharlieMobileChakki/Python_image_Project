@@ -590,50 +590,50 @@ def execute_jewelry_studio_pipeline(
     include_base64: bool = False,
     t_start: float | None = None,
     item_count_override: int | None = None,
+    jewelry_plan: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Execute 3D Luxury Jewelry Studio Pipeline via direct Qwen 2.1 GPU generation."""
+    """Generate one high-resolution Qwen studio image from one jewelry photo."""
     if t_start is None:
         t_start = time.perf_counter()
 
     t_prompt_start = time.perf_counter()
-    jewelry_plan = analyze_jewelry_and_build_prompts(
+    jewelry_plan = jewelry_plan or analyze_jewelry_and_build_prompts(
         image=image_rgb,
         jewelry_type=jewelry_type,
         custom_prompt=custom_prompt,
     )
     prompt_time_ms = round((time.perf_counter() - t_prompt_start) * 1000, 2)
 
-    cat = jewelry_plan.get("category", "necklace")
-    label = jewelry_plan.get("recognized_label", "Fine Gold Jewelry")
-    prompt = jewelry_plan.get("prompt", "")
-    expected_cnt = jewelry_plan.get("item_count", 1)
+    cat = jewelry_plan["category"]
+    label = jewelry_plan.get("recognized_label") or "Fine Jewelry"
+    stand = jewelry_plan.get("stand_type") or "matte_ivory_display"
+    prompt = jewelry_plan["prompt"]
+    expected_count = jewelry_plan.get("item_count")
     if item_count_override and cat != "jewelry_set":
-        expected_cnt = item_count_override
-    stand = jewelry_plan.get("stand_type", _JEWELRY_STAND_MAP.get(cat, "beige_velvet_brass_neck_bust"))
+        expected_count = item_count_override
 
-    thumbnail = image_rgb.copy()
-    thumbnail.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
-    reference = Image.new("RGB", (1024, 1024), "white")
-    reference.paste(thumbnail, ((1024 - thumbnail.width) // 2, (1024 - thumbnail.height) // 2))
-    reference = enhance_jewelry_micro_relief(reference)
     t_gpu_start = time.perf_counter()
-    generated_raw, gpu_meta = generate_garment_via_gpu(
-        reference_image=reference,
+    canvas_size = (2048, 2048)
+    generated, gpu_meta = generate_garment_via_gpu(
+        reference_image=image_rgb,
         prompt=prompt,
-        steps=26,
-        guidance_scale=2.5,
-        width=1024,
-        height=1024,
+        width=canvas_size[0],
+        height=canvas_size[1],
+        steps=int(os.getenv("QWEN_JEWELRY_STEPS", "8")),
+        guidance_scale=1.0,
+        preserve_reference=True,
     )
     gpu_time_ms = round((time.perf_counter() - t_gpu_start) * 1000, 2)
+    if generated.size != canvas_size:
+        raise RuntimeError("Qwen did not return a native 2048x2048 jewelry image. Check the GPU worker deployment.")
+    if gpu_meta.get("conditioning_applied") is False:
+        raise RuntimeError("Qwen GPU worker did not apply the jewelry reference image.")
 
-    t_post_start = time.perf_counter()
     out_filename = f"{job_id}_jewelry_{cat}.png"
-    hd_output = _save_jewelry_output(reference, generated_raw, out_filename)
-    val_metrics = validate_product_output(image_rgb, hd_output, expected_count=expected_cnt)
-    postprocess_ms = round((time.perf_counter() - t_post_start) * 1000, 2)
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    generated.save(OUTPUT_DIR / out_filename, format="PNG", compress_level=1)
 
-    b64_data = image_to_base64_data_uri(hd_output) if include_base64 else None
+    b64_data = image_to_base64_data_uri(generated) if include_base64 else None
     total_time_ms = round((time.perf_counter() - t_start) * 1000, 2)
     total_time_sec = round(total_time_ms / 1000.0, 2)
 
@@ -648,15 +648,14 @@ def execute_jewelry_studio_pipeline(
         "resolution": "2048x2048",
         "stand_type": stand,
         "presentation_mode": "mode_c_display_stand",
-        "detected_item_count": val_metrics.get("detected_count", expected_cnt),
-        "validation_metrics": val_metrics,
-        "engine": f"{gpu_meta.get('gpu_name', 'NVIDIA GPU')} Turbo (bfloat16)",
-        "gpu_name": gpu_meta.get("gpu_name", "NVIDIA GPU"),
+        "detected_item_count": jewelry_plan.get("item_count"),
+        "engine": gpu_meta["model"],
+        "gpu_name": gpu_meta.get("gpu_name"),
+        "gpu_job_id": gpu_meta.get("job_id"),
+        "runpod_job_id": gpu_meta.get("runpod_job_id"),
         "views_analyzed": 1,
         "output_png_base64": b64_data,
-        "confidence": val_metrics.get("mask_quality", 0.98),
-        "garment_preservation_status": "preserved" if val_metrics.get("verified", True) else "modified",
-        "validation_errors": [] if val_metrics.get("verified", True) else [val_metrics.get("count_status", "Check count")],
+        "validation_errors": [],
     }
 
     return {
@@ -676,13 +675,11 @@ def execute_jewelry_studio_pipeline(
         "diagnostics": {
             "category": cat,
             "stand_type": stand,
-            "detected_item_count": val_metrics.get("detected_count", expected_cnt),
-            "expected_count": expected_cnt,
+            "source_item_count": jewelry_plan.get("item_count"),
+            "expected_count": expected_count,
             "views_analyzed": 1,
             "prompt_time_ms": prompt_time_ms,
             "gpu_generation_time_ms": gpu_time_ms,
-            "postprocess_time_ms": postprocess_ms,
-            "validation": val_metrics,
         },
     }
 
@@ -695,15 +692,16 @@ def process_garment_pipeline(
     item_count_override: int | None = None,
     force_jewelry: bool = False,
     job_id: str | None = None,
+    jewelry_plan: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Execute the Direct 1024x1024 Studio Generation Pipeline (strictly separated Cloth vs Jewelry)."""
     t_start = time.perf_counter()
     job_id = job_id or uuid.uuid4().hex[:10]
 
     if isinstance(image_bytes, list):
-        images_rgb = [load_image_bytes(b) for b in image_bytes if b]
+        images_rgb = [load_image_bytes(b, normalize_color=force_jewelry) for b in image_bytes if b]
     else:
-        images_rgb = [load_image_bytes(image_bytes)]
+        images_rgb = [load_image_bytes(image_bytes, normalize_color=force_jewelry)]
 
     if not images_rgb:
         raise ValueError("No valid image data provided to pipeline.")
@@ -732,6 +730,7 @@ def process_garment_pipeline(
             include_base64=include_base64,
             t_start=t_start,
             item_count_override=item_count_override,
+            jewelry_plan=jewelry_plan,
         )
 
     if is_jewelry_domain(target_garment):

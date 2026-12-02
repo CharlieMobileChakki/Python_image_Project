@@ -1,6 +1,6 @@
 # Arangtik Garment AI — Direct 1024×1024 Studio Generator
 
-Lightweight FastAPI orchestrator and web UI that pairs **ChatGPT Vision** with a remote **Qwen/Qwen-Image-2.1-Turbo** GPU worker (RunPod Serverless or HTTP GPU servers) to generate clean **`1024×1024` white-background PNG** catalog photos for apparel and jewelry.
+Lightweight FastAPI orchestrator and web UI that pairs **ChatGPT Vision** with a remote **Qwen/Qwen-Image-2.1-Turbo** GPU worker (RunPod Serverless or HTTP GPU servers) for apparel catalog photos. The jewelry endpoint uses OpenAI Vision for prompt preparation and Qwen for generation, returning native **`2048×2048` PNGs** with matching sets kept together.
 
 ## Stack
 

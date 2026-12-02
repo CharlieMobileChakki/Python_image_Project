@@ -37,6 +37,7 @@ PRELOAD_MODEL = os.getenv("PRELOAD_MODEL", "false").strip().lower() in ("1", "tr
 AUTO_WARMUP_QWEN = os.getenv("AUTO_WARMUP_QWEN", "true").strip().lower() in ("1", "true", "yes")
 OUTPUT_WIDTH = int(os.getenv("QWEN_OUTPUT_WIDTH", "1024"))
 OUTPUT_HEIGHT = int(os.getenv("QWEN_OUTPUT_HEIGHT", "1024"))
+DETAIL_REFERENCE_EDGE = 1536
 
 _pipeline = None
 _pipeline_warming = False
@@ -320,6 +321,7 @@ def run_inference_sync(
     width: Optional[int] = None,
     height: Optional[int] = None,
     negative_prompt: Optional[str] = None,
+    preserve_reference: bool = False,
 ) -> tuple[bytes, dict[str, str], dict[str, Any]]:
     """Run direct Qwen-Image-2.1-Turbo single or multi-image generation and encode RGB PNG bytes."""
     pipe = load_qwen21_pipeline()
@@ -358,6 +360,10 @@ def run_inference_sync(
             gc.collect()
             torch.cuda.empty_cache()
 
+    call_params = inspect.signature(pipe.__call__).parameters
+    if preserve_reference and ("image" not in call_params or "output_resolution" not in call_params):
+        raise RuntimeError("The installed Qwen pipeline does not support detailed image conditioning.")
+
     with _pipe_lock, torch.inference_mode():
         if is_multi:
             _set_low_vram_mode(pipe, enabled=True, slice_attention=False)
@@ -370,7 +376,10 @@ def run_inference_sync(
             "use_kv_cache": len(ref_list) <= 2,
             "generator": generator,
         }
-        call_params = inspect.signature(pipe.__call__).parameters
+        if preserve_reference:
+            ref_width, ref_height = ref_list[0].size
+            # Qwen uses this value for its internal reference resize even with explicit output dimensions.
+            pipe_kwargs["output_resolution"] = max(1024, round((ref_width * ref_height) ** 0.5))
         if "num_inference_steps" in call_params and steps and steps > 0:
             pipe_kwargs["num_inference_steps"] = int(steps)
         if "true_cfg_scale" in call_params and guidance_scale and guidance_scale > 0:
@@ -388,16 +397,18 @@ def run_inference_sync(
                 if not _is_cuda_oom(oom_exc):
                     raise
                 logger.warning(
-                    "CUDA OOM on refs=%d (%s); retrying with attention slicing + compact 384px refs...",
+                    "CUDA OOM on refs=%d (%s); retrying with attention slicing (preserve_reference=%s).",
                     len(ref_list),
                     oom_exc,
+                    preserve_reference,
                 )
                 gc.collect()
                 if torch.cuda.is_available():
                     torch.cuda.empty_cache()
                 _set_low_vram_mode(pipe, enabled=True, slice_attention=True)
-                compact_refs = [_cap_pil_edge(img, 384) for img in ref_list]
-                pipe_kwargs["image"] = compact_refs[0] if len(compact_refs) == 1 else compact_refs
+                if not preserve_reference:
+                    compact_refs = [_cap_pil_edge(img, 384) for img in ref_list]
+                    pipe_kwargs["image"] = compact_refs[0] if len(compact_refs) == 1 else compact_refs
                 pipe_kwargs["use_kv_cache"] = False
                 pipe_kwargs["generator"] = torch.Generator("cpu").manual_seed(used_seed)
                 result = pipe(**pipe_kwargs)
@@ -406,7 +417,7 @@ def run_inference_sync(
             del result
             logger.info("Qwen pipe execution finished in %.2fs", time.perf_counter() - t_pipe)
         finally:
-            if is_multi or hasattr(pipe, "disable_attention_slicing"):
+            if is_multi or preserve_reference or hasattr(pipe, "disable_attention_slicing"):
                 _set_low_vram_mode(pipe, enabled=False, slice_attention=False)
             if is_multi and torch.cuda.is_available():
                 gc.collect()
@@ -425,6 +436,7 @@ def run_inference_sync(
         "X-Worker-Version": WORKER_VERSION,
         "X-Pipeline-Class": type(pipe).__name__,
         "X-Conditioning-Applied": str("image" in pipe_kwargs and pipe_image is not None).lower(),
+        "X-Reference-Detail-Preserved": str(preserve_reference).lower(),
         "X-GPU-Name": str(gpu_info["gpu_name"]),
         "X-VRAM-GB": str(gpu_info["vram_total_gb"]),
         "X-Inference-Time-Sec": str(elapsed),
@@ -436,6 +448,7 @@ def run_inference_sync(
         "pipeline_class": type(pipe).__name__,
         "conditioning_supported": "image" in call_params,
         "conditioning_applied": bool("image" in pipe_kwargs and pipe_image is not None),
+        "reference_detail_preserved": preserve_reference,
         "conditioning_mode": "image_and_prompt" if ("image" in call_params) else "text_to_image_only",
         "gpu_name": gpu_info["gpu_name"],
         "vram_total_gb": gpu_info["vram_total_gb"],

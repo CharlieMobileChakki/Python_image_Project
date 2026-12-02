@@ -15,7 +15,8 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from starlette.concurrency import run_in_threadpool
 
-from app.core.flow_b.prompt_generator import is_jewelry_domain
+from app.core.flow_b.prompt_generator import analyze_jewelry_and_build_prompts, is_jewelry_domain
+from app.core.image_processing import load_image_bytes
 from app.core.pipeline import OUTPUT_DIR, process_garment_pipeline
 from app.schemas import ProcessGarmentResponse
 
@@ -56,8 +57,8 @@ def get_semaphore() -> asyncio.Semaphore:
     return _semaphore
 
 
-async def validate_and_read_image(file: UploadFile, expected: str = "product") -> bytes:
-    """Validate content type and size limits, returning raw bytes."""
+async def _read_image_upload(file: UploadFile) -> bytes:
+    """Validate the upload type and size, returning raw bytes."""
     if file.content_type not in ALLOWED_CONTENT_TYPES:
         raise HTTPException(status_code=415, detail="Supported image formats are JPG, PNG, and WEBP.")
     image_bytes = await file.read(MAX_UPLOAD_BYTES + 1)
@@ -68,7 +69,13 @@ async def validate_and_read_image(file: UploadFile, expected: str = "product") -
             status_code=413,
             detail=f"Image exceeds upload limit of {MAX_UPLOAD_BYTES // (1024 * 1024)} MB.",
         )
+    return image_bytes
+
+
+async def validate_and_read_image(file: UploadFile, expected: str = "product") -> bytes:
     from app.core.image_processing.content_validation import validate_image_subject
+
+    image_bytes = await _read_image_upload(file)
 
     await run_in_threadpool(validate_image_subject, image_bytes, expected)
     return image_bytes
@@ -290,14 +297,23 @@ async def jewelry_studio_endpoint(
         if batch_id and wants_image:
             raise HTTPException(status_code=400, detail="Use JSON response format for multiple jewelry photos.")
 
-        # Validate the whole request before starting GPU generation.
+        # Prepare all prompts and validate uploads before starting GPU generation.
+        plans = []
         async with get_semaphore():
             for upload in uploads:
-                await validate_and_read_image(upload, expected="jewelry")
+                image_bytes = await _read_image_upload(upload)
+                image = await run_in_threadpool(load_image_bytes, image_bytes, normalize_color=True)
+                plans.append(await run_in_threadpool(
+                    analyze_jewelry_and_build_prompts,
+                    image,
+                    jewelry_type=jewelry_norm,
+                    custom_prompt=custom_prompt,
+                    validate_upload=True,
+                ))
                 await upload.seek(0)
 
         results = []
-        for index, upload in enumerate(uploads, start=1):
+        for index, (upload, plan) in enumerate(zip(uploads, plans), start=1):
             async with get_semaphore():
                 result = await run_in_threadpool(
                     process_garment_pipeline,
@@ -307,6 +323,7 @@ async def jewelry_studio_endpoint(
                     custom_prompt=custom_prompt,
                     item_count_override=item_count_override,
                     force_jewelry=True,
+                    jewelry_plan=plan,
                     job_id=f"{batch_id}_{index:03d}" if batch_id else None,
                 )
                 results.append(result)

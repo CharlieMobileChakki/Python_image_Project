@@ -14,7 +14,7 @@ Complete backend integration reference for connecting a **Node.js / Express / Ne
 - **Base URL:** `http://<PYTHON_HOST>:8000` (local dev: `http://127.0.0.1:8000`)
 - **Supported Image Formats:** `image/jpeg`, `image/png`, `image/webp`
 - **Max Upload Size:** `15 MB` per file (`MAX_UPLOAD_BYTES` env, default `15 * 1024 * 1024`; `/api/qwen-image` allows `25 MB`)
-- **Timeouts:** Generation calls typically take **5–30 seconds** (or longer on cold GPU start), so configure Node.js HTTP timeouts to **60–120 seconds**.
+- **Timeouts:** Generation calls typically take **5–30 seconds** (or longer on cold GPU start), so allow **60–120 seconds** for cloth and a longer per-photo budget for jewelry GPU generation.
 
 ### Health Check
 - `GET /health` (or `GET /api/health`)
@@ -107,7 +107,13 @@ If a user uploads a necklace/ring/earrings/bangle to the Cloth feature:
 ## 3. Jewelry API (Jewelry Only)
 
 ### `POST /api/generate-jewelry`
-Generates **one `2048x2048` studio PNG per uploaded photo**. A necklace and matching earrings visible together in one photo appear together in one output. Upload separate photos for separate outputs. Each photo is processed independently.
+Generates **one native `2048x2048` studio PNG per uploaded photo**. The backend prepares a detailed prompt from the source photo with OpenAI Vision, then sends that prompt and a lossless PNG reference to the Qwen GPU worker. The prompt adapts the display to the pieces shown and requests a soft white background, visible fine details, and faithful material colors.
+
+The server uses `OPENAI_API_KEY` for prompt preparation and `QWEN_REMOTE_URL` for generation. Deploy the updated HTTP or RunPod GPU worker for the higher-resolution reference path. The default Qwen-Image-2.1-Turbo checkpoint uses its saved 8-step schedule. For a worker configured with the Qwen-Image-2.1 base checkpoint, set `QWEN_JEWELRY_STEPS=40` on the API server.
+
+Native 2K generation may take several minutes per photo. Match client and proxy timeouts to your worker timeout and batch size.
+
+A necklace and matching earrings visible together in one photo appear together in one output. Upload separate photos for separate outputs. Each photo is processed independently.
 
 - **Content-Type:** `multipart/form-data`
 - **Strictly Rejects:** Clothing/garment uploads (`subject === "garment"`), non-jewelry accessories (`watch`, `shoes`, `bag`), loose wrist threads, and clothing `jewelry_type` values (`dress`, `shirt`, `pants`, etc.) with **HTTP 422**.
@@ -118,7 +124,7 @@ Generates **one `2048x2048` studio PNG per uploaded photo**. A necklace and matc
 | `files` | File[] | Yes* | — | Repeat `files` for each jewelry photo (`JPG`, `PNG`, `WEBP`, max `15 MB` per photo). |
 | `file` | File | No* | — | Single-photo upload field. When sent with `files`, this photo is processed first. |
 | `jewelry_type` | string | No | `"auto"` | Category hint shared by the request. Use `"auto"` for a mixed batch. Accepted hints include `"necklace"`, `"ring"`, `"earrings"`, `"bangles"`, `"jhumkas"`, `"kada"`, `"pendant"`, `"choker"`, and `"bracelet"`. |
-| `item_count_override` | integer | No | `null` | Manual expected piece count for each photo. Detected mixed-type sets use their own count. Leave this unset for a batch with varying piece counts. |
+| `item_count_override` | integer | No | `null` | Manual expected piece count in single-result diagnostics. Matching sets use the count from the source photo. Leave this unset for a batch with varying piece counts. |
 | `include_base64` | boolean | No | `false` | Adds `output_png_base64` to each result. |
 | `response_format` | string | No | `"json"` | Use `"json"` for batches. `"image_direct"` returns a binary PNG for a single photo. |
 | `custom_prompt` | string | No | `null` | Optional studio styling instructions shared by all uploads. |
@@ -146,7 +152,7 @@ Generates **one `2048x2048` studio PNG per uploaded photo**. A necklace and matc
       "url": "http://127.0.0.1:8000/api/outputs/f6e5d4c3b2_001_jewelry_jewelry_set.png",
       "output_png_url": "http://127.0.0.1:8000/api/outputs/f6e5d4c3b2_001_jewelry_jewelry_set.png",
       "resolution": "2048x2048",
-      "stand_type": "beige_velvet_brass_set_display",
+      "stand_type": "matte_ivory_set_display",
       "detected_item_count": 3
     },
     {
@@ -156,7 +162,7 @@ Generates **one `2048x2048` studio PNG per uploaded photo**. A necklace and matc
       "url": "http://127.0.0.1:8000/api/outputs/f6e5d4c3b2_002_jewelry_ring.png",
       "output_png_url": "http://127.0.0.1:8000/api/outputs/f6e5d4c3b2_002_jewelry_ring.png",
       "resolution": "2048x2048",
-      "stand_type": "beige_velvet_brass_ring_block",
+      "stand_type": "matte_ivory_ring_block",
       "detected_item_count": 1
     }
   ]
@@ -194,7 +200,7 @@ If a user goes into the Jewelry feature and uploads a shirt/dress/jeans:
 | `413` | File exceeds 15 MB limit | Reject file size on client/API |
 | `415` | Unsupported file type (must be JPG/PNG/WEBP) | Reject file format |
 | `422` | Wrong item type (e.g., cloth uploaded to jewelry API or jewelry uploaded to cloth API) or invalid category | Pass `detail` directly to frontend user so they upload in the right feature |
-| `503` | OpenAI Vision or GPU worker unavailable | Retry or show temporary service unavailable |
+| `503` | Prompt preparation or Qwen worker unavailable, or worker lacks support for detailed jewelry generation | Retry or show temporary service unavailable |
 | `500` | Unexpected pipeline failure | Log & return generic error |
 
 ---
@@ -295,7 +301,7 @@ export async function processJewelryImages({
   form.append("include_base64", String(includeBase64));
   form.append("response_format", "json");
 
-  return postFormData("/api/generate-jewelry", form, 120_000 * images.length);
+  return postFormData("/api/generate-jewelry", form, 900_000 * images.length);
 }
 
 /**
@@ -404,7 +410,7 @@ router.post("/studio/jewelry", upload.array("images"), async (req, res) => {
 
     const { data } = await axios.post(`${AI_BASE_URL}/api/generate-jewelry`, form, {
       headers: form.getHeaders(),
-      timeout: 120_000 * files.length,
+      timeout: 900_000 * files.length,
     });
 
     return res.json(data);
