@@ -19,14 +19,20 @@ ENV PYTHONUNBUFFERED=1
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PORT=8001
 ENV CUDA_MODULE_LOADING="LAZY"
+ENV CC=/usr/bin/gcc
 
 WORKDIR /app
 
-# 1. Install minimal git binary for installing latest diffusers cleanly
-RUN if ! command -v git >/dev/null 2>&1; then \
-        apt-get update && apt-get install -y --no-install-recommends git ca-certificates && \
-        rm -rf /var/lib/apt/lists/*; \
-    fi
+# 1. Install git and the C toolchain used by Triton at inference time.
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends git ca-certificates gcc libc6-dev && \
+    rm -rf /var/lib/apt/lists/*
+
+# Check that the installed compiler can link a shared object using this Python's headers.
+RUN printf '#include <Python.h>\nint compiler_check(void) { return PY_MAJOR_VERSION; }\n' | \
+    "$CC" -I"$(python -c 'import sysconfig; print(sysconfig.get_path("include"))')" \
+    -shared -fPIC -x c - -o /tmp/worker-compiler-check.so && \
+    rm -f /tmp/worker-compiler-check.so
 
 # 2. Install slim worker dependencies while pinning base PyTorch/torchvision
 COPY gpu_worker/requirements-gpu.txt /app/requirements-gpu.txt

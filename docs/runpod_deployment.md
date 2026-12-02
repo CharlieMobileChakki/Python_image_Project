@@ -70,3 +70,7 @@ curl -s http://127.0.0.1:8000/health
   QWEN_REMOTE_URL="http://<IP_1>:8001,http://<IP_2>:8001"
   ```
 - **Blackwell Cards (`B200` / `RTX PRO 6000` / `RTX 5090`):** Pass Docker build arg `--build-arg BASE_IMAGE=pytorch/pytorch:2.7.1-cuda12.8-cudnn9-runtime` without editing any source file.
+
+## Troubleshooting a missing C compiler
+
+If a job fails with `Failed to find C compiler`, rebuild and redeploy the GPU worker from the updated `gpu_worker/Dockerfile`. The image installs GCC and the C development headers used by Triton during inference and sets `CC=/usr/bin/gcc`. After the new worker is active, submit a new generation job to verify inference.
