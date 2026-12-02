@@ -124,9 +124,11 @@ def test_engagement_ring_prompt_preserves_split_band_and_uses_unobstructed_suppo
     assert plan["stand_type"] == "ring_support"
     prompt = plan["prompt"]
     assert construction in prompt
-    assert "open spaces between them" in prompt
-    assert "touches only the bottom of the band" in prompt
-    assert "source viewing angle" in prompt
+    assert "band loop nearly vertical" in prompt
+    assert "touches only the bottom of the band from the outside" in prompt
+    assert "background through the open center and any gaps" in prompt
+    assert "front three-quarter product photograph" in prompt
+    assert "exact number and paths of each band arm" in prompt
     assert "slotted" not in prompt
 
 

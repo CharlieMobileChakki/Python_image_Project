@@ -2704,12 +2704,15 @@ JEWELRY_STAND_INSTRUCTIONS = {
     ),
     "earrings": "Mount the visible pieces upright on an earring holder with their drops hanging freely.",
     "ring": (
-        "Keep the ring's exact band construction from the source, including the number and paths of visible arms, "
-        "open spaces between them, the setting and prongs, and exactly which sections carry accent stones. "
-        "Keep split or crossing arms distinct wherever the source shows them. "
-        "Support the ring on a low matte ivory display stand that touches only the bottom of the band. "
-        "Keep the shoulders, open spaces and setting unobstructed and clearly in focus. Use the source viewing "
-        "angle or the nearest front three-quarter angle that still shows these details. Keep the ring large in the frame."
+        "Stand the ring on its edge with the band loop nearly vertical, on a small matte ivory pedestal. "
+        "An unobtrusive notch at the base touches only the bottom of the band from the outside. "
+        "Show the studio background through the open center and any gaps between band arms. "
+        "Keep the entire support outside the ring opening. "
+        "Use a tight front three-quarter product photograph that shows the setting, both shoulders and side depth. "
+        "If a center stone is present, keep its face visible. Preserve the exact number and paths of each band arm, "
+        "all visible openings, the setting and prongs, and exactly which sections carry accent stones. "
+        "Keep split or crossing arms distinct wherever the source shows them. Choose the side and amount of rotation "
+        "that best reveal the source design and preserve the original proportions."
     ),
     "bracelet": "Mount the visible pieces on a raised bracelet bar.",
     "other": "Use a fitted upright holder shaped to support only the visible pieces.",
@@ -2742,7 +2745,7 @@ the rear band to the center setting. Record any splits, crossings, openings, rel
 sections have accent stones versus plain metal, and the visible center setting and prongs. State what is
 visible without assuming hidden details. Use null for ring_construction on photos without rings.
 Choose a stand_type for the visible pieces. Use an upright neck bust for a necklace set, an earring holder for
-standalone earrings, ring_support for a low stand that leaves the band visible, a raised bar for bangles or
+standalone earrings, ring_support for an upright ring on a small pedestal with the center and band gaps fully open, a raised bar for bangles or
 bracelets, or another suitable upright holder.
 Report jewelry design separately from the original styling, placement and camera angle.
 Return a JSON object with jewelry_item containing category, recognized_label, positive integer item_count,
