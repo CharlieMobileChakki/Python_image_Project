@@ -11,7 +11,7 @@ import uuid
 
 import cv2
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter
 
 from app.core.flow_b import (
     analyze_garment_and_build_prompts,
@@ -30,6 +30,7 @@ from app.core.pipeline.pipeline_config import OUTPUT_DIR
 from app.core.image_processing.smart_router import (
     ProcessingRoute,
     classify_image_processing_route,
+    detect_human_presence,
     process_isolated_catalogue_route,
 )
 from app.schemas.fashion_taxonomy import resolve_fashion_taxonomy
@@ -249,7 +250,9 @@ def _build_outfit_generation_plan(
         "to the lowest hem, on a seamless white studio background.",
         "Use the references for garment construction, fabric, colors, embroidery, trim and how the pieces layer. "
         "Arrange the clothing in a neutral catalog pose. Show one continuous dressed silhouette of the "
-        "listed garments only.",
+        "listed garments only. Preserve each piece's own decorative borders at their original positions. "
+        "Where the reference shows embroidered trouser or skirt hems, reproduce those borders on the lower "
+        "garment itself and keep them visible below the top garment.",
     ]
     drape = next(
         (garment for piece, garment in zip(outfit.components, garments) if piece.role.value == "dupatta"),
@@ -262,8 +265,8 @@ def _build_outfit_generation_plan(
     if drape or described_drape:
         sections.append(
             "Required visible outfit piece: retain the uploaded dupatta as one separate continuous fabric drape "
-            "on the same mannequin. Drape it over a shoulder and show a hanging panel with its original "
-            "border and visible end beside the outfit. Keep enough of the kurta front, sleeve details and "
+            "on the same mannequin. Show the drape at its reference length, including the original border, "
+            "visible end and any tassels beside the outfit. Keep enough of the kurta front, sleeve details and "
             "embroidered hem exposed, with the bottom garment visible below. Reproduce the dupatta's original "
             "color, transparency and border from the reference."
         )
@@ -272,7 +275,10 @@ def _build_outfit_generation_plan(
     for piece, garment in zip(outfit.components, garments):
         description = garment.get("garment_description") or piece.title
         sections.append(f"{piece.role.value.replace('_', ' ')}: {piece.title}. {description}")
-        for field in ("colour_palette", "pattern_and_embroidery", "distinctive_details", "trouser_fit"):
+        for field in (
+            "colour_palette", "pattern_and_embroidery", "distinctive_details",
+            "trouser_fit", "hem_style", "cuff_design",
+        ):
             if details := garment.get(field):
                 sections.append(f"{field.replace('_', ' ')}: {details}")
     if custom_prompt and custom_prompt.strip():
@@ -287,7 +293,7 @@ def _build_outfit_generation_plan(
         "is_part_of_ensemble": True,
         "outfit_component_count": outfit.component_count,
         "outfit_component_boxes": [garment.get("box_2d") for garment in garments],
-        "dupatta_box_2d": drape.get("box_2d") if drape else None,
+        "wearer_exclusion_boxes": garments[0].get("wearer_exclusion_boxes"),
         "has_embroidery": any(garment.get("has_embroidery") for garment in garments),
         "negative_constraints": (
             "person, visible mannequin, face, head, hair, exposed skin, hands, feet, shoes, raised arm, "
@@ -319,17 +325,35 @@ def _outfit_box_pixels(image: Image.Image, box: Any) -> tuple[int, int, int, int
     return left, top, right, bottom
 
 
-def _crop_outfit_reference(image: Image.Image, boxes: list[Any]) -> Image.Image:
-    """Keep every visible piece while removing scene context outside the garment bounds."""
+def _prepare_outfit_reference(image: Image.Image, boxes: list[Any], wearer_boxes: Any) -> Image.Image:
+    """Build a single reference from the visible garments and blank localized wearer features."""
     garment_bounds = [bounds for box in boxes if (bounds := _outfit_box_pixels(image, box)) is not None]
-    if not garment_bounds or len(garment_bounds) != len(boxes):
-        return image
-    return image.crop((
-        min(bounds[0] for bounds in garment_bounds),
-        min(bounds[1] for bounds in garment_bounds),
-        max(bounds[2] for bounds in garment_bounds),
-        max(bounds[3] for bounds in garment_bounds),
-    ))
+    crop_bounds = (0, 0, *image.size)
+    if garment_bounds and len(garment_bounds) == len(boxes):
+        reference = Image.new("RGB", image.size, "white")
+        for bounds in garment_bounds:
+            reference.paste(image.crop(bounds), bounds[:2])
+        crop_bounds = (
+            min(bounds[0] for bounds in garment_bounds),
+            min(bounds[1] for bounds in garment_bounds),
+            max(bounds[2] for bounds in garment_bounds),
+            max(bounds[3] for bounds in garment_bounds),
+        )
+    else:
+        reference = image.copy()
+
+    if isinstance(wearer_boxes, list):
+        exclusion = Image.new("L", image.size)
+        draw = ImageDraw.Draw(exclusion)
+        for box in wearer_boxes:
+            if bounds := _outfit_box_pixels(image, box):
+                left, top, right, bottom = bounds
+                draw.rectangle((left, top, right - 1, bottom - 1), fill=255)
+        # Ignore malformed localization that would wipe out most of the clothing reference.
+        crop_area = (crop_bounds[2] - crop_bounds[0]) * (crop_bounds[3] - crop_bounds[1])
+        if exclusion.crop(crop_bounds).histogram()[255] <= crop_area * 0.35:
+            reference.paste("white", (0, 0, *image.size), exclusion)
+    return reference.crop(crop_bounds)
 
 
 def _process_single_planned_garment(
@@ -352,7 +376,9 @@ def _process_single_planned_garment(
     is_complete_outfit = bool(plan.get("outfit_component_count"))
 
     if is_complete_outfit:
-        item_ref_image = _crop_outfit_reference(image_rgb, plan["outfit_component_boxes"])
+        item_ref_image = _prepare_outfit_reference(
+            image_rgb, plan["outfit_component_boxes"], plan.get("wearer_exclusion_boxes"),
+        )
     else:
         item_ref_image = get_optimal_item_reference_crop(
             image=image_rgb,
@@ -389,6 +415,9 @@ def _process_single_planned_garment(
     if is_jewelry:
         gpu_steps = 26
         gpu_guidance = 2.5
+    elif is_complete_outfit:
+        gpu_steps = 20
+        gpu_guidance = 2.5
     elif has_embroidery:
         gpu_steps = 16
         gpu_guidance = 1.6
@@ -400,24 +429,30 @@ def _process_single_planned_garment(
     negative_prompt_val = plan.get("negative_constraints")
 
     t_gpu_start = time.perf_counter()
-    reference_options = {"preserve_reference": True} if is_complete_outfit else {}
-    drape_box = _outfit_box_pixels(image_rgb, plan.get("dupatta_box_2d")) if is_complete_outfit else None
-    drape_ref = image_rgb.crop(drape_box) if drape_box is not None else None
-    if drape_ref is not None:
-        qwen_prompt += (
-            "\n<image1> shows the outfit's garment construction. <image2> shows the same dupatta's fabric and "
-            "border. Apply those details to the one shoulder drape in the garment-only catalog composition."
-        )
-    generated_raw, gpu_meta = generate_garment_via_gpu(
-        reference_image=[item_ref_image, drape_ref] if drape_ref is not None else item_ref_image,
-        prompt=qwen_prompt,
+    generation_options = dict(
+        reference_image=item_ref_image,
         negative_prompt=negative_prompt_val,
         steps=gpu_steps,
         guidance_scale=gpu_guidance,
         width=1024 if is_jewelry else apparel_size,
         height=1024 if is_jewelry else apparel_size,
-        **reference_options,
     )
+    if is_complete_outfit:
+        generation_options["preserve_reference"] = True
+    generated_raw, gpu_meta = generate_garment_via_gpu(prompt=qwen_prompt, **generation_options)
+    wearer_retry = False
+    if is_complete_outfit and detect_human_presence(generated_raw):
+        wearer_retry = True
+        logger.info("Qwen left a wearer in outfit %s. Retrying the catalog reconstruction.", job_id)
+        qwen_prompt = (
+            "Product-only ghost mannequin photography. Reconstruct the outfit as empty clothing with a hollow "
+            "neckline and cuffs, on pure white. The image contains zero people and zero visible body parts.\n"
+            + qwen_prompt
+        )
+        generation_options["guidance_scale"] = 3.5
+        generated_raw, gpu_meta = generate_garment_via_gpu(prompt=qwen_prompt, **generation_options)
+        if detect_human_presence(generated_raw):
+            raise RuntimeError("Cloth Studio could not remove the wearer from the outfit. No catalog image was saved.")
     gpu_ms = round((time.perf_counter() - t_gpu_start) * 1000, 2)
 
     t_post_start = time.perf_counter()
@@ -519,7 +554,7 @@ def _process_single_planned_garment(
             "conditioning_mode": gpu_meta.get("conditioning_mode"),
             "vision_input_sha256": _sha256_pil_rgb(image_rgb),
             "reference_crop_sha256": _sha256_pil_rgb(item_ref_image),
-            "dupatta_reference_dimensions": list(drape_ref.size) if drape_ref is not None else None,
+            "wearer_removal_retry": wearer_retry,
             "output_image_sha256": _sha256_bytes((OUTPUT_DIR / out_filename).read_bytes()) if (OUTPUT_DIR / out_filename).exists() else None,
             "negative_constraints": negative_prompt_val,
             "prompt": qwen_prompt,

@@ -304,6 +304,7 @@ class TestProductionWebUIApiIntegration:
                 "is_part_of_ensemble": True,
                 "ensemble_role": "upper_kurta",
                 "box_2d": [50, 80, 620, 920],
+                "wearer_exclusion_boxes": [[60, 450, 130, 550]],
                 "prompt": "Navy checked kurta studio prompt",
                 "negative_constraints": "human skin",
                 "prompt_source": "test_vision",
@@ -354,14 +355,15 @@ class TestProductionWebUIApiIntegration:
 
         gpu.assert_called_once()
         call = gpu.call_args.kwargs
-        full_reference, dupatta_reference = call["reference_image"]
+        full_reference = call["reference_image"]
         assert full_reference.size == (430, 466)
-        assert full_reference.tobytes() == scene_photo.crop((41, 26, 471, 492)).tobytes()
-        assert dupatta_reference.tobytes() == scene_photo.crop((41, 82, 369, 461)).tobytes()
+        assert full_reference.getpixel((215, 25)) == (255, 255, 255)  # Wearer exclusion
+        assert full_reference.getpixel((20, 450)) == (255, 255, 255)  # Outside the garment boxes
+        assert full_reference.getpixel((210, 150)) == scene_photo.getpixel((251, 176))
+        assert full_reference.getpixel((60, 400)) == scene_photo.getpixel((101, 426))  # Drape
         assert call["prompt"].startswith("Reconstruct the clothing as a single invisible ghost mannequin")
         assert "Remove the reference wearer completely" in call["prompt"]
         assert "empty garment openings" in call["prompt"]
-        assert "<image2> shows the same dupatta's fabric and border" in call["prompt"]
         assert "raised arm" in call["negative_prompt"]
         assert "hair" in call["negative_prompt"]
         assert "Required visible outfit piece: retain the uploaded dupatta" in call["prompt"]
@@ -369,6 +371,7 @@ class TestProductionWebUIApiIntegration:
         assert "single invisible ghost mannequin" in call["prompt"]
         assert "pink floral embroidery" in call["prompt"]
         assert "Straight-cut white cotton pants" in call["prompt"]
+        assert "embroidered trouser or skirt hems" in call["prompt"]
         assert "Ivory dupatta with a pink embroidered border" in call["prompt"]
 
         # Validate exact FastAPI response_model=ProcessGarmentResponse serialization
@@ -429,11 +432,44 @@ class TestProductionWebUIApiIntegration:
 
 
 def test_outfit_reference_keeps_full_source_when_a_piece_has_no_usable_box():
-    from app.core.pipeline.unified_pipeline import _crop_outfit_reference
+    from app.core.pipeline.unified_pipeline import _prepare_outfit_reference
 
-    source = Image.new("RGB", (300, 600), "white")
+    source = Image.new("RGB", (300, 600), "navy")
     boxes = [[0.2, 0.1, 0.7, 0.9], None]
-    assert _crop_outfit_reference(source, boxes) is source
+    assert _prepare_outfit_reference(source, boxes, None).tobytes() == source.tobytes()
+    too_large = [[0, 0, 900, 900]]
+    assert _prepare_outfit_reference(source, boxes, too_large).tobytes() == source.tobytes()
+
+
+@pytest.mark.parametrize("retry_has_wearer", [False, True])
+def test_outfit_retries_wearer_removal_before_saving(tmp_path, retry_has_wearer):
+    from app.core.pipeline import unified_pipeline as pipeline
+
+    source = Image.new("RGB", (300, 600), "navy")
+    catalog = Image.new("RGB", (1024, 1024), "white")
+    plan = {
+        "category": "salwar_suit",
+        "recognized_label": "Salwar Suit",
+        "prompt": "Ghost mannequin product photo",
+        "outfit_component_count": 3,
+        "outfit_component_boxes": [],
+    }
+    with (
+        patch.object(pipeline, "OUTPUT_DIR", tmp_path),
+        patch.object(pipeline, "generate_garment_via_gpu", side_effect=[(source, {}), (catalog, {})]) as gpu,
+        patch.object(pipeline, "detect_human_presence", side_effect=[True, retry_has_wearer]),
+    ):
+        if retry_has_wearer:
+            with pytest.raises(RuntimeError, match="could not remove the wearer"):
+                pipeline._process_single_planned_garment(0, plan, 1, source, "outfit", False, None)
+            assert not list(tmp_path.iterdir())
+        else:
+            result, _, _ = pipeline._process_single_planned_garment(0, plan, 1, source, "outfit", False, None)
+            assert result["trace"]["wearer_removal_retry"] is True
+            assert (tmp_path / result["image"]).read_bytes().startswith(b"\x89PNG")
+
+    assert gpu.call_count == 2
+    assert gpu.call_args.kwargs["guidance_scale"] > gpu.call_args_list[0].kwargs["guidance_scale"]
 
 
 def test_single_outfit_anarkali_with_dupatta_consolidates_without_collapse():

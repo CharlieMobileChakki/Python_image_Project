@@ -2362,6 +2362,14 @@ def analyze_garment_and_build_prompts(
         "Give every item its own tight box_2d and detailed description. Inventory all visible components "
         "before writing descriptions so later layers are not omitted."
     )
+    if (target_garment or "all").strip().lower() == "all":
+        user_instruction += (
+            ' For catalog reference preparation, add a top-level "wearer_exclusion_boxes" array. '
+            "For worn outfits, return tight [ymin, xmin, ymax, xmax] boxes on the same 0-1000 scale "
+            "around visible head and hair, exposed neck, hands, bare limbs or footwear. Use separate small "
+            "boxes for disjoint regions and keep their edges off visible fabric, trim and embroidery. "
+            "Never box the entire person. Return an empty array if there is no wearer."
+        )
     payload: dict[str, Any] = {
         "model": model_name,
         "temperature": 0.1,
@@ -2619,6 +2627,7 @@ def analyze_garment_and_build_prompts(
                     "unknown_attributes": unknown_attributes,
                     "includes_dupatta": includes_dupatta,
                     "dupatta_description": dupatta_description or "",
+                    "wearer_exclusion_boxes": parsed.get("wearer_exclusion_boxes"),
                     "negative_constraints": negative_constraints,
                     "prompt": final_prompt_str,
                     "prompt_source": f"openai:{model_name}",
