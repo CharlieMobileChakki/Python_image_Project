@@ -56,4 +56,4 @@ guarantee identity similarity at arbitrary zoom levels.
 
 See [docs/runpod_deployment.md](docs/runpod_deployment.md) for RunPod Serverless GitHub deployment and HTTP GPU worker setup.
 
-See [docs/nodejs_integration.md](docs/nodejs_integration.md) for Node.js / Express backend integration examples (Cloth API vs Jewelry API).
+See [docs/nodejs_integration.md](docs/nodejs_integration.md) for the Jewelry Studio API contract and a Node.js integration example.
