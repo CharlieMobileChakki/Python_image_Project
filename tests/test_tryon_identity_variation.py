@@ -33,7 +33,8 @@ def test_complete_gown_with_dupatta_stays_complete_outfit():
     assert "Drape the authentic Peach Anarkali" not in prompt
     assert "traditional knee-length or calf-length tunic" not in prompt
     assert "DEFAULT LOWER GARMENT" not in prompt
-    assert "Do not add a handbag" in prompt
+    assert "Keep both hands empty" in prompt
+    assert "handbag" not in prompt.lower()
     assert "floor-length gown must not become a calf-length dress" in prompt
 
 
@@ -69,7 +70,7 @@ def test_knee_length_dress_does_not_hide_shoes_or_assume_floor_length():
     assert not _has_floor_length_garment([garment])
     prompt, _ = build_qwen_tryon_prompt("Person", [garment], [])
     assert "FLOOR-LENGTH HEM PRIORITY" not in prompt
-    assert "Complete the look with clean understated" in prompt
+    assert "Leave uncovered feet bare if they are in frame" in prompt
 
 
 def test_floor_length_text_fallback_and_expression_variations():

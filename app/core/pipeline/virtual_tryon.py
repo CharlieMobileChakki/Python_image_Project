@@ -22,7 +22,6 @@ from app.core.flow_b import (
     is_gpu_worker_configured,
 )
 from app.core.flow_b.tryon_stylist import (
-    _dynamic_missing_garment,
     analyze_wardrobe_and_plan_tryon,
     build_qwen_tryon_prompt,
     plan_outfit_pose,
@@ -333,8 +332,6 @@ def process_virtual_tryon_pipeline(
         selected_g_meta = [garment_by_idx[i] for i in g_indices]
         selected_a_meta = [acc_by_idx[i] for i in a_indices]
 
-        comp_top = str(combo.get("complement_top") or "").strip()
-        comp_bottom = str(combo.get("complement_bottom") or "").strip()
         pose_plan = plan_outfit_pose(
             selected_g_meta, selected_a_meta,
             avatar_gender=plan.get("avatar_gender", "unknown"),
@@ -348,10 +345,7 @@ def process_virtual_tryon_pipeline(
             selected_accessories=selected_a_meta,
             occasion=combo.get("occasion") or occasion,
             custom_prompt=custom_prompt,
-            original_worn_clothes=plan.get("original_worn_clothes", ""),
             avatar_gender=plan.get("avatar_gender", "unknown"),
-            complement_top=comp_top,
-            complement_bottom=comp_bottom,
             forensic_face_details=plan.get("forensic_face_details", ""),
             eyewear_on_face=plan.get("eyewear_on_face"),
             photography_style=photography_style,
@@ -412,31 +406,6 @@ def process_virtual_tryon_pipeline(
             }
             for g in selected_g_meta
         ]
-        if not any(g["role"] in ("top", "outerwear", "full_outfit") for g in selected_g_meta):
-            default_t_title, default_t_desc = _dynamic_missing_garment(
-                "top", selected_g_meta, plan.get("avatar_gender", "unknown"), combo.get("occasion") or occasion
-            )
-            garment_details.insert(0, {
-                "role": "top",
-                "index": -1,
-                "label": "Default Modest Complementary Top",
-                "details": comp_top or f"{default_t_title}: {default_t_desc}",
-                "body_placement": None,
-                "is_complementary": True,
-            })
-        elif not any(g["role"] in ("bottom", "full_outfit") for g in selected_g_meta):
-            default_b_title, default_b_desc = _dynamic_missing_garment(
-                "bottom", selected_g_meta, plan.get("avatar_gender", "unknown"), combo.get("occasion") or occasion
-            )
-            garment_details.append({
-                "role": "bottom",
-                "index": -1,
-                "label": default_b_title,
-                "details": comp_bottom or default_b_desc,
-                "body_placement": None,
-                "is_complementary": True,
-            })
-
         return {
             "combination_index": combo_idx + 1,
             "title": combo["title"],

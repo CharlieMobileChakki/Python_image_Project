@@ -225,10 +225,10 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
             avatar_gender="male",
         )
         self.assertEqual(bottom_only_refs, 2)
-        self.assertIn("NO SHIRTLESS TORSO", bottom_only_prompt)
-        self.assertIn("T-shirt", bottom_only_prompt)
+        self.assertIn("Frame only the lower body", bottom_only_prompt)
+        self.assertNotIn("NO SHIRTLESS TORSO", bottom_only_prompt)
 
-        # When NO bottom pant is uploaded with a top, default black tailored trousers/jeans must be applied
+        # A top-only upload uses an upper-body composition.
         top_only_prompt, top_only_refs = build_qwen_tryon_prompt(
             plan["avatar_summary"],
             [plan["garments"][0]],
@@ -237,8 +237,71 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
             avatar_gender="male",
         )
         self.assertEqual(top_only_refs, 2)
-        self.assertIn("jet-black tailored slim", top_only_prompt)
+        self.assertIn("Keep lower clothing outside the frame", top_only_prompt)
         self.assertIn("same male person", top_only_prompt)
+
+    def test_dress_uses_only_uploaded_wardrobe_and_ignores_unprovided_bag(self):
+        from app.core.flow_b import tryon_stylist
+
+        dress = {
+            "garment_index": 0,
+            "role": "full_outfit",
+            "title": "Sleeveless Wrap Dress",
+            "colors": "green",
+            "patterns_and_design": "sleeveless wrap bodice and midi hem",
+        }
+        fake_pose = {
+            "stance": "Relaxed stance",
+            "arms_and_hands": "Hold a black handbag in the right hand.",
+            "head_and_expression": "Look ahead",
+            "garment_drape": "Let the fabric hang naturally",
+            "rationale": "Editorial styling",
+        }
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test"}), patch.object(
+            tryon_stylist, "_call_openai_json", return_value=fake_pose
+        ):
+            pose = tryon_stylist.plan_outfit_pose([dress], [])
+        self.assertEqual(pose["source"], "deterministic_fallback")
+        prompt, total_refs = tryon_stylist.build_qwen_tryon_prompt(
+            "Same person", [dress], [], pose_direction=pose["direction"], custom_prompt="Add a leather handbag."
+        )
+        self.assertEqual(total_refs, 2)
+        self.assertIn("Sleeveless Wrap Dress", prompt)
+        self.assertIn("Keep both hands empty", prompt)
+        self.assertNotIn("handbag", prompt.lower())
+        self.assertNotIn("layer the selected", prompt.lower())
+
+        bag = {
+            "title": "Tan Crossbody Bag",
+            "accessory_type": "handbag",
+            "body_placement": "at the hip",
+            "design_details": "tan leather with a narrow strap",
+        }
+        with_bag, refs = tryon_stylist.build_qwen_tryon_prompt("Same person", [dress], [bag])
+        self.assertEqual(refs, 3)
+        self.assertIn("Carry the exact Tan Crossbody Bag from <image3>", with_bag)
+
+    def test_combination_rejects_dress_with_separates_and_uses_uploaded_matching_drape(self):
+        from app.core.flow_b.tryon_stylist import _sanitize_combinations
+
+        garments = [
+            {"garment_index": 0, "role": "full_outfit", "title": "Wrap Dress"},
+            {"garment_index": 1, "role": "top", "title": "Short Kurti"},
+            {"garment_index": 2, "role": "bottom", "title": "Palazzo"},
+            {"garment_index": 3, "role": "drape", "title": "Dupatta"},
+        ]
+        looks = _sanitize_combinations(
+            [
+                {"selected_garment_indices": [0, 1], "selected_accessory_indices": [9]},
+                {"selected_garment_indices": [1, 2], "selected_accessory_indices": [9],
+                 "complement_top": "Add an Oxford shirt and a black handbag."},
+            ],
+            garments, [], 2, "festive",
+        )
+        self.assertEqual(len(looks), 1)
+        self.assertEqual(set(looks[0]["selected_garment_indices"]), {1, 2, 3})
+        self.assertEqual(looks[0]["selected_accessory_indices"], [])
+        self.assertNotIn("complement_top", looks[0])
 
     def test_stylist_isolated_parallel_vision_and_gender_accessory_filtering(self):
         from app.core.flow_b.tryon_stylist import analyze_wardrobe_and_plan_tryon
@@ -385,10 +448,11 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
                 ],
                 max_combinations=1,
             )
-            self.assertIn("Jet-Black", top_only_res["combinations"][0]["garment_details"][-1]["label"])
-            self.assertIn("jet-black tailored slim", top_only_res["combinations"][0]["prompt_used"])
+            top_only = top_only_res["combinations"][0]
+            self.assertEqual([item["role"] for item in top_only["garment_details"]], ["top"])
+            self.assertIn("Keep lower clothing outside the frame", top_only["prompt_used"])
 
-            # Bottom-only (jeans ONLY, no shirt) automatically adds modest upper top (never shirtless)
+            # Bottom-only previews omit the upper torso from the composition.
             jeans_only_res = virtual_tryon.process_virtual_tryon_pipeline(
                 avatar_bytes=_make_image_bytes((210, 180, 160), (256, 384)),
                 garment_entries=[
@@ -396,8 +460,9 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
                 ],
                 max_combinations=1,
             )
-            self.assertEqual(jeans_only_res["combinations"][0]["garment_details"][0]["label"], "Default Modest Complementary Top")
-            self.assertIn("NO SHIRTLESS TORSO", jeans_only_res["combinations"][0]["prompt_used"])
+            jeans_only = jeans_only_res["combinations"][0]
+            self.assertEqual([item["role"] for item in jeans_only["garment_details"]], ["bottom"])
+            self.assertIn("Frame only the lower body", jeans_only["prompt_used"])
 
             # High-definition preset requests native 1536x2048 resolution.
             high_q_res = virtual_tryon.process_virtual_tryon_pipeline(
@@ -799,11 +864,9 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
             avatar_gender="male",
         )
         self.assertEqual(total_refs, 3)
-        self.assertIn("MANDATORY MULTI-LAYER STYLING ARCHITECTURE", prompt)
-        self.assertIn("INNER BASE LAYER", prompt)
-        self.assertIn("OUTER JACKET / BLAZER", prompt)
-        self.assertIn("CRITICAL INNER SHIRT REPLACEMENT MANDATE", prompt)
-        self.assertIn("ABSOLUTELY DO NOT copy, paint, or keep the old inner shirt or old tie", prompt)
+        self.assertIn("Layer the selected", prompt)
+        self.assertIn("over the selected", prompt)
+        self.assertIn("Reproduce only the selected layers from their designated references", prompt)
 
     def test_standalone_outerwear_studio_hollow_aperture(self):
         """Verify outerwear blazer in studio ghost mannequin extractor strictly forbids fused inner shirt."""
@@ -923,10 +986,9 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
             avatar_gender="male",
         )
 
-        self.assertIn("MANDATORY FORMAL 3-PIECE UPPER STYLING", prompt)
-        self.assertIn("FORMAL NECKTIE", prompt)
-        self.assertIn("Button the collar to cleanly hold the formal necktie", prompt)
-        self.assertNotIn("clearly visible at the open neck", prompt)
+        self.assertIn("Layer the selected Classic Black Tailored Blazer from <image2>", prompt)
+        self.assertIn("over the selected Crisp White Button-Up Dress Shirt from <image3>", prompt)
+        self.assertIn("Style the selected Vibrant Red Silk Necktie from <image4>", prompt)
         self.assertIn("Vibrant Red Silk Necktie", prompt)
 
     def test_female_avatar_preserves_original_proportions(self):
@@ -996,14 +1058,8 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
             occasion="festive",
         )
         self.assertEqual(total_refs, 4)  # <image1> avatar, <image2> kurta, <image3> dupatta, <image4> salwar
-        self.assertIn("MANDATORY DUPATTA / ODHNI / CHUNNI DRAPING LOCK", prompt)
-        self.assertIn("cascading naturally over the forearm/elbow", prompt)
-        self.assertIn("ABSOLUTELY 100% PRESERVE AND RENDER THE DUPATTA", prompt)
-        self.assertIn("AUTHENTIC INDIAN ETHNIC KURTA CUT & LENGTH", prompt)
-        self.assertIn("extending DOWN PAST THE HIPS TO THE KNEES/CALVES", prompt)
-        self.assertIn("STRICT PROHIBITION: ABSOLUTELY DO NOT shorten the kurta into a cropped t-shirt", prompt)
-        self.assertIn("AUTHENTIC ETHNIC BOTTOM SILHOUETTE (SALWAR / CHURIDAR / PALAZZO / STRAIGHT PANTS)", prompt)
-        self.assertIn("ABSOLUTELY NEVER render modern casual jogger sweatpants, tight elastic rib-knit ankle cuffs", prompt)
+        self.assertIn("Preserve each garment's hem length", prompt)
+        self.assertIn("Use exactly the wardrobe items listed here", prompt)
         self.assertIn("Drape the authentic Floral Printed Purple Dupatta with Silver Border from <image3> gracefully across the model's shoulder and cascading down over the arm and side", prompt)
 
     def test_female_ethnic_pose_avoids_awkward_hand_in_waistband(self):
@@ -1050,7 +1106,7 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
         )
 
         self.assertIn("Black Embroidered Knee-Length Kurta", prompt)
-        self.assertIn("Support a supplied bag strap or drape naturally", prompt)
+        self.assertIn("Keep both hands empty", prompt)
         self.assertIn("Use a pocket only if visibly present", prompt)
         # For ethnic wear, the rigid mandate "At least one hand MUST be in a pocket or hooked at the waistband" must NOT appear
         self.assertNotIn("At least one hand MUST be in a pocket or hooked at the waistband", prompt)
