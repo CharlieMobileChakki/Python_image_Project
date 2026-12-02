@@ -2684,12 +2684,6 @@ def analyze_garment_and_build_prompts(
 
 
 # ==============================================================================
-# JEWELRY & PRECIOUS ORNAMENTS 3D STUDIO PIPELINE (MULTI-ANGLE AWARE)
-# ------------------------------------------------------------------------------
-# Specialized 3D display stand generation for Necklaces, Rings, Earrings, Bangles
-# Supports single or multi-angle input fusion (up to 4 reference photos).
-# Mounts authentic gold, diamond, and gemstone ornaments on luxury catalog stands:
-# ==============================================================================
 # JEWELRY & PRECIOUS ORNAMENTS 3D LUXURY SHOWCASE STAND RULES
 # ------------------------------------------------------------------------------
 # Mounts authentic gold, diamond, and gemstone ornaments on luxury boutique stands:
@@ -2772,9 +2766,21 @@ JEWELRY_STAND_RULES_MAP = {
     "bracelet": JEWELRY_BANGLES_STUDIO_RULES,
 }
 
+JEWELRY_REFERENCE_RULES = (
+    "Create one studio catalog image from the reference photo. Preserve every visible piece of the matching "
+    "jewelry set together, including the necklace and each visible matching earring or ring. Keep a visible "
+    "pair together. Preserve the exact designs, materials, colors and number of visible pieces. "
+    "Do not invent missing pieces, duplicate ornaments, or include unrelated accessories. Use suitable warm "
+    "beige velvet and brass display stands on a solid white background, with all pieces fully visible and "
+    "without overlap. Remove the person, clothing and other surroundings from the scene."
+)
+
 SYSTEM_JEWELRY_VISION_PROMPT = """You are a master jewelry gemologist, high-jewelry e-commerce catalog director, and 3D precious ornament analyst (Tanishq, Cartier, Tiffany & Co., CaratLane).
 
-Your mission is to analyze 1 to 4 photographs of a jewelry piece and synthesize a unified, forensic-grade 3D catalog description.
+Analyze one jewelry photograph and describe the product or matching set for one studio catalog image.
+If a photo shows a matching set with different jewelry types, such as a necklace with matching earrings, classify it
+as "jewelry_set". Describe every visible member of the set and how many of each are visible, including when worn.
+Count every visible matching component in item_count. Retain the usual category for a pair of the same jewelry type.
 
 CRITICAL PHYSICAL OBJECT COUNT & QUANTITY DISCRIMINATION:
 - Count the EXACT number of physical jewelry pieces visible in the image!
@@ -2785,8 +2791,6 @@ CRITICAL PHYSICAL OBJECT COUNT & QUANTITY DISCRIMINATION:
   Set "item_count": 2, and "piece_descriptor": "a pair of exactly 2 matching kadas/bangles".
 - If the photo shows 1 pair of matching earrings:
   Set "item_count": 2, and "piece_descriptor": "exactly 1 matching pair of 2 earrings".
-- If multiple photos (multi-angle) show the SAME single kada from different perspectives:
-  Set "item_count": 1, because all photos show the SAME single item!
 - Distinguish a single thick broad kada from multiple bangles: a wide cylindrical band with continuous rigid circular wall is ONE kada.
 
 CRITICAL JEWELRY DECONSTRUCTION RULES:
@@ -2798,13 +2802,12 @@ CRITICAL JEWELRY DECONSTRUCTION RULES:
    - Hanging Fringe / Drops / Gemstones: Detail the exact dangling accents (e.g. dense cascading fringe of lustrous round natural white seed pearls interlinked with tiny hanging polished gold droplet beads).
    - Precious Metal & Luster: Authentic metal alloy (22K yellow gold, antique temple gold, rose gold, silver, platinum) with realistic surface texture.
 
-2. MULTI-ANGLE DETAIL FUSION (DO NOT MISS SIDE DESIGNS):
-   - When multiple images are provided, cross-examine all angles:
-     * Image 1 might show the top face/crown (e.g. center gemstone or medallion).
-     * Image 2 & 3 might reveal the side shank, gallery openwork, side jali filigree, or band carvings.
-   - Synthesize ALL angles into a unified description so that NO side detail or hidden engraving is lost!
+2. VISIBLE DESIGN DETAILS:
+   - Describe the crown, side profile, filigree and engraving visible in the photograph.
+   - For a matching set, describe the construction and design of each visible piece.
 
 3. CATEGORY & LUXURY BOUTIQUE STAND ASSIGNMENT:
+   - "jewelry_set": Coordinated warm beige velvet and brass stands for all visible pieces in the set.
    - "earrings": Luxury warm beige velvet dual-wing wishbone display stand on polished gold brass stem and circular base.
    - "necklace": Sculpted luxury warm beige velvet neck bust mannequin stand on polished gold brass circular pedestal.
    - "ring": Angled 3D warm beige velvet ring display block with polished gold brass trim (30-45 degree isometric hero angle).
@@ -2813,15 +2816,15 @@ CRITICAL JEWELRY DECONSTRUCTION RULES:
 Return strictly valid JSON:
 {
   "jewelry_item": {
-    "category": "necklace" | "ring" | "earrings" | "bangles",
-    "subcategory": "kada" | "bangle" | "bracelet" | "ring" | "necklace" | "earrings" | "jhumkas" | "pendant",
+    "category": "necklace" | "ring" | "earrings" | "bangles" | "jewelry_set",
+    "subcategory": "kada" | "bangle" | "bracelet" | "ring" | "necklace" | "earrings" | "jhumkas" | "pendant" | "jewelry_set",
     "item_count": 1,
     "piece_descriptor": "exactly 1 standalone single broad cuff kada",
     "form_factor": "broad thick cuff kada with wide cylindrical band (approx 25-30mm wide) and thick rigid circular walls",
     "recognized_label": "22K Antique Gold Hand-Carved Broad Cuff Kada",
     "metal_type": "22K Antique Warm Yellow Gold with Matte Relief Luster",
     "gemstone_type": "none (pure solid gold floral relief carvings, no multicolor enamel)",
-    "stand_type": "beige_velvet_brass_t_bar_stand" | "beige_velvet_brass_neck_bust" | "beige_velvet_brass_ring_block" | "beige_velvet_brass_bangle_bar",
+    "stand_type": "beige_velvet_brass_t_bar_stand" | "beige_velvet_brass_neck_bust" | "beige_velvet_brass_ring_block" | "beige_velvet_brass_bangle_bar" | "beige_velvet_brass_set_display",
     "optimal_angle": "0-degree frontal" | "30-45 degree three-quarter isometric",
     "jewelry_description": "Forensic, multi-component gemologist description detailing the cylindrical band width, floral relief carvings, micro-granulation tiers, and clasp droplets."
   }
@@ -2857,6 +2860,12 @@ def _build_final_jewelry_prompt(jewelry_data: dict[str, Any]) -> str:
     desc = str(jewelry_data.get("jewelry_description", "")).strip()
     stand_type = str(jewelry_data.get("stand_type", "beige_velvet_brass_neck_bust")).strip()
 
+    if category == "jewelry_set":
+        return (
+            f"{JEWELRY_REFERENCE_RULES} Display {jewelry_data['piece_descriptor']} together in one frame. "
+            f"Match the reference design for each piece: {desc or label}."
+        )
+
     studio_rules = JEWELRY_STAND_RULES_MAP.get(category, JEWELRY_NECKLACE_STUDIO_RULES)
 
     if category == "ring":
@@ -2864,7 +2873,7 @@ def _build_final_jewelry_prompt(jewelry_data: dict[str, Any]) -> str:
             "Generate an empty luxury jewelry e-commerce studio catalog product photograph showing the standalone "
             f"precious ring mounted upright inside the cushioned slot of a luxury angled warm beige velvet ring display block with polished gold brass trim. "
             "OPTIMAL 3D HERO PERSPECTIVE: 30-degree to 45-degree three-quarter isometric angle. "
-            "CRITICAL MULTI-ANGLE DETAIL RECONSTRUCTION: Reconstruct BOTH the top crown / center gemstone AND the intricate "
+            "CROWN AND SIDE DETAIL RECONSTRUCTION: Reconstruct BOTH the top crown / center gemstone AND the intricate "
             "side shank carvings, side filigree, gallery openwork, and band engravings simultaneously in one single photograph! "
         )
     elif category in ("necklace", "pendant", "choker", "haar", "mangalsutra"):
@@ -2998,179 +3007,59 @@ def _build_final_jewelry_prompt(jewelry_data: dict[str, Any]) -> str:
         f"{metal_lock} "
         f"{gem_lock} "
         f"{earring_anatomy_lock} "
-        f"Exact jewelry piece to faithfully reconstruct from all reference angles: {desc or label}. "
+        f"Exact jewelry piece to faithfully reconstruct from the reference photo: {desc or label}. "
         f"{studio_rules}"
     )
 
 
 def _fallback_jewelry_plan(jewelry_type: str = "auto") -> dict[str, Any]:
-    """Deterministic fallback for jewelry prompt if OpenAI API key is unavailable."""
-    jt = (jewelry_type or "necklace").strip().lower()
-    if jt not in JEWELRY_STAND_RULES_MAP:
-        jt = "necklace"
-
-    labels = {
-        "necklace": ("22K Yellow Gold Filigree Medallion Necklace", "beige_velvet_brass_neck_bust", JEWELRY_NECKLACE_STUDIO_RULES),
-        "ring": ("Gold Diamond Solitaire Ring with Filigree Side Shank", "beige_velvet_brass_ring_block", JEWELRY_RING_STUDIO_RULES),
-        "earrings": ("22K Gold Traditional Jhumka Earrings Pair", "beige_velvet_brass_t_bar_stand", JEWELRY_EARRINGS_STUDIO_RULES),
-        "bangles": ("22K Gold Handcrafted Kada Bangle", "beige_velvet_brass_bangle_bar", JEWELRY_BANGLES_STUDIO_RULES),
-    }
-    label, stand, rules = labels.get(jt, labels["necklace"])
-    item_cnt = 2 if jt in ("earrings", "jhumkas") else 1
-
-    jewelry_data = {
-        "category": jt,
-        "subcategory": "kada" if jt in ("bangles", "kada") else jt,
-        "item_count": item_cnt,
-        "piece_descriptor": f"exactly {item_cnt} standalone piece" if item_cnt == 1 else f"a pair of {item_cnt} pieces",
-        "recognized_label": label,
-        "metal_type": "22K Warm Yellow Gold",
-        "stand_type": stand,
-        "optimal_angle": "0-degree frontal" if jt != "ring" else "30-45 degree isometric",
-        "jewelry_description": f"Authentic {label} with intricate traditional hand-carved openwork filigree and high-polish luster.",
-    }
+    """Use the reference directly when detailed jewelry analysis is unavailable."""
+    category = jewelry_type if jewelry_type in JEWELRY_STAND_RULES_MAP else "product"
     return {
-        **jewelry_data,
-        "prompt": _build_final_jewelry_prompt(jewelry_data),
+        "category": category,
+        "recognized_label": "Fine Jewelry",
+        "stand_type": "beige_velvet_brass_display",
+        "prompt": JEWELRY_REFERENCE_RULES,
         "prompt_source": "default_fallback",
     }
 
 
-def create_multi_angle_composite(images: list[Image.Image], target_size: int = 1024) -> Image.Image:
-    """Combine 1 to 4 multi-angle jewelry photos into a clean composite image for Qwen visual conditioning.
-
-    - 1 image: Resized to fit within target_size square.
-    - 2 images: Arranged side-by-side horizontally.
-    - 3 or 4 images: Arranged in a clean 2x2 grid.
-    """
-    if not images:
-        return Image.new("RGB", (target_size, target_size), (255, 255, 255))
-    if len(images) == 1:
-        img = images[0].convert("RGB")
-        img.thumbnail((target_size, target_size), Image.Resampling.LANCZOS)
-        canvas = Image.new("RGB", (target_size, target_size), (255, 255, 255))
-        paste_x = (target_size - img.width) // 2
-        paste_y = (target_size - img.height) // 2
-        canvas.paste(img, (paste_x, paste_y))
-        return canvas
-
-    if len(images) == 2:
-        cell_w, cell_h = target_size // 2, target_size
-        canvas = Image.new("RGB", (target_size, target_size), (255, 255, 255))
-        for idx, src in enumerate(images[:2]):
-            im = src.convert("RGB")
-            im.thumbnail((cell_w - 10, cell_h - 10), Image.Resampling.LANCZOS)
-            px = idx * cell_w + (cell_w - im.width) // 2
-            py = (cell_h - im.height) // 2
-            canvas.paste(im, (px, py))
-        return canvas
-
-    # 3 or 4 images: 2x2 grid
-    cell_w, cell_h = target_size // 2, target_size // 2
-    canvas = Image.new("RGB", (target_size, target_size), (255, 255, 255))
-    positions = [
-        (0, 0),
-        (cell_w, 0),
-        (0, cell_h),
-        (cell_w, cell_h),
-    ]
-    for idx, src in enumerate(images[:4]):
-        im = src.convert("RGB")
-        im.thumbnail((cell_w - 10, cell_h - 10), Image.Resampling.LANCZOS)
-        base_x, base_y = positions[idx]
-        px = base_x + (cell_w - im.width) // 2
-        py = base_y + (cell_h - im.height) // 2
-        canvas.paste(im, (px, py))
-    return canvas
-
-
 def analyze_jewelry_and_build_prompts(
-    images: list[Image.Image] | Image.Image,
+    image: Image.Image,
     jewelry_type: str = "auto",
     custom_prompt: str | None = None,
 ) -> dict[str, Any]:
-    """Analyze 1 to 4 multi-angle photographs of a jewelry piece and build a unified 3D studio prompt.
-
-    Args:
-        images: A single PIL Image or a list of 1 to 4 PIL Images (different angles of the same jewelry item).
-        jewelry_type: Hint category ('auto', 'necklace', 'ring', 'earrings', 'bangles').
-        custom_prompt: Optional user-supplied prompt override.
-
-    Returns:
-        Dictionary containing:
-        {
-            "category": "necklace" | "ring" | "earrings" | "bangles",
-            "recognized_label": str,
-            "metal_type": str,
-            "stand_type": str,
-            "optimal_angle": str,
-            "jewelry_description": str,
-            "prompt": str,
-            "prompt_source": str,
-            "views_analyzed": int,
-        }
-    """
-    if isinstance(images, Image.Image):
-        img_list = [images]
-    else:
-        img_list = list(images) if images else []
-
-    if not img_list:
-        return _fallback_jewelry_plan(jewelry_type)
-
+    """Build one studio prompt for the jewelry or matching set in a single photo."""
     if custom_prompt and custom_prompt.strip():
-        cat = jewelry_type if jewelry_type != "auto" else "necklace"
-        rules = JEWELRY_STAND_RULES_MAP.get(cat, JEWELRY_NECKLACE_STUDIO_RULES)
         return {
-            "category": cat,
-            "recognized_label": "Custom Luxury Jewelry Piece",
-            "metal_type": "Precious Metal",
-            "stand_type": "white_neck_bust" if cat == "necklace" else "slotted_ring_block",
-            "optimal_angle": "0-degree frontal",
-            "jewelry_description": custom_prompt.strip(),
-            "prompt": f"{custom_prompt.strip()} {rules}",
+            **_fallback_jewelry_plan(jewelry_type),
+            "prompt": f"{JEWELRY_REFERENCE_RULES} Styling instructions: {custom_prompt.strip()}",
             "prompt_source": "custom_prompt",
-            "views_analyzed": len(img_list),
         }
 
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
     if not api_key:
         logger.warning("OPENAI_API_KEY is not set; using default jewelry fallback plan.")
-        plan = _fallback_jewelry_plan(jewelry_type)
-        plan["views_analyzed"] = len(img_list)
-        return plan
+        return _fallback_jewelry_plan(jewelry_type)
 
     model_name = os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini").strip()
     base_url = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
 
-    # Encode all uploaded angles
-    encoded_images = [_encode_image_for_vision(im) for im in img_list[:4]]
-
+    encoded_image = _encode_image_for_vision(image)
     user_text = (
-        f"Analyze the {len(encoded_images)} photograph(s) provided. All photos show the SAME piece of jewelry from different angles "
-        "(e.g. top view, side profile, perspective angle, or close-up). "
-        "CRITICAL MULTI-ANGLE FUSION: Synthesize all views into ONE unified forensic jewelry description: "
-        "1. Identify the jewelry category ('necklace', 'ring', 'earrings', 'bangles'). "
-        "2. Exact metal alloy, karat purity, and polish (22K yellow gold, platinum, etc.). "
-        "3. Top / Crown details: center motif, gemstone, setting style. "
-        "4. Side profile & Shank details: side filigree, openwork jali, engravings, or accent stones visible in the side photos. "
-        "5. Select the appropriate luxury e-commerce catalog stand: "
-        "   - Necklaces -> 'slate_grey_neck_bust' "
-        "   - Rings -> 'slate_grey_slotted_ring_block' (30-45 degree hero angle showing both top crown and side shank) "
-        "   - Earrings -> 'slate_grey_t_bar_earring_stand' (both earrings airborne suspended from arms, wide clean spacing, zero overlap, zero on base) "
-        "   - Bangles -> 'slate_grey_cylindrical_bangle_bar' "
-        "Strictly preserve the authentic precious metal and craftsmanship without hallucinating different colors."
+        "Analyze this single reference photograph. Identify the jewelry or matching set, list every visible "
+        "piece, and describe its materials, stone colors, motifs, and construction. "
+        "If a necklace and matching earrings appear together, describe the whole set as jewelry_set. "
+        "A category hint never excludes matching pieces visible in the photo. "
+        f"Category hint: {jewelry_type}."
     )
-
-    user_content: list[dict[str, Any]] = [{"type": "text", "text": user_text}]
-    for b64_str in encoded_images:
-        user_content.append({
-            "type": "image_url",
-            "image_url": {
-                "url": f"data:image/jpeg;base64,{b64_str}",
-                "detail": "high",
-            },
-        })
+    user_content = [
+        {"type": "text", "text": user_text},
+        {"type": "image_url", "image_url": {
+            "url": f"data:image/jpeg;base64,{encoded_image}",
+            "detail": "high",
+        }},
+    ]
 
     payload: dict[str, Any] = {
         "model": model_name,
@@ -3201,7 +3090,7 @@ def analyze_jewelry_and_build_prompts(
         item = parsed.get("jewelry_item") or parsed
 
         category = str(item.get("category", "necklace")).strip().lower()
-        if category not in JEWELRY_STAND_RULES_MAP:
+        if category != "jewelry_set" and category not in JEWELRY_STAND_RULES_MAP:
             category = "necklace"
         subcat = str(item.get("subcategory", category)).strip().lower()
         item_cnt = int(item.get("item_count", 1) or 1)
@@ -3211,6 +3100,8 @@ def analyze_jewelry_and_build_prompts(
         metal = str(item.get("metal_type", "22K Warm Yellow Gold")).strip()
         gemstone = str(item.get("gemstone_type", "")).strip()
         stand = str(item.get("stand_type", "white_neck_bust")).strip()
+        if category == "jewelry_set":
+            stand = "beige_velvet_brass_set_display"
         angle = str(item.get("optimal_angle", "0-degree frontal")).strip()
         desc = str(item.get("jewelry_description", label)).strip()
 
@@ -3226,14 +3117,11 @@ def analyze_jewelry_and_build_prompts(
             "stand_type": stand,
             "optimal_angle": angle,
             "jewelry_description": desc,
-            "views_analyzed": len(encoded_images),
         }
         jewelry_data["prompt"] = _build_final_jewelry_prompt(jewelry_data)
         jewelry_data["prompt_source"] = f"openai:{model_name}"
         return jewelry_data
 
     except Exception as exc:
-        logger.warning("ChatGPT Vision jewelry multi-angle analysis failed (%s); using fallback.", exc)
-        plan = _fallback_jewelry_plan(jewelry_type)
-        plan["views_analyzed"] = len(img_list)
-        return plan
+        logger.warning("ChatGPT Vision jewelry analysis failed (%s); using fallback.", exc)
+        return _fallback_jewelry_plan(jewelry_type)

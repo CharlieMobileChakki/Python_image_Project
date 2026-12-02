@@ -41,6 +41,12 @@ def validate_image_subject(image_bytes: bytes, expected: str = "product") -> Non
         "loose/frayed ends are excluded. Red/yellow color alone is neither proof of jewelry nor exclusion. "
         "Never infer gold, gemstones, rigid bangle construction or clasps when they are not visible."
     )
+    if expected == "jewelry":
+        instruction += (
+            " A clearly identifiable matching jewelry set may be shown on a person. "
+            "Classify it as jewelry when the set is prominent and its individual ornaments are clearly visible. "
+            "Treat incidental jewelry on a photo focused on clothing or a portrait as incidental."
+        )
     try:
         with httpx.Client(timeout=35.0) as client:
             response = client.post(

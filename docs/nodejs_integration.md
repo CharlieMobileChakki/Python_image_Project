@@ -107,7 +107,7 @@ If a user uploads a necklace/ring/earrings/bangle to the Cloth feature:
 ## 3. Jewelry API (Jewelry Only)
 
 ### `POST /api/generate-jewelry`
-Generates a `2048x2048` luxury studio display-stand PNG from **1 primary photo** or **up to 4 multi-angle photos** of the same jewelry piece.
+Generates **one `2048x2048` studio PNG per uploaded photo**. A necklace and matching earrings visible together in one photo appear together in one output. Upload separate photos for separate outputs. Each photo is processed independently.
 
 - **Content-Type:** `multipart/form-data`
 - **Strictly Rejects:** Clothing/garment uploads (`subject === "garment"`), non-jewelry accessories (`watch`, `shoes`, `bag`), loose wrist threads, and clothing `jewelry_type` values (`dress`, `shirt`, `pants`, etc.) with **HTTP 422**.
@@ -115,46 +115,51 @@ Generates a `2048x2048` luxury studio display-stand PNG from **1 primary photo**
 #### Form Fields
 | Field | Type | Required | Default | Description |
 | :--- | :--- | :--- | :--- | :--- |
-| `file` | File | **Yes*** | — | Primary jewelry image (`JPG`, `PNG`, `WEBP`, max `15 MB`) |
-| `files` | File[] | No* | — | Optional additional angles (up to 4 total images combined across `file` + `files`) |
-| `jewelry_type` | string | No | `"auto"` | `"auto"`, `"necklace"`, `"ring"`, `"earrings"`, `"bangles"` (also accepts `"jhumkas"`, `"kada"`, `"pendant"`, `"choker"`, `"bracelet"`, etc.) |
-| `item_count_override` | integer | No | `null` | Optional manual piece count (e.g., `1` for 1 kada, `2` for a pair) |
-| `include_base64` | boolean | No | `false` | If `true`, includes `output_png_base64` data URI in response |
-| `response_format` | string | No | `"json"` | `"json"` (default) or `"image_direct"` (binary PNG stream) |
-| `custom_prompt` | string | No | `null` | Optional prompt override |
+| `files` | File[] | Yes* | — | Repeat `files` for each jewelry photo (`JPG`, `PNG`, `WEBP`, max `15 MB` per photo). |
+| `file` | File | No* | — | Single-photo upload field. When sent with `files`, this photo is processed first. |
+| `jewelry_type` | string | No | `"auto"` | Category hint shared by the request. Use `"auto"` for a mixed batch. Accepted hints include `"necklace"`, `"ring"`, `"earrings"`, `"bangles"`, `"jhumkas"`, `"kada"`, `"pendant"`, `"choker"`, and `"bracelet"`. |
+| `item_count_override` | integer | No | `null` | Manual expected piece count for each photo. Detected mixed-type sets use their own count. Leave this unset for a batch with varying piece counts. |
+| `include_base64` | boolean | No | `false` | Adds `output_png_base64` to each result. |
+| `response_format` | string | No | `"json"` | Use `"json"` for batches. `"image_direct"` returns a binary PNG for a single photo. |
+| `custom_prompt` | string | No | `null` | Optional studio styling instructions shared by all uploads. |
 
-> *At least one image must be sent in either `file` or `files`.
+\* Send at least one photo using either field. Use the exact multipart key `files` for repeated uploads. The API validates every upload before starting generation. If any upload fails validation, the request returns its HTTP error.
 
 #### Success Response (`200 OK`, `response_format="json"`)
+
+`garments[i]` corresponds to upload `i`, starting with `file` if provided, then the repeated `files` parts in order. `total_garments` counts output images. A matching necklace and earring set occupies one entry, with `category: "jewelry_set"`.
+
 ```json
 {
   "status": "success",
   "success": true,
   "job_id": "f6e5d4c3b2",
   "mode": "jewelry_studio",
-  "total_garments": 1,
-  "processing_time_sec": 14.8,
-  "execution_time_ms": 14810.2,
+  "total_garments": 2,
+  "processing_time_sec": 29.6,
+  "execution_time_ms": 29620.4,
   "garments": [
     {
       "garment_id": "jewelry_001",
-      "category": "necklace",
-      "title": "22K Antique Gold Temple Necklace",
-      "recognized_label": "22K Antique Gold Temple Necklace",
-      "url": "http://127.0.0.1:8000/api/outputs/f6e5d4c3b2_jewelry_necklace.png",
-      "output_png_url": "http://127.0.0.1:8000/api/outputs/f6e5d4c3b2_jewelry_necklace.png",
+      "category": "jewelry_set",
+      "title": "Gold Necklace and Matching Earrings",
+      "url": "http://127.0.0.1:8000/api/outputs/f6e5d4c3b2_001_jewelry_jewelry_set.png",
+      "output_png_url": "http://127.0.0.1:8000/api/outputs/f6e5d4c3b2_001_jewelry_jewelry_set.png",
       "resolution": "2048x2048",
-      "stand_type": "beige_velvet_brass_neck_bust",
-      "presentation_mode": "mode_c_display_stand",
-      "detected_item_count": 1,
-      "views_analyzed": 2
+      "stand_type": "beige_velvet_brass_set_display",
+      "detected_item_count": 3
+    },
+    {
+      "garment_id": "jewelry_002",
+      "category": "ring",
+      "title": "Gold Solitaire Ring",
+      "url": "http://127.0.0.1:8000/api/outputs/f6e5d4c3b2_002_jewelry_ring.png",
+      "output_png_url": "http://127.0.0.1:8000/api/outputs/f6e5d4c3b2_002_jewelry_ring.png",
+      "resolution": "2048x2048",
+      "stand_type": "beige_velvet_brass_ring_block",
+      "detected_item_count": 1
     }
-  ],
-  "diagnostics": {
-    "category": "necklace",
-    "stand_type": "beige_velvet_brass_neck_bust",
-    "views_analyzed": 2
-  }
+  ]
 }
 ```
 
@@ -185,7 +190,7 @@ If a user goes into the Jewelry feature and uploads a shirt/dress/jeans:
 | Status | Meaning | Recommended Node.js Handling |
 | :--- | :--- | :--- |
 | `200` | Success | Return `garments` array / image URL to client |
-| `400` | Missing or empty file | Return 400 validation message to frontend |
+| `400` | Missing or empty file, or direct PNG requested for a jewelry batch | Return 400 validation message to frontend |
 | `413` | File exceeds 15 MB limit | Reject file size on client/API |
 | `415` | Unsupported file type (must be JPG/PNG/WEBP) | Reject file format |
 | `422` | Wrong item type (e.g., cloth uploaded to jewelry API or jewelry uploaded to cloth API) or invalid category | Pass `detail` directly to frontend user so they upload in the right feature |
@@ -262,7 +267,7 @@ export async function processClothImage({
 
 /**
  * Jewelry Studio API (POST /api/generate-jewelry)
- * Accepts ONLY jewelry images (1 to 4 angles). Rejects clothing with HTTP 422.
+ * Returns one result per jewelry photo, in upload order.
  */
 export async function processJewelryImages({
   images, // Array of { buffer, filename, mimeType }
@@ -275,19 +280,11 @@ export async function processJewelryImages({
   }
 
   const form = new FormData();
-  const [primary, ...extraAngles] = images.slice(0, 4);
-
-  form.append(
-    "file",
-    new Blob([primary.buffer], { type: primary.mimeType || "image/jpeg" }),
-    primary.filename || "jewelry_1.jpg"
-  );
-
-  for (const extra of extraAngles) {
+  for (const [index, image] of images.entries()) {
     form.append(
       "files",
-      new Blob([extra.buffer], { type: extra.mimeType || "image/jpeg" }),
-      extra.filename || "jewelry_angle.jpg"
+      new Blob([image.buffer], { type: image.mimeType || "image/jpeg" }),
+      image.filename || `jewelry_${index + 1}.jpg`
     );
   }
 
@@ -298,7 +295,7 @@ export async function processJewelryImages({
   form.append("include_base64", String(includeBase64));
   form.append("response_format", "json");
 
-  return postFormData("/api/generate-jewelry", form);
+  return postFormData("/api/generate-jewelry", form, 120_000 * images.length);
 }
 
 /**
@@ -318,12 +315,13 @@ export async function downloadStudioPng(outputPngUrl) {
 // const clothResult = await processClothImage({ buffer: clothBuf, filename: "shirt.jpg", mimeType: "image/jpeg" });
 // console.log(clothResult.garments[0].output_png_url);
 //
-// const ringBuf = await fs.readFile("./ring.jpg");
 // const jewelryResult = await processJewelryImages({
-//   images: [{ buffer: ringBuf, filename: "ring.jpg", mimeType: "image/jpeg" }],
-//   jewelryType: "ring",
+//   images: [
+//     { buffer: await fs.readFile("./necklace_set.jpg"), filename: "necklace_set.jpg" },
+//     { buffer: await fs.readFile("./ring.jpg"), filename: "ring.jpg" },
+//   ],
 // });
-// console.log(jewelryResult.garments[0].output_png_url);
+// console.log(jewelryResult.garments.map(item => item.output_png_url));
 ```
 
 ---
@@ -383,7 +381,7 @@ router.post("/studio/cloth", upload.single("image"), async (req, res) => {
 });
 
 // 2. Express route for Jewelry Feature -> calls Python Jewelry API
-router.post("/studio/jewelry", upload.array("images", 4), async (req, res) => {
+router.post("/studio/jewelry", upload.array("images"), async (req, res) => {
   const files = req.files || [];
   if (!files.length) {
     return res.status(400).json({ detail: "At least one jewelry image is required." });
@@ -391,15 +389,10 @@ router.post("/studio/jewelry", upload.array("images", 4), async (req, res) => {
 
   try {
     const form = new FormData();
-    form.append("file", files[0].buffer, {
-      filename: files[0].originalname,
-      contentType: files[0].mimetype,
-    });
-
-    for (const extra of files.slice(1, 4)) {
-      form.append("files", extra.buffer, {
-        filename: extra.originalname,
-        contentType: extra.mimetype,
+    for (const file of files) {
+      form.append("files", file.buffer, {
+        filename: file.originalname,
+        contentType: file.mimetype,
       });
     }
 
@@ -411,7 +404,7 @@ router.post("/studio/jewelry", upload.array("images", 4), async (req, res) => {
 
     const { data } = await axios.post(`${AI_BASE_URL}/api/generate-jewelry`, form, {
       headers: form.getHeaders(),
-      timeout: 120_000,
+      timeout: 120_000 * files.length,
     });
 
     return res.json(data);
@@ -434,10 +427,10 @@ curl -X POST http://127.0.0.1:8000/api/generate-cloth \
   -F "target_garment=all"
 ```
 
-Test Jewelry API (Single or Multi-Angle):
+Test Jewelry API with a matching set and a separate ring:
 ```bash
 curl -X POST http://127.0.0.1:8000/api/generate-jewelry \
-  -F "file=@necklace_front.jpg;type=image/jpeg" \
-  -F "files=@necklace_side.jpg;type=image/jpeg" \
-  -F "jewelry_type=necklace"
+  -F "files=@necklace_set.jpg;type=image/jpeg" \
+  -F "files=@ring.jpg;type=image/jpeg" \
+  -F "jewelry_type=auto"
 ```

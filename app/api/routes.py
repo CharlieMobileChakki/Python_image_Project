@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import time
 from typing import Any
+import uuid
 import zipfile
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
@@ -71,34 +72,6 @@ async def validate_and_read_image(file: UploadFile, expected: str = "product") -
 
     await run_in_threadpool(validate_image_subject, image_bytes, expected)
     return image_bytes
-
-
-async def _collect_uploaded_images(
-    file: UploadFile | None,
-    files: list[UploadFile] | None,
-    empty_detail: str,
-    expected: str = "product",
-) -> tuple[bytes | list[bytes], list[UploadFile]]:
-    """Collect and validate up to 4 uploaded images, returning payload bytes and file handles."""
-    upload_list: list[UploadFile] = []
-    if file:
-        upload_list.append(file)
-    if files:
-        upload_list.extend(files)
-    if not upload_list:
-        raise HTTPException(status_code=400, detail=empty_detail)
-
-    image_bytes_list: list[bytes] = []
-    try:
-        for f in upload_list[:4]:
-            image_bytes_list.append(await validate_and_read_image(f, expected=expected))
-    except Exception:
-        for f in upload_list:
-            await f.close()
-        raise
-
-    payload: bytes | list[bytes] = image_bytes_list[0] if len(image_bytes_list) == 1 else image_bytes_list
-    return payload, upload_list
 
 
 def _resolve_base_url(request: Request) -> str:
@@ -278,50 +251,67 @@ async def generate_garment_endpoint(
     "/generate-jewelry",
     response_model=ProcessGarmentResponse,
     response_model_exclude_none=True,
-    summary="Dedicated 3D Luxury Jewelry Studio API (Single or Multi-Angle)",
+    summary="Jewelry Studio API (One Output per Photo)",
 )
 async def jewelry_studio_endpoint(
     request: Request,
-    file: UploadFile = File(None, description="Primary jewelry image (jewelry only)"),
-    files: list[UploadFile] = File(None, description="Up to 4 multi-angle views of the jewelry piece"),
+    file: UploadFile = File(None, description="Single jewelry photo or first photo in the batch"),
+    files: list[UploadFile] = File(None, description="Repeat this field for each independent jewelry photo"),
     jewelry_type: str = Form("auto", description="Category: 'auto', 'necklace', 'ring', 'earrings', 'bangles'"),
     custom_prompt: str | None = Form(None, description="Optional custom prompt override"),
     include_base64: bool = Form(False, description="Include Base64 data URI in JSON"),
     response_format: str = Form("json", description="'json' (default) or 'image_direct' for binary PNG stream"),
-    item_count_override: int | None = Form(None, description="Optional manual quantity override (e.g. 1 for 1 kada)"),
+    item_count_override: int | None = Form(None, description="Optional piece count applied to each photo"),
 ) -> Any:
-    """Dedicated 3D Luxury Jewelry Studio Endpoint (strictly rejects clothing/garment uploads)."""
-    jewelry_norm = (jewelry_type or "auto").strip().lower()
-    if jewelry_norm not in ALLOWED_JEWELRY_TYPES:
-        for f in [x for x in ([file] + list(files or [])) if x is not None]:
-            await f.close()
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                f"Invalid jewelry_type '{jewelry_type}'. Allowed values: "
-                "'auto', 'necklace', 'ring', 'earrings', 'bangles'. "
-                "Please use POST /api/generate-cloth for clothing."
-            ),
-        )
+    """Generate one studio image per upload, keeping matching sets together."""
+    started = time.perf_counter()
+    uploads = ([file] if file is not None else []) + list(files or [])
+    if not uploads:
+        raise HTTPException(status_code=400, detail="No jewelry image provided. Please upload at least one jewelry image.")
 
-    payload_bytes, upload_list = await _collect_uploaded_images(
-        file,
-        files,
-        "No jewelry image provided. Please upload at least one jewelry image.",
-        expected="jewelry",
+    accept_hdr = request.headers.get("accept", "").lower()
+    wants_image = (
+        response_format.lower() in ("image_direct", "direct", "image", "stream", "png")
+        or ("image/" in accept_hdr and "application/json" not in accept_hdr)
     )
+    batch_id = uuid.uuid4().hex[:10] if len(uploads) > 1 else None
 
     try:
-        async with get_semaphore():
-            result = await run_in_threadpool(
-                process_garment_pipeline,
-                image_bytes=payload_bytes,
-                target_garment=jewelry_type,
-                include_base64=include_base64,
-                custom_prompt=custom_prompt,
-                item_count_override=item_count_override,
-                force_jewelry=True,
+        jewelry_norm = (jewelry_type or "auto").strip().lower()
+        if jewelry_norm not in ALLOWED_JEWELRY_TYPES:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Invalid jewelry_type '{jewelry_type}'. Allowed values: "
+                    "'auto', 'necklace', 'ring', 'earrings', 'bangles'. "
+                    "Please use POST /api/generate-cloth for clothing."
+                ),
             )
+        if batch_id and wants_image:
+            raise HTTPException(status_code=400, detail="Use JSON response format for multiple jewelry photos.")
+
+        # Validate the whole request before starting GPU generation.
+        async with get_semaphore():
+            for upload in uploads:
+                await validate_and_read_image(upload, expected="jewelry")
+                await upload.seek(0)
+
+        results = []
+        for index, upload in enumerate(uploads, start=1):
+            async with get_semaphore():
+                result = await run_in_threadpool(
+                    process_garment_pipeline,
+                    image_bytes=await upload.read(),
+                    target_garment=jewelry_norm,
+                    include_base64=include_base64,
+                    custom_prompt=custom_prompt,
+                    item_count_override=item_count_override,
+                    force_jewelry=True,
+                    job_id=f"{batch_id}_{index:03d}" if batch_id else None,
+                )
+                results.append(result)
+    except HTTPException:
+        raise
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except RuntimeError as exc:
@@ -329,14 +319,22 @@ async def jewelry_studio_endpoint(
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Jewelry pipeline error: {exc}") from exc
     finally:
-        for f in upload_list:
-            await f.close()
+        for upload in uploads:
+            await upload.close()
 
-    accept_hdr = request.headers.get("accept", "").lower()
-    wants_image = (
-        response_format.lower() in ("image_direct", "direct", "image", "stream", "png")
-        or ("image/" in accept_hdr and "application/json" not in accept_hdr)
-    )
+    if batch_id:
+        items = []
+        for index, result in enumerate(results, start=1):
+            for item in result["garments"]:
+                items.append({**item, "garment_id": f"jewelry_{index:03d}"})
+        result = {
+            "job_id": batch_id,
+            "garments": items,
+            "execution_time_ms": round((time.perf_counter() - started) * 1000, 2),
+        }
+    else:
+        result = results[0]
+
     if wants_image and result.get("garments"):
         top_item = result["garments"][0]
         png_path = OUTPUT_DIR / Path(top_item["output_png_url"]).name

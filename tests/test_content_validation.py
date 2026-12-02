@@ -157,6 +157,60 @@ def test_jewelry_api_rejects_cloth_upload_and_category(monkeypatch):
         pipeline.assert_not_called()
 
 
+def test_jewelry_batch_generates_one_output_per_upload_in_order():
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    def generate(*, image_bytes, job_id, **kwargs):
+        category = "jewelry_set" if image_bytes == b"matching-set" else "ring"
+        return {"garments": [{"category": category, "url": f"/api/outputs/{job_id}_{category}.png"}]}
+
+    photos = [b"matching-set", b"ring-1", b"ring-2", b"ring-3", b"ring-4"]
+    uploads = [("files", (f"{index}.png", photo, "image/png")) for index, photo in enumerate(photos)]
+    client = TestClient(app)
+    with patch("app.api.routes.validate_and_read_image") as validate, patch(
+        "app.api.routes.process_garment_pipeline", side_effect=generate
+    ) as pipeline:
+        res = client.post("/api/generate-jewelry", files=uploads)
+        assert res.status_code == 200
+        assert validate.await_count == len(photos)
+        assert [call.kwargs["image_bytes"] for call in pipeline.call_args_list] == photos
+        payload = res.json()
+        assert payload["total_garments"] == len(photos)
+        assert [item["category"] for item in payload["garments"]] == ["jewelry_set"] + ["ring"] * 4
+        assert [item["garment_id"] for item in payload["garments"]] == [
+            f"jewelry_{index:03d}" for index in range(1, len(photos) + 1)
+        ]
+        assert all(payload["job_id"] in item["output_png_url"] for item in payload["garments"])
+
+        pipeline.reset_mock()
+        direct = client.post("/api/generate-jewelry", files=uploads, data={"response_format": "image_direct"})
+        assert direct.status_code == 400
+        pipeline.assert_not_called()
+
+
+def test_jewelry_vision_builds_one_prompt_for_matching_set(monkeypatch):
+    from app.core.flow_b.prompt_generator import analyze_jewelry_and_build_prompts
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    with patch("app.core.flow_b.prompt_generator.httpx.Client") as client:
+        post = client.return_value.__enter__.return_value.post
+        item = {
+            "category": "jewelry_set",
+            "item_count": 3,
+            "piece_descriptor": "one gold necklace and two matching earrings",
+            "jewelry_description": "Gold floral necklace and two matching floral drop earrings",
+        }
+        post.return_value.json.return_value = {"choices": [{"message": {"content": json.dumps(item)}}]}
+        plan = analyze_jewelry_and_build_prompts(Image.new("RGB", (32, 32)), jewelry_type="necklace")
+
+    assert plan["category"] == "jewelry_set"
+    assert plan["item_count"] == 3
+    assert "one gold necklace and two matching earrings together in one frame" in plan["prompt"]
+    vision_content = post.call_args.kwargs["json"]["messages"][1]["content"]
+    assert sum(part["type"] == "image_url" for part in vision_content) == 1
+
+
 def test_removed_legacy_endpoints_return_404():
     from fastapi.testclient import TestClient
     from app.main import app

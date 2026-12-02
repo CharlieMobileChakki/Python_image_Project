@@ -16,7 +16,6 @@ from PIL import Image, ImageFilter
 from app.core.flow_b import (
     analyze_garment_and_build_prompts,
     analyze_jewelry_and_build_prompts,
-    create_multi_angle_composite,
     generate_garment_via_gpu,
     get_worker_capacity,
     is_jewelry_domain,
@@ -584,7 +583,7 @@ def execute_studio_generation(
 
 
 def execute_jewelry_studio_pipeline(
-    images_rgb: list[Image.Image] | Image.Image,
+    image_rgb: Image.Image,
     job_id: str,
     jewelry_type: str = "auto",
     custom_prompt: str | None = None,
@@ -596,11 +595,9 @@ def execute_jewelry_studio_pipeline(
     if t_start is None:
         t_start = time.perf_counter()
 
-    img_list = [images_rgb] if isinstance(images_rgb, Image.Image) else (list(images_rgb) if images_rgb else [])
-
     t_prompt_start = time.perf_counter()
     jewelry_plan = analyze_jewelry_and_build_prompts(
-        images=img_list,
+        image=image_rgb,
         jewelry_type=jewelry_type,
         custom_prompt=custom_prompt,
     )
@@ -609,13 +606,19 @@ def execute_jewelry_studio_pipeline(
     cat = jewelry_plan.get("category", "necklace")
     label = jewelry_plan.get("recognized_label", "Fine Gold Jewelry")
     prompt = jewelry_plan.get("prompt", "")
-    expected_cnt = item_count_override or jewelry_plan.get("item_count", 1)
+    expected_cnt = jewelry_plan.get("item_count", 1)
+    if item_count_override and cat != "jewelry_set":
+        expected_cnt = item_count_override
     stand = jewelry_plan.get("stand_type", _JEWELRY_STAND_MAP.get(cat, "beige_velvet_brass_neck_bust"))
 
-    composite_ref = enhance_jewelry_micro_relief(create_multi_angle_composite(img_list, target_size=1024))
+    thumbnail = image_rgb.copy()
+    thumbnail.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
+    reference = Image.new("RGB", (1024, 1024), "white")
+    reference.paste(thumbnail, ((1024 - thumbnail.width) // 2, (1024 - thumbnail.height) // 2))
+    reference = enhance_jewelry_micro_relief(reference)
     t_gpu_start = time.perf_counter()
     generated_raw, gpu_meta = generate_garment_via_gpu(
-        reference_image=composite_ref,
+        reference_image=reference,
         prompt=prompt,
         steps=26,
         guidance_scale=2.5,
@@ -626,8 +629,8 @@ def execute_jewelry_studio_pipeline(
 
     t_post_start = time.perf_counter()
     out_filename = f"{job_id}_jewelry_{cat}.png"
-    hd_output = _save_jewelry_output(composite_ref, generated_raw, out_filename)
-    val_metrics = validate_product_output(img_list[0], hd_output, expected_count=expected_cnt)
+    hd_output = _save_jewelry_output(reference, generated_raw, out_filename)
+    val_metrics = validate_product_output(image_rgb, hd_output, expected_count=expected_cnt)
     postprocess_ms = round((time.perf_counter() - t_post_start) * 1000, 2)
 
     b64_data = image_to_base64_data_uri(hd_output) if include_base64 else None
@@ -649,7 +652,7 @@ def execute_jewelry_studio_pipeline(
         "validation_metrics": val_metrics,
         "engine": f"{gpu_meta.get('gpu_name', 'NVIDIA GPU')} Turbo (bfloat16)",
         "gpu_name": gpu_meta.get("gpu_name", "NVIDIA GPU"),
-        "views_analyzed": len(img_list),
+        "views_analyzed": 1,
         "output_png_base64": b64_data,
         "confidence": val_metrics.get("mask_quality", 0.98),
         "garment_preservation_status": "preserved" if val_metrics.get("verified", True) else "modified",
@@ -675,7 +678,7 @@ def execute_jewelry_studio_pipeline(
             "stand_type": stand,
             "detected_item_count": val_metrics.get("detected_count", expected_cnt),
             "expected_count": expected_cnt,
-            "views_analyzed": len(img_list),
+            "views_analyzed": 1,
             "prompt_time_ms": prompt_time_ms,
             "gpu_generation_time_ms": gpu_time_ms,
             "postprocess_time_ms": postprocess_ms,
@@ -691,10 +694,11 @@ def process_garment_pipeline(
     custom_prompt: str | None = None,
     item_count_override: int | None = None,
     force_jewelry: bool = False,
+    job_id: str | None = None,
 ) -> dict[str, Any]:
     """Execute the Direct 1024x1024 Studio Generation Pipeline (strictly separated Cloth vs Jewelry)."""
     t_start = time.perf_counter()
-    job_id = uuid.uuid4().hex[:10]
+    job_id = job_id or uuid.uuid4().hex[:10]
 
     if isinstance(image_bytes, list):
         images_rgb = [load_image_bytes(b) for b in image_bytes if b]
@@ -718,8 +722,10 @@ def process_garment_pipeline(
                 f"Clothing category '{target_garment}' is not supported on the Jewelry API. "
                 "Please use POST /api/generate-cloth for clothing."
             )
+        if len(images_rgb) != 1:
+            raise ValueError("Jewelry generation requires one photo per output.")
         return execute_jewelry_studio_pipeline(
-            images_rgb=images_rgb,
+            image_rgb=images_rgb[0],
             job_id=job_id,
             jewelry_type=target_garment if is_jewelry_domain(target_garment) else "auto",
             custom_prompt=custom_prompt,
@@ -736,7 +742,7 @@ def process_garment_pipeline(
 
     if len(images_rgb) > 1:
         raise ValueError(
-            "Cloth pipeline accepts 1 image per request. Multi-angle fusion is reserved for POST /api/generate-jewelry."
+            "Cloth pipeline accepts 1 image per request."
         )
 
     primary_image = images_rgb[0]
