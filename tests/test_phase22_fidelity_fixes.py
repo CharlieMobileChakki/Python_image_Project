@@ -355,9 +355,15 @@ class TestProductionWebUIApiIntegration:
         gpu.assert_called_once()
         call = gpu.call_args.kwargs
         full_reference, dupatta_reference = call["reference_image"]
-        assert full_reference.tobytes() == scene_photo.tobytes()
+        assert full_reference.size == (430, 466)
+        assert full_reference.tobytes() == scene_photo.crop((41, 26, 471, 492)).tobytes()
         assert dupatta_reference.tobytes() == scene_photo.crop((41, 82, 369, 461)).tobytes()
-        assert call["prompt"].startswith("<image1> is the complete outfit and <image2> is a close view")
+        assert call["prompt"].startswith("Reconstruct the clothing as a single invisible ghost mannequin")
+        assert "Remove the reference wearer completely" in call["prompt"]
+        assert "empty garment openings" in call["prompt"]
+        assert "<image2> shows the same dupatta's fabric and border" in call["prompt"]
+        assert "raised arm" in call["negative_prompt"]
+        assert "hair" in call["negative_prompt"]
         assert "Required visible outfit piece: retain the uploaded dupatta" in call["prompt"]
         assert call["preserve_reference"] is True
         assert "single invisible ghost mannequin" in call["prompt"]
@@ -420,6 +426,14 @@ class TestProductionWebUIApiIntegration:
         assert "GARMENT NEEDS REVIEW" in html
         assert "OUTFIT NEEDS REVIEW" in html
         assert "Reconstruction Prompt:" in html
+
+
+def test_outfit_reference_keeps_full_source_when_a_piece_has_no_usable_box():
+    from app.core.pipeline.unified_pipeline import _crop_outfit_reference
+
+    source = Image.new("RGB", (300, 600), "white")
+    boxes = [[0.2, 0.1, 0.7, 0.9], None]
+    assert _crop_outfit_reference(source, boxes) is source
 
 
 def test_single_outfit_anarkali_with_dupatta_consolidates_without_collapse():

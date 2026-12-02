@@ -393,6 +393,8 @@ CRITICAL RULES:
 8. MANDATORY BOUNDING BOX LOCALIZATION (box_2d) FOR MACRO ZOOM & CROPPING:
    - For every detected piece, provide its own precise bounding box:
      "box_2d": [ymin, xmin, ymax, xmax] normalized on a 0-1000 scale.
+   - For worn clothing, enclose all visible fabric of each piece, from its highest edge to its lowest hem.
+     Exclude the wearer's head above the garment, hands beyond the cuffs, feet below the hem, and scenery where possible.
    - CRITICAL MULTI-PIECE DISCRIMINATION:
      * When an image shows an outfit with multiple garments (e.g. Kurta + Churidar/Pants + Dupatta, or Jacket + Trousers, or Shirt + Jeans, or Suit + Tie):
        Each piece MUST have its OWN UNIQUE, TIGHT bounding box enclosing THAT SPECIFIC ITEM!
