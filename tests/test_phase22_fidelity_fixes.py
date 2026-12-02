@@ -18,7 +18,6 @@ from app.core.image_processing.smart_router import (
     detect_multi_piece_studio_ensemble,
 )
 from app.core.image_processing.studio_composer import validate_product_output
-from app.core.pipeline.unified_pipeline import _compose_complete_outfit_preview
 from app.schemas.outfit_grouping import create_parent_outfit_from_items
 
 
@@ -277,7 +276,7 @@ class TestMultiPieceEnsemblesAndSmartRouting:
 class TestProductionWebUIApiIntegration:
     """Verifies FastAPI route formatting, schema serialization, and /ui without stale stubs."""
 
-    def test_background_removal_and_ui_expose_trace_job_ids_and_outfit_preview(self):
+    def test_cloth_generates_one_complete_outfit_for_kurta_pants_and_dupatta(self):
         from app.api.routes import _format_garment_items
         from app.core.pipeline.pipeline_config import OUTPUT_DIR
         from app.core.pipeline.unified_pipeline import process_garment_pipeline
@@ -285,7 +284,6 @@ class TestProductionWebUIApiIntegration:
         from app.schemas import ProcessGarmentResponse
 
         src_shirt = _make_check_shirt_img((45, 85, 145), (249, 249, 249))
-        src_pajama = Image.new("RGB", (512, 512), (242, 240, 232))
         # Non-white scene photo so Smart Router invokes Vision + GPU reconstruction rather than Route A bypass
         scene_photo = src_shirt.copy()
         arr = np.array(scene_photo)
@@ -299,53 +297,70 @@ class TestProductionWebUIApiIntegration:
         mock_plans = [
             {
                 "category": "kurta",
-                "recognized_label": "Men's Checked Kurta",
-                "garment_description": "Navy checked kurta",
+                "recognized_label": "White Embroidered Kurta",
+                "garment_description": "White kurta with pink floral embroidery",
                 "item_count": 1,
-                "gender_category": "male",
+                "gender_category": "female",
                 "is_part_of_ensemble": True,
                 "ensemble_role": "upper_kurta",
                 "box_2d": [50, 80, 620, 920],
                 "prompt": "Navy checked kurta studio prompt",
                 "negative_constraints": "human skin",
                 "prompt_source": "test_vision",
-                "vision_reasoning": "Detected stacked 2-piece male kurta and pajama set",
+                "vision_reasoning": "Detected kurta, matching pants and draped dupatta",
             },
             {
                 "category": "pants",
-                "recognized_label": "Cream Cotton Pajama",
-                "garment_description": "Cream straight pajama",
+                "recognized_label": "White Straight-Cut Pants",
+                "garment_description": "Straight-cut white cotton pants",
                 "item_count": 1,
-                "gender_category": "male",
+                "gender_category": "female",
                 "is_part_of_ensemble": True,
                 "ensemble_role": "lower_pajama",
                 "box_2d": [520, 250, 960, 750],
                 "prompt": "Cream pajama studio prompt",
                 "negative_constraints": "human skin",
                 "prompt_source": "test_vision",
-                "vision_reasoning": "Lower pajama component",
+                "vision_reasoning": "Lower garment component",
+            },
+            {
+                "category": "dupatta",
+                "recognized_label": "White Dupatta",
+                "garment_description": "Ivory dupatta with a pink embroidered border",
+                "item_count": 1,
+                "gender_category": "female",
+                "is_part_of_ensemble": True,
+                "ensemble_role": "dupatta",
+                "box_2d": [160, 80, 900, 720],
+                "prompt": "Isolated dupatta prompt",
             },
         ]
 
         def fake_gpu(**kwargs):
-            prompt_txt = str(kwargs.get("prompt") or "").lower()
-            is_kurta = "kurta" in prompt_txt
-            idx = 0 if is_kurta else 1
-            out = src_shirt.resize((1024, 1024)) if is_kurta else src_pajama.resize((1024, 1024))
-            return out, {
-                "runpod_job_id": f"rp-live-test-{idx + 1}",
+            return src_shirt.resize((1024, 1024)), {
+                "runpod_job_id": "rp-live-test-1",
                 "model": "Qwen/Qwen-Image-2.1-Turbo",
                 "gpu_name": "NVIDIA A40",
-                "seed": 42 + idx,
+                "seed": 42,
                 "inference_time_sec": 3.5,
             }
 
         with (
             patch("app.core.pipeline.unified_pipeline.analyze_garment_and_build_prompts", return_value=mock_plans),
-            patch("app.core.pipeline.unified_pipeline.generate_garment_via_gpu", side_effect=fake_gpu),
+            patch("app.core.pipeline.unified_pipeline.generate_garment_via_gpu", side_effect=fake_gpu) as gpu,
             patch("app.core.pipeline.unified_pipeline.get_worker_capacity", return_value=2),
         ):
             raw_res = process_garment_pipeline(image_bytes=img_bytes, target_garment="all")
+
+        gpu.assert_called_once()
+        call = gpu.call_args.kwargs
+        assert call["reference_image"].size == scene_photo.size
+        assert call["reference_image"].tobytes() == scene_photo.tobytes()
+        assert call["preserve_reference"] is True
+        assert "single invisible ghost mannequin" in call["prompt"]
+        assert "pink floral embroidery" in call["prompt"]
+        assert "Straight-cut white cotton pants" in call["prompt"]
+        assert "Ivory dupatta with a pink embroidered border" in call["prompt"]
 
         # Validate exact FastAPI response_model=ProcessGarmentResponse serialization
         formatted = _format_garment_items(raw_res, "http://127.0.0.1:8000", include_base64=False)
@@ -368,22 +383,24 @@ class TestProductionWebUIApiIntegration:
             diagnostics=raw_res["diagnostics"],
         )
         payload = response_model.model_dump()
-        assert len(payload["garments"]) == 2
+        assert len(payload["garments"]) == 1
         g0 = payload["garments"][0]
         assert g0["runpod_job_id"] == "rp-live-test-1"
         assert g0["gpu_job_id"] == "rp-live-test-1"
-        assert g0["trace"]["prompt"] == "Navy checked kurta studio prompt"
+        assert g0["trace"]["vision_plan"]["outfit_component_count"] == 3
+        assert g0["detected_item_count"] == 3
         assert "crop_dimensions" in g0["trace"]
-        assert payload["outfit_group"]["outfit_category"] == "kurta_pajama"
+        assert payload["outfit_group"]["outfit_category"] == "salwar_suit"
+        assert payload["outfit_group"]["component_count"] == 3
+        assert all(not component["output_png_url"] for component in payload["outfit_group"]["components"])
         preview_url = payload["outfit_group"]["complete_outfit_preview"]
-        assert preview_url is not None
+        assert preview_url == "/api/outputs/" + Path(g0["output_png_url"]).name
         preview_file = OUTPUT_DIR / Path(preview_url).name
         assert preview_file.exists()
 
         # Cleanup generated test files in OUTPUT_DIR
         for g in payload["garments"]:
             (OUTPUT_DIR / Path(g["output_png_url"]).name).unlink(missing_ok=True)
-        preview_file.unlink(missing_ok=True)
 
         assert "/api/generate-cloth" in app.openapi()["paths"]
         assert "/api/generate-jewelry" in app.openapi()["paths"]

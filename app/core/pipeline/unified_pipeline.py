@@ -33,7 +33,7 @@ from app.core.image_processing.smart_router import (
     process_isolated_catalogue_route,
 )
 from app.schemas.fashion_taxonomy import resolve_fashion_taxonomy
-from app.schemas.outfit_grouping import create_parent_outfit_from_items
+from app.schemas.outfit_grouping import ParentOutfit, create_parent_outfit_from_items
 
 
 logger = logging.getLogger(__name__)
@@ -234,46 +234,41 @@ def _save_jewelry_output(
     return hd_output
 
 
-def _compose_complete_outfit_preview(
-    processed_items: list[dict[str, Any]],
-    job_id: str,
-) -> str | None:
-    """Compose a 1024x1024 pure white studio preview grid showing all linked outfit components together."""
-    try:
-        loaded: list[Image.Image] = []
-        for g in processed_items:
-            fname = g.get("image")
-            if not fname:
-                continue
-            fpath = OUTPUT_DIR / fname
-            if fpath.exists():
-                loaded.append(Image.open(fpath).convert("RGB"))
-        if len(loaded) < 2:
-            return None
-
-        canvas = Image.new("RGB", (1024, 1024), (255, 255, 255))
-        n = len(loaded)
-        cols = 2 if n <= 4 else 3
-        rows = (n + cols - 1) // cols
-        pad = 24
-        cell_w = (1024 - pad * (cols + 1)) // cols
-        cell_h = (1024 - pad * (rows + 1)) // rows
-
-        for idx, im in enumerate(loaded):
-            r, c = divmod(idx, cols)
-            thumb = im.copy()
-            thumb.thumbnail((cell_w, cell_h), Image.Resampling.LANCZOS)
-            ox = pad + c * (cell_w + pad) + (cell_w - thumb.width) // 2
-            oy = pad + r * (cell_h + pad) + (cell_h - thumb.height) // 2
-            canvas.paste(thumb, (ox, oy))
-
-        preview_filename = f"{job_id}_outfit_preview.png"
-        OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-        canvas.save(OUTPUT_DIR / preview_filename, format="PNG", compress_level=1)
-        return f"/api/outputs/{preview_filename}"
-    except Exception as exc:
-        logger.warning("Failed to compose complete outfit preview (%s).", exc)
-        return None
+def _build_outfit_generation_plan(
+    outfit: ParentOutfit,
+    garments: list[dict[str, Any]],
+    custom_prompt: str | None,
+) -> dict[str, Any]:
+    """Create one Qwen composition from the details of the visible outfit pieces."""
+    sections = [
+        "Create one full-length white-background catalog photograph of the complete outfit assembled on a "
+        "single invisible ghost mannequin. Show all listed pieces layered in their normal wearing positions "
+        "from neckline to the lowest hem. The top and bottom form one continuous dressed silhouette, and "
+        "any visible drape hangs naturally over a shoulder with its border and the underlying outfit visible. "
+        "Use one centered, front-facing composition. Exclude people, skin, scenery, extra garments, a collage, "
+        "or separately displayed pieces.",
+        "Preserve the observed cut, length, colors, fabric, embroidery, trim and drape of each visible garment "
+        "from the source image. Preserve how the pieces are worn together. Keep the full outfit inside the frame.",
+    ]
+    for piece, garment in zip(outfit.components, garments):
+        description = garment.get("garment_description") or piece.title
+        sections.append(f"{piece.role.value.replace('_', ' ')}: {piece.title}. {description}")
+        for field in ("colour_palette", "pattern_and_embroidery", "distinctive_details", "trouser_fit"):
+            if details := garment.get(field):
+                sections.append(f"{field.replace('_', ' ')}: {details}")
+    if custom_prompt and custom_prompt.strip():
+        sections.append(f"Apply compatible presentation instructions: {custom_prompt.strip()}")
+    sections.append("Render one photograph of the assembled outfit on one invisible mannequin.")
+    return {
+        "category": outfit.outfit_category,
+        "recognized_label": outfit.display_name,
+        "prompt": "\n".join(sections),
+        "prompt_source": garments[0].get("prompt_source"),
+        "gender_category": outfit.gender_category,
+        "is_part_of_ensemble": True,
+        "outfit_component_count": outfit.component_count,
+        "has_embroidery": any(garment.get("has_embroidery") for garment in garments),
+    }
 
 
 def _process_single_planned_garment(
@@ -293,8 +288,9 @@ def _process_single_planned_garment(
     g_id = f"garment_{idx + 1:03d}"
     is_jewelry = is_jewelry_domain(cat_key)
     expected_cnt = item_count_override or plan.get("item_count", 1)
+    is_complete_outfit = bool(plan.get("outfit_component_count"))
 
-    item_ref_image = get_optimal_item_reference_crop(
+    item_ref_image = image_rgb if is_complete_outfit else get_optimal_item_reference_crop(
         image=image_rgb,
         category=cat_key,
         box_2d=plan.get("box_2d"),
@@ -340,6 +336,7 @@ def _process_single_planned_garment(
     negative_prompt_val = plan.get("negative_constraints")
 
     t_gpu_start = time.perf_counter()
+    reference_options = {"preserve_reference": True} if is_complete_outfit else {}
     generated_raw, gpu_meta = generate_garment_via_gpu(
         reference_image=item_ref_image,
         prompt=qwen_prompt,
@@ -348,6 +345,7 @@ def _process_single_planned_garment(
         guidance_scale=gpu_guidance,
         width=1024 if is_jewelry else apparel_size,
         height=1024 if is_jewelry else apparel_size,
+        **reference_options,
     )
     gpu_ms = round((time.perf_counter() - t_gpu_start) * 1000, 2)
 
@@ -380,7 +378,7 @@ def _process_single_planned_garment(
         "title": cat_label,
         "stand_type": stand,
         "presentation_mode": "mode_c_display_stand" if is_jewelry else "ghost_mannequin",
-        "detected_item_count": val_res.get("detected_count", expected_cnt),
+        "detected_item_count": plan["outfit_component_count"] if is_complete_outfit else val_res.get("detected_count", expected_cnt),
         "validation_metrics": val_res,
         "image": out_filename,
         "url": f"/api/outputs/{out_filename}",
@@ -469,7 +467,15 @@ def execute_studio_generation(
     )
     prompt_time_ms = round((time.perf_counter() - t_prompt_start) * 1000, 2)
 
-    total_planned = len(planned_garments)
+    parent_outfit = None
+    generation_plans = planned_garments
+    if len(planned_garments) > 1 and (target_garment or "all").strip().lower() == "all":
+        parent_outfit = create_parent_outfit_from_items(job_id=job_id, garment_items=planned_garments)
+        if parent_outfit:
+            generation_plans = [_build_outfit_generation_plan(parent_outfit, planned_garments, custom_prompt)]
+            route_label = ProcessingRoute.ROUTE_D_MULTI_PIECE_OUTFIT.value
+
+    total_planned = len(generation_plans)
     active_route = route_label or (
         ProcessingRoute.ROUTE_D_MULTI_PIECE_OUTFIT.value if total_planned > 1 else ProcessingRoute.ROUTE_C_HUMAN_WORN.value
     )
@@ -490,7 +496,7 @@ def execute_studio_generation(
                     item_count_override,
                     active_route,
                 )
-                for idx, plan in enumerate(planned_garments)
+                for idx, plan in enumerate(generation_plans)
             ]
             item_results = [f.result() for f in futures]
     else:
@@ -505,7 +511,7 @@ def execute_studio_generation(
                 item_count_override,
                 active_route,
             )
-            for idx, plan in enumerate(planned_garments)
+            for idx, plan in enumerate(generation_plans)
         ]
 
     processed_items = [r[0] for r in item_results]
@@ -513,28 +519,16 @@ def execute_studio_generation(
     postprocess_time_ms = round(sum(r[2] for r in item_results), 2)
     total_time_ms = round((time.perf_counter() - t_start) * 1000, 2)
 
-    # Multi-Piece Outfit Parent-Child Relationship System (only genuine ensembles, never unrelated separates)
-    parent_outfit = None
-    if len(processed_items) > 1:
-        parent_outfit = create_parent_outfit_from_items(
-            job_id=job_id,
-            garment_items=processed_items,
-        )
-        if parent_outfit:
-            preview_url = _compose_complete_outfit_preview(processed_items, job_id)
-            if preview_url:
-                parent_outfit.complete_outfit_preview = preview_url
-            active_route = ProcessingRoute.ROUTE_D_MULTI_PIECE_OUTFIT.value
-            for idx, item in enumerate(processed_items):
-                item["parent_outfit_id"] = parent_outfit.parent_outfit_id
-                item["is_part_of_ensemble"] = True
-                item["processing_route"] = active_route
-                if idx < len(parent_outfit.components):
-                    item["ensemble_role"] = parent_outfit.components[idx].role.value
-        else:
-            for item in processed_items:
-                item["is_part_of_ensemble"] = False
-                item["parent_outfit_id"] = None
+    if parent_outfit:
+        outfit_image = processed_items[0]
+        parent_outfit.complete_outfit_preview = outfit_image["output_png_url"]
+        outfit_image["parent_outfit_id"] = parent_outfit.parent_outfit_id
+        for component in parent_outfit.components:
+            component.independent_selection_allowed = False
+    elif len(processed_items) > 1:
+        for item in processed_items:
+            item["is_part_of_ensemble"] = False
+            item["parent_outfit_id"] = None
 
     verified_cnt = sum(1 for it in processed_items if bool((it.get("validation_metrics") or {}).get("verified")))
     failed_cnt = sum(1 for it in processed_items if str((it.get("validation_metrics") or {}).get("quality_tier", "")).lower() == "rejected")

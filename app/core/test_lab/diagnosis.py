@@ -67,7 +67,7 @@ _STAGE_CODE_REFS: dict[str, list[str]] = {
     ],
     "Outfit grouping": [
         "app/schemas/outfit_grouping.py::create_parent_outfit_from_items",
-        "app/core/pipeline/unified_pipeline.py::_compose_complete_outfit_preview",
+        "app/core/pipeline/unified_pipeline.py::_build_outfit_generation_plan",
     ],
 }
 

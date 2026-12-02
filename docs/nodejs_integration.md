@@ -44,7 +44,7 @@ Complete backend integration reference for connecting a **Node.js / Express / Ne
 ## 2. Cloth API (Clothing / Garments Only)
 
 ### `POST /api/generate-cloth`
-Generates `1024x1024` white-background (`#FFFFFF`) studio catalog PNG(s) from a clothing photo (single garment or multi-piece outfit such as shirt + pants or kurta + salwar + dupatta).
+Generates `1024x1024` white-background studio catalog PNGs from a clothing photo. When `target_garment=all` detects a coordinated outfit such as kurta, salwar and dupatta, it returns one assembled outfit PNG in `garments`. The `outfit_group` lists the physical pieces and points to the same PNG through `complete_outfit_preview`.
 
 - **Content-Type:** `multipart/form-data`
 - **Strictly Rejects:** Jewelry uploads (`subject === "jewelry"`), non-clothing accessories, portraits without garments, and jewelry `target_garment` values (`necklace`, `ring`, `earrings`, `bangles`) with **HTTP 422**.
