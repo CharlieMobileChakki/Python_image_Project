@@ -38,6 +38,8 @@ custom-prompt and direct catalogue requests, and requires OPENAI_API_KEY.
 
 Cloth Studio requests native 2048×2048 from Qwen with a lossless reference. Photos already isolated on a catalog background keep the direct processing path and are fitted onto the same canvas. The older `QWEN_APPAREL_SIZE` setting no longer controls these endpoints.
 
+Try-On pairs the uploaded garments first. A selected look missing a top or bottom gets a plain black base layer in that slot. A complete dress or salwar suit already covers both slots. Generated base layers appear in `garment_details` with `is_complementary: true` and `index: null`.
+
 ## GPU Worker Deployment
 
 Try-On plans each look's pose with an additional OpenAI request using the existing

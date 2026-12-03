@@ -25,6 +25,7 @@ from app.core.ai_generation.tryon_stylist import (
     analyze_wardrobe_and_plan_tryon,
     build_qwen_tryon_prompt,
     plan_outfit_pose,
+    plan_tryon_base_layers,
 )
 from app.core.image_processing import image_to_base64_data_uri, load_image_bytes
 from app.core.pipeline.pipeline_config import OUTPUT_DIR
@@ -331,10 +332,11 @@ def process_virtual_tryon_pipeline(
         a_indices = combo["selected_accessory_indices"]
         selected_g_meta = [garment_by_idx[i] for i in g_indices]
         selected_a_meta = [acc_by_idx[i] for i in a_indices]
+        avatar_gender = plan.get("avatar_gender", "unknown")
 
         pose_plan = plan_outfit_pose(
             selected_g_meta, selected_a_meta,
-            avatar_gender=plan.get("avatar_gender", "unknown"),
+            avatar_gender=avatar_gender,
             occasion=combo.get("occasion") or occasion,
             pose_preference=pose_preference,
             pose_variant=combo_idx,
@@ -345,7 +347,7 @@ def process_virtual_tryon_pipeline(
             selected_accessories=selected_a_meta,
             occasion=combo.get("occasion") or occasion,
             custom_prompt=custom_prompt,
-            avatar_gender=plan.get("avatar_gender", "unknown"),
+            avatar_gender=avatar_gender,
             forensic_face_details=plan.get("forensic_face_details", ""),
             eyewear_on_face=plan.get("eyewear_on_face"),
             photography_style=photography_style,
@@ -406,6 +408,17 @@ def process_virtual_tryon_pipeline(
             }
             for g in selected_g_meta
         ]
+        garment_details.extend(
+            {
+                "role": role,
+                "index": None,
+                "label": label.capitalize(),
+                "details": "Generated plain black base layer to cover a missing clothing slot.",
+                "body_placement": None,
+                "is_complementary": True,
+            }
+            for role, label in plan_tryon_base_layers(selected_g_meta, avatar_gender).items()
+        )
         return {
             "combination_index": combo_idx + 1,
             "title": combo["title"],

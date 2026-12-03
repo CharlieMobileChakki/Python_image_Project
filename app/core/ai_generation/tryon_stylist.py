@@ -33,7 +33,7 @@ IMPORTANT: SUPPORT BOTH REAL PHOTOS AND STYLIZED AVATAR CARDS.
 The input may be a real photo OR an AI-generated stylized avatar profile card (with a circular pastel halo badge, doodle accents, or clean ivory canvas). If it is a stylized avatar, extract the person's exact facial biometric identity, facial proportions, eye shape, smile, hairline, hairstyle texture, glasses, and exact skin complexion coordinates. Note any circular halo or doodle graphic in `avatar_background_elements` so the generator knows to discard them.
 
 Determine carefully:
-- `avatar_gender`: "male" | "female" — inspect facial bone structure, brow ridge, jawline, facial hair/stubble/mustache, hairstyle, and overall presentation. Never guess blindly; be accurate.
+- `avatar_gender`: "male" | "female" | "unknown" — report apparent presentation for styling only. If unclear, return "unknown".
 - `age_and_gender`: Apparent age bracket, gender, complexion, and natural body build (e.g., "early-20s Indian man, slim athletic build, medium wheatish complexion").
 - `forensic_face_details`: Concise, exact facial landmark description:
   1. Hairline & Hairstyle: hairline pattern, exact hair color, texture, styling/cut (e.g., styled forward messy fringe, textured quiff, side parted, buzzcut, wavy curls).
@@ -79,6 +79,7 @@ Inspect EVERY visual pixel with extreme precision:
 8. `patterns_and_design`: Exhaustive pixel-level description covering silhouette/fit:
 9. `garment_length`: observed hem level: floor_length, ankle_length, calf_length, knee_length, short, or unknown. Do not infer from the category name alone.
 10. `included_components`: list of visible pieces within THIS reference, including an accompanying dupatta. `drape_details`: its length, border, transparency and placement, or empty if absent.
+   * A dress, gown, jumpsuit or saree is a full outfit. A single reference showing both the kurta/kameez and salwar/trousers also counts as full_outfit. List each visible garment separately. A standalone kurta is a top and standalone salwar is a bottom. Do not infer missing pieces.
    * For a complete dress or outfit photographed with its dupatta: use role full_outfit, describe BOTH the dress and included drape, never classify the whole image as only a drape. Record hem length, skirt flare, waist placement, sleeve length, neckline depth, border width and motif distribution. Preserve the reference's floor-length versus midi distinction. Do not replace a gown with a generic kurta template.
    * For Tops & Kurtas: exact cut and length (e.g., traditional knee-length or calf-length tunic with side chaak slits vs cropped shirt), neckline (round keyhole, mandarin collar, V-split with button placket), embroidery motifs (yoke embroidery, gota patti, zari work, threadwork), sleeve length and cuff trim.
    * For Bottoms: exact silhouette (e.g., fluid wide-leg palazzo, relaxed straight ethnic trousers, traditional salwar gathers, or tailored chinos/jeans; strictly note if loose fluid hem vs tight tapered).
@@ -134,7 +135,7 @@ Rules:
   Select BOTH outerwear and inner top indices, plus the neckwear index `[outerwear_index, inner_top_index, neckwear_index]` (plus bottom index if available) so the model wears the outer jacket over the inner shirt with the necktie tied neatly around the shirt collar.
 - Build looks solely from supplied items. Pair uploaded tops with uploaded bottoms when compatible.
 - A complete dress or one-piece outfit occupies both slots. Do not pair it with a replacement top or bottom.
-- If a slot is empty, leave it empty. Never suggest supplementary garments, footwear or props.
+- Prefer uploaded combinations that cover the upper and lower body. Return only uploaded indices. The renderer handles any missing base layer.
 - Incorporate ALL provided compatible accessories in every look (only pick between competing items of the same body slot).
 - Reference ONLY valid 0-based `garment_index` and `accessory_index` integers from the catalog.
 
@@ -190,6 +191,8 @@ def _infer_garment_role(item: dict[str, Any], idx: int, total: int) -> str:
         return hint
     fname = str(item.get("filename") or "").lower()
     fname_clean = re.sub(r'[^a-zA-Z0-9]+', ' ', fname)
+    if re.search(r"\b(?:salwar (?:suit|kameez)|kurta set|kurti set)\b", fname_clean):
+        return "full_outfit"
     if any(k in fname_clean.split() for k in ("dress", "gown", "saree", "lehenga", "jumpsuit")) and "dress shirt" not in fname_clean:
         return "full_outfit"
     if any(k in fname for k in _DRAPE_HINTS) or bool(re.search(r'\b(dupatta|chunni|odhni|stole|shawl|scarf|wrap|chadar)\b', fname_clean)):
@@ -568,7 +571,7 @@ def _analyze_avatar_single(
         parsed = _call_openai_json(
             AVATAR_ANALYSIS_SYSTEM_PROMPT,
             _vision_message_for_image(
-                "[AVATAR] Identify gender accurately and inspect every facial landmark, hairline, age marker, and skin tone deeply; provide tight head box above shirt.",
+                "[AVATAR] Describe apparent presentation if clear, facial landmarks, hairline and skin tone; provide a tight head box above the shirt.",
                 avatar_img,
                 max_edge=1536,
             ),
@@ -682,7 +685,10 @@ def _analyze_garment_single(
         role_raw = parsed.get("role")
         title_clean = re.sub(r'[^a-zA-Z0-9]+', ' ', title.lower())
         primary_title = re.split(r"\b(?:with|and|paired)\b", title_clean, maxsplit=1)[0]
-        if _normalize_role(role_raw, fallback["role"]) == "full_outfit" or (
+        component_roles = {
+            _infer_garment_role({"filename": component}, 0, 1) for component in included_components
+        }
+        if {"top", "bottom"} <= component_roles or _normalize_role(role_raw, fallback["role"]) == "full_outfit" or (
             any(word in primary_title.split() for word in ("dress", "gown", "saree", "jumpsuit"))
             and "dress shirt" not in primary_title
         ):
@@ -758,20 +764,13 @@ def _filter_catalogs_by_gender(
     garment_catalog: list[dict[str, Any]],
     accessory_catalog: list[dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
-    """Filter incompatible gendered garments/accessories cleanly based on detected avatar gender."""
+    """Keep uploaded clothing eligible and apply the existing accessory styling filter."""
     if avatar_gender not in ("male", "female"):
         return garment_catalog, accessory_catalog, [], []
 
-    compatible_g = [g for g in garment_catalog if _is_item_gender_compatible(g.get("target_gender", "unisex"), avatar_gender)]
-    excluded_g = [g for g in garment_catalog if g not in compatible_g]
-    # Never leave 0 garments if every uploaded item was tagged opposite gender
-    if not compatible_g:
-        compatible_g = garment_catalog
-        excluded_g = []
-
     compatible_a = [a for a in accessory_catalog if _is_item_gender_compatible(a.get("target_gender", "unisex"), avatar_gender)]
     excluded_a = [a for a in accessory_catalog if a not in compatible_a]
-    return compatible_g, compatible_a, excluded_g, excluded_a
+    return garment_catalog, compatible_a, [], excluded_a
 
 
 def _sanitize_combinations(
@@ -1236,6 +1235,30 @@ def _determine_photography_style(
     )
 
 
+def plan_tryon_base_layers(
+    garments: list[dict[str, Any]], avatar_gender: str,
+) -> dict[str, str]:
+    """Fill only uncovered clothing slots after the uploaded look is selected."""
+    roles = {garment["role"] for garment in garments}
+    if "full_outfit" in roles:
+        return {}
+
+    base_layers = {}
+    if not roles.intersection({"top", "outerwear"}):
+        ethnic_bottom = any(
+            garment["role"] == "bottom"
+            and any(term in garment.get("title", "").lower() for term in _ETHNIC_BOTTOM_HINTS)
+            for garment in garments
+        )
+        if ethnic_bottom:
+            base_layers["top"] = "plain black kurti" if avatar_gender == "female" else "plain black kurta"
+        else:
+            base_layers["top"] = "plain black shirt"
+    if "bottom" not in roles:
+        base_layers["bottom"] = "plain black straight-leg trousers"
+    return base_layers
+
+
 def build_qwen_tryon_prompt(
     avatar_summary: str,
     selected_garments: list[dict[str, Any]],
@@ -1367,27 +1390,25 @@ def build_qwen_tryon_prompt(
                 f"Wear the EXACT {a['title']} ({a['accessory_type']}) from {tag} {a['body_placement']}: {a['design_details']}"
             )
 
-    has_top = any(g["role"] in ("top", "outerwear", "full_outfit") for g in selected_garments)
-    has_bottom = any(g["role"] in ("bottom", "full_outfit") for g in selected_garments)
+    base_layers = plan_tryon_base_layers(selected_garments, avatar_gender)
+    base_layer_instruction = " ".join(
+        f"Fill the missing {role} slot with this unbranded base layer: {label}."
+        for role, label in base_layers.items()
+    )
     has_shoes = any(
         any(k in f"{a.get('accessory_type', '')} {a.get('body_placement', '')}".lower()
             for k in ("shoe", "sneaker", "boot", "heel", "loafer", "sandal", "feet", "jutti", "jooti"))
         for a in selected_accessories
     )
     floor_length = _has_floor_length_garment(selected_garments)
-    if has_top and has_bottom:
-        framing = "Fill the portrait from hair to the original lowest garment hem, keeping every selected garment in frame."
-    elif has_bottom:
-        framing = "Frame only the lower body, starting at the waistband and ending below the original hem. Keep the upper torso outside the frame."
-    else:
-        framing = "Frame the face and upper body through the lowest edge of the supplied garments. Keep lower clothing outside the frame."
+    framing = "Fill the portrait from hair to the lowest outfit hem, keeping all selected garments visible."
 
     if floor_length:
         footwear = "FLOOR-LENGTH HEM PRIORITY: Preserve the floor-length hem. Do not shorten clothing to expose shoes."
     elif has_shoes:
         footwear = "Show the selected footwear wherever it fits naturally in the garment framing."
     else:
-        footwear = "Leave uncovered feet bare if they are in frame. Use only the supplied wardrobe."
+        footwear = "Leave uncovered feet bare if they are in frame."
     if not floor_length and any(
         garment["role"] == "full_outfit" and garment.get("garment_length") in (None, "", "unknown")
         for garment in selected_garments
@@ -1459,7 +1480,7 @@ def build_qwen_tryon_prompt(
 
     sections = [
         (
-            "REFERENCE AUTHORITY: Image1 supplies only the person's identity. Use clothing and accessories only from their listed references. "
+            "REFERENCE AUTHORITY: Image1 supplies only the person's identity. Follow the listed garments, accessories and any specified black base layers. "
             "Preserve facial width, cheek volume, eye spacing, lip anatomy and visible tooth arrangement; allow subtle expression changes, "
             "including natural asymmetry and skin undertone. Do not substitute a similar-looking model. "
             "PRODUCT LOCK: Preserve each garment's hem length, sleeve coverage, neckline, waist placement, "
@@ -1506,7 +1527,8 @@ def build_qwen_tryon_prompt(
             f"{posture_hand_mandate}"
         ),
         (
-            "COMPLETE GARMENT DRESSING: Reproduce only the garments in the reference inventory. "
+            "COMPLETE GARMENT DRESSING: Reproduce the referenced garments exactly. "
+            + (f"{base_layer_instruction} " if base_layers else "")
             + (f"{layering_directive} " if layering_directive else "")
             + " ".join(garment_clauses)
             + " Preserve exact garment fabric textures, authentic denim twill weave, cotton knit, stitching, prints, and logo placements."
@@ -1561,9 +1583,10 @@ def build_qwen_tryon_prompt(
     priority = (
         "REQUIRED SHOT: Same person as <image1>. Use exactly the wardrobe items listed here. "
         + " ".join(inventory)
+        + " " + base_layer_instruction
         + " " + accessory_scope + " "
         + framing + " " + footwear + " "
         + "POSE: " + dynamic_pose_desc + " "
     )
-    final_scope = " Keep the selected reference inventory exact. Keep all other wardrobe slots empty."
+    final_scope = " Keep the selected reference inventory and any specified black base layers exact. Leave all other wardrobe slots empty."
     return priority + " ".join(sections) + final_scope, next_tag_idx - 1

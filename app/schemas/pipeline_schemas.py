@@ -83,7 +83,7 @@ class HealthResponse(BaseModel):
 class TryOnSelectedItem(BaseModel):
     """Forensic styling description for a garment or accessory selected in an outfit combination."""
     role: str = Field(..., description="Item role: top, bottom, full_outfit, outerwear, or accessory")
-    index: int = Field(..., description="0-based upload index within its input group")
+    index: int | None = Field(..., description="0-based upload index, or null for a generated base layer")
     label: str = Field(..., description="Human-readable item title")
     details: str = Field(..., description="Forensic design, pattern, fabric, or material breakdown")
     body_placement: str | None = Field(default=None, description="Wearing placement for accessories")

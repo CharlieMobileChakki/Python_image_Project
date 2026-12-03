@@ -225,10 +225,11 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
             avatar_gender="male",
         )
         self.assertEqual(bottom_only_refs, 2)
-        self.assertIn("Frame only the lower body", bottom_only_prompt)
+        self.assertIn("Fill the missing top slot with this unbranded base layer: plain black shirt", bottom_only_prompt)
+        self.assertIn("Fill the portrait from hair to the lowest outfit hem", bottom_only_prompt)
         self.assertNotIn("NO SHIRTLESS TORSO", bottom_only_prompt)
 
-        # A top-only upload uses an upper-body composition.
+        # A top-only upload keeps its reference and receives black trousers.
         top_only_prompt, top_only_refs = build_qwen_tryon_prompt(
             plan["avatar_summary"],
             [plan["garments"][0]],
@@ -237,8 +238,27 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
             avatar_gender="male",
         )
         self.assertEqual(top_only_refs, 2)
-        self.assertIn("Keep lower clothing outside the frame", top_only_prompt)
+        self.assertIn("Fill the missing bottom slot with this unbranded base layer: plain black straight-leg trousers", top_only_prompt)
         self.assertIn("same male person", top_only_prompt)
+
+    def test_complete_salwar_suit_consumes_both_slots_even_with_an_incorrect_top_label(self):
+        from app.core.ai_generation import tryon_stylist
+
+        with patch.object(tryon_stylist, "_call_openai_json", return_value={
+            "role": "top",
+            "title": "Blue embroidered kurta",
+            "included_components": ["embroidered kurta", "salwar trousers", "sheer dupatta"],
+        }):
+            suit = tryon_stylist._analyze_garment_single(
+                {"image": Image.new("RGB", (128, 128)), "index": 0,
+                 "filename": "catalog.png", "role_hint": "auto"},
+                1, "key", "model", "https://example.test",
+            )
+        self.assertEqual(suit["role"], "full_outfit")
+        self.assertEqual(tryon_stylist.plan_tryon_base_layers([suit], "female"), {})
+        self.assertEqual(tryon_stylist.plan_tryon_base_layers(
+            [{"role": "bottom", "title": "Traditional salwar"}], "female",
+        ), {"top": "plain black kurti"})
 
     def test_dress_uses_only_uploaded_wardrobe_and_ignores_unprovided_bag(self):
         from app.core.ai_generation import tryon_stylist
@@ -449,10 +469,13 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
                 max_combinations=1,
             )
             top_only = top_only_res["combinations"][0]
-            self.assertEqual([item["role"] for item in top_only["garment_details"]], ["top"])
-            self.assertIn("Keep lower clothing outside the frame", top_only["prompt_used"])
+            self.assertEqual([item["role"] for item in top_only["garment_details"]], ["top", "bottom"])
+            self.assertEqual(top_only["selected_garment_indices"], [0])
+            self.assertTrue(top_only["garment_details"][1]["is_complementary"])
+            self.assertIsNone(top_only["garment_details"][1]["index"])
+            self.assertIn("plain black straight-leg trousers", top_only["prompt_used"])
 
-            # Bottom-only previews omit the upper torso from the composition.
+            # Bottom-only uploads receive one generated top.
             jeans_only_res = virtual_tryon.process_virtual_tryon_pipeline(
                 avatar_bytes=_make_image_bytes((210, 180, 160), (256, 384)),
                 garment_entries=[
@@ -461,8 +484,10 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
                 max_combinations=1,
             )
             jeans_only = jeans_only_res["combinations"][0]
-            self.assertEqual([item["role"] for item in jeans_only["garment_details"]], ["bottom"])
-            self.assertIn("Frame only the lower body", jeans_only["prompt_used"])
+            self.assertEqual([item["role"] for item in jeans_only["garment_details"]], ["bottom", "top"])
+            self.assertEqual(jeans_only["selected_garment_indices"], [0])
+            self.assertTrue(jeans_only["garment_details"][1]["is_complementary"])
+            self.assertIn("plain black shirt", jeans_only["prompt_used"])
 
             # High-definition preset requests native 1536x2048 resolution.
             high_q_res = virtual_tryon.process_virtual_tryon_pipeline(
