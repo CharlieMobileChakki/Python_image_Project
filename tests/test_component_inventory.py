@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from PIL import Image
 
-from app.core.flow_b.prompt_generator import (
+from app.core.ai_generation.prompt_generator import (
     _consolidate_single_outfit_with_dupatta,
     analyze_garment_and_build_prompts,
 )
@@ -25,7 +25,7 @@ def test_vision_inventory_preserves_all_independent_components(monkeypatch, comp
     ]
     response = MagicMock()
     response.json.return_value = {"choices": [{"message": {"content": json.dumps({"garments": garments})}}]}
-    with patch("app.core.flow_b.prompt_generator.httpx.Client") as client:
+    with patch("app.core.ai_generation.prompt_generator.httpx.Client") as client:
         client.return_value.__enter__.return_value.post.return_value = response
         plans = analyze_garment_and_build_prompts(Image.new("RGB", (64, 64)))
     assert [plan["recognized_label"] for plan in plans] == [label for _, label in components]

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from app.core.image_processing import image_to_base64_data_uri
 from app.core.pipeline.pipeline_config import OUTPUT_DIR
-from app.core.pipeline.unified_pipeline import (
+from app.core.pipeline.studio_pipeline import (
     execute_jewelry_studio_pipeline,
     execute_studio_generation,
     process_garment_pipeline,

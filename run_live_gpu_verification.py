@@ -10,8 +10,8 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
-from app.core.flow_b.prompt_generator import _build_final_prompt
-from app.core.flow_b.qwen_client import generate_garment_via_gpu, check_gpu_worker_health
+from app.core.ai_generation.prompt_generator import _build_final_prompt
+from app.core.ai_generation.qwen_client import generate_garment_via_gpu, check_gpu_worker_health
 from app.core.image_processing.studio_composer import validate_product_output
 
 

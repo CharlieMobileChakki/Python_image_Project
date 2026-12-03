@@ -11,7 +11,7 @@ from fastapi.responses import Response
 from PIL import Image, ImageOps
 from starlette.concurrency import run_in_threadpool
 
-from app.core.flow_b import (
+from app.core.ai_generation import (
     analyze_garment_and_build_prompts,
     generate_garment_via_gpu,
     is_gpu_worker_configured,
@@ -87,7 +87,7 @@ def _run_qwen_pipeline_sync(
         return buf.getvalue(), meta
 
     from app.core.image_processing import validate_product_output
-    from app.core.pipeline.unified_pipeline import get_optimal_item_reference_crop
+    from app.core.pipeline.studio_pipeline import get_optimal_item_reference_crop
 
     plans = analyze_garment_and_build_prompts(
         image_rgb=original_pil,

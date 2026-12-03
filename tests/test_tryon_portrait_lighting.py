@@ -1,6 +1,6 @@
 import pytest
 
-from app.core.flow_b.tryon_stylist import build_qwen_tryon_prompt
+from app.core.ai_generation.tryon_stylist import build_qwen_tryon_prompt
 
 
 @pytest.mark.parametrize("gender,expected", [("female", True), ("male", False), ("unknown", False)])

@@ -19,7 +19,7 @@ from typing import Any
 import httpx
 from PIL import Image
 
-from app.core.flow_b.prompt_generator import _encode_image_for_vision
+from app.core.ai_generation.prompt_generator import _encode_image_for_vision
 
 logger = logging.getLogger(__name__)
 

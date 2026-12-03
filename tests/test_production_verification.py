@@ -65,8 +65,8 @@ from app.core.image_processing.studio_composer import (
     calibrate_product_colors,
     validate_product_output,
 )
-from app.core.pipeline.unified_pipeline import process_garment_pipeline
-from app.api.reconstruction import _run_qwen_pipeline_sync
+from app.core.pipeline.studio_pipeline import process_garment_pipeline
+from app.api.direct_cloth import _run_qwen_pipeline_sync
 from app.schemas.fashion_taxonomy import (
     FabricType,
     GenderCategory,

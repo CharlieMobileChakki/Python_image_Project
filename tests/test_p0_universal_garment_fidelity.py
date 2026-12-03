@@ -13,14 +13,14 @@ import numpy as np
 from PIL import Image
 import pytest
 
-from app.core.flow_b.prompt_generator import (
+from app.core.ai_generation.prompt_generator import (
     _build_final_prompt,
     DRESS_AND_GOWN_STUDIO_RULES,
     ETHNIC_KURTA_STUDIO_RULES,
     UPPER_STUDIO_RULES,
 )
 from app.core.image_processing.studio_composer import validate_product_output
-from app.core.pipeline.unified_pipeline import get_optimal_item_reference_crop
+from app.core.pipeline.studio_pipeline import get_optimal_item_reference_crop
 
 
 class TestFailureAWhiteSportsJersey:

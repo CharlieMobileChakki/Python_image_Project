@@ -10,7 +10,7 @@ This guide explains how to deploy `gpu_worker/` cleanly onto **RunPod Serverless
 - **`gpu_worker/engine.py`**: Single shared inference core (`Qwen/Qwen-Image-2.1-Turbo` full `bfloat16`, direct `1024×1024` RGB studio PNG). Automatically detects weights cached by RunPod at `/runpod-volume/huggingface-cache/hub/...` or local HuggingFace cache.
 - **`gpu_worker/rp_handler.py`**: RunPod Serverless Queue worker (`runpod.serverless.start`). Handles `generate` and `health` jobs safely without cold-start connection drops (also supports `WORKER_MODE=http` fallback to Uvicorn).
 - **`gpu_worker/server.py`**: FastAPI HTTP server (`/generate`, `/jobs`, `/health`) sharing `engine.py` for dedicated HTTP Pods/nodes.
-- **`app/core/flow_b/qwen_client.py`**: Backend client that auto-detects **RunPod Serverless** (`https://api.runpod.ai/v2/<ENDPOINT_ID>`) vs **HTTP GPU Server(s)** purely from `.env` with zero code changes.
+- **`app/core/ai_generation/qwen_client.py`**: Backend client that auto-detects **RunPod Serverless** (`https://api.runpod.ai/v2/<ENDPOINT_ID>`) vs **HTTP GPU Server(s)** purely from `.env` with zero code changes.
 
 ---
 

@@ -15,7 +15,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from starlette.concurrency import run_in_threadpool
 
-from app.core.flow_b.prompt_generator import analyze_jewelry_and_build_prompts, is_jewelry_domain
+from app.core.ai_generation.prompt_generator import analyze_jewelry_and_build_prompts, is_jewelry_domain
 from app.core.image_processing import load_image_bytes
 from app.core.pipeline import OUTPUT_DIR, process_garment_pipeline
 from app.schemas import ProcessGarmentResponse
@@ -38,7 +38,7 @@ def _resolve_concurrency_limit() -> int:
             return max(1, int(raw))
         except ValueError:
             pass
-    from app.core.flow_b import get_worker_capacity
+    from app.core.ai_generation import get_worker_capacity
     return max(4, get_worker_capacity() * 2)
 
 
@@ -451,7 +451,7 @@ async def set_gpu_url_endpoint(
     api_key: str | None = Form(None, description="Optional updated API key (RunPod or X-API-Key)"),
 ) -> Any:
     """Dynamically update remote GPU endpoint URL(s) in-memory and in .env without restart."""
-    from app.core.flow_b import check_gpu_worker_health
+    from app.core.ai_generation import check_gpu_worker_health
 
     raw_urls = [u.strip().rstrip("/") for u in url.split(",") if u.strip()]
     if not raw_urls or any(not (u.startswith("http://") or u.startswith("https://")) for u in raw_urls):

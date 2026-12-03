@@ -16,12 +16,12 @@ from PIL import Image, ImageFilter
 
 logger = logging.getLogger(__name__)
 
-from app.core.flow_b import (
+from app.core.ai_generation import (
     generate_garment_via_gpu,
     get_worker_capacity,
     is_gpu_worker_configured,
 )
-from app.core.flow_b.tryon_stylist import (
+from app.core.ai_generation.tryon_stylist import (
     analyze_wardrobe_and_plan_tryon,
     build_qwen_tryon_prompt,
     plan_outfit_pose,

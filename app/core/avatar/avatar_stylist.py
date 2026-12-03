@@ -157,7 +157,7 @@ def analyze_avatar_identity(
         return _build_fallback_identity(avatar_img)
 
     try:
-        from app.core.flow_b.tryon_stylist import _call_openai_json, _vision_message_for_image
+        from app.core.ai_generation.tryon_stylist import _call_openai_json, _vision_message_for_image
 
         parsed = _call_openai_json(
             AVATAR_VISION_PROMPT,

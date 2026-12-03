@@ -1,7 +1,7 @@
 from PIL import Image
 
-from app.core.flow_b.tryon_stylist import _determine_dynamic_pose
-from app.core.flow_b.tryon_stylist import build_qwen_tryon_prompt
+from app.core.ai_generation.tryon_stylist import _determine_dynamic_pose
+from app.core.ai_generation.tryon_stylist import build_qwen_tryon_prompt
 from app.core.pipeline.virtual_tryon import prepare_face_identity_ref
 
 
@@ -63,7 +63,7 @@ def test_floor_length_gown_bag_and_shoes_have_explicit_reference_inventory():
 
 
 def test_knee_length_dress_does_not_hide_shoes_or_assume_floor_length():
-    from app.core.flow_b.tryon_stylist import _has_floor_length_garment
+    from app.core.ai_generation.tryon_stylist import _has_floor_length_garment
 
     garment = {"role": "full_outfit", "title": "Anarkali dress", "garment_length": "knee_length",
                "colors": "blue", "patterns_and_design": "knee-length flared dress", "has_logo": False}
@@ -92,14 +92,14 @@ def test_unknown_length_does_not_request_default_black_shoes():
 
 def test_missing_length_rechecks_image_and_preserves_components():
     from unittest.mock import patch
-    from app.core.flow_b.tryon_stylist import _analyze_garment_single
+    from app.core.ai_generation.tryon_stylist import _analyze_garment_single
 
     initial = {"role": "full_outfit", "title": "Embroidered dress with dupatta",
                "patterns_and_design": "flared skirt", "garment_length": "unknown"}
     recheck = {"garment_length": "floor_length", "length_evidence": "Long skirt extends to ground",
                "included_components": ["dress", "dupatta"], "drape_details": "Long gold-bordered drape"}
     entry = {"index": 0, "image": Image.new("RGB", (64, 64)), "filename": "dress.png", "role_hint": "auto"}
-    with patch("app.core.flow_b.tryon_stylist._call_openai_json", side_effect=[initial, recheck]) as ai:
+    with patch("app.core.ai_generation.tryon_stylist._call_openai_json", side_effect=[initial, recheck]) as ai:
         result = _analyze_garment_single(entry, 1, "test", "vision", "https://example.invalid")
     assert ai.call_count == 2
     assert result["garment_length"] == "floor_length"

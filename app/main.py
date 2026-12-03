@@ -30,11 +30,11 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from app.api.avatar import avatar_router
-from app.api.reconstruction import reconstruction_router
-from app.api.routes import router as api_router
+from app.api.direct_cloth import reconstruction_router
+from app.api.studio_routes import router as api_router
 from app.api.test_lab import test_lab_router
 from app.api.virtual_tryon import virtual_tryon_router
-from app.core.flow_b import check_gpu_worker_health
+from app.core.ai_generation import check_gpu_worker_health
 from app.core.pipeline.pipeline_config import OUTPUT_DIR
 from app.schemas import HealthResponse
 

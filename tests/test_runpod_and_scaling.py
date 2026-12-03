@@ -25,7 +25,7 @@ def _make_png_bytes(color=(255, 255, 255), size=(64, 64)) -> bytes:
 
 class TestProviderAgnosticQwenClient(unittest.TestCase):
     def test_runpod_url_normalization_and_detection(self):
-        from app.core.flow_b import qwen_client
+        from app.core.ai_generation import qwen_client
 
         with patch.dict(
             os.environ,
@@ -38,7 +38,7 @@ class TestProviderAgnosticQwenClient(unittest.TestCase):
             self.assertTrue(qwen_client._is_runpod_url(url))
 
     def test_runpod_endpoint_id_fallback(self):
-        from app.core.flow_b import qwen_client
+        from app.core.ai_generation import qwen_client
 
         with patch.dict(
             os.environ,
@@ -50,7 +50,7 @@ class TestProviderAgnosticQwenClient(unittest.TestCase):
             self.assertEqual(url, "https://api.runpod.ai/v2/ep_999")
 
     def test_runpod_generate_completed_runsync(self):
-        from app.core.flow_b import qwen_client
+        from app.core.ai_generation import qwen_client
 
         out_b64 = base64.b64encode(_make_png_bytes((20, 180, 40), (128, 128))).decode("ascii")
         mock_resp = MagicMock()
@@ -76,7 +76,7 @@ class TestProviderAgnosticQwenClient(unittest.TestCase):
             os.environ,
             {"QWEN_REMOTE_URL": "https://api.runpod.ai/v2/ep_test", "RUNPOD_API_KEY": "rpa_test_key"},
             clear=False,
-        ), patch("app.core.flow_b.qwen_client.httpx.Client", return_value=mock_client):
+        ), patch("app.core.ai_generation.qwen_client.httpx.Client", return_value=mock_client):
             ref = Image.new("RGB", (256, 256), (255, 255, 255))
             img, meta = qwen_client.generate_garment_via_gpu(ref, "studio kurta prompt", width=1024, height=1024)
 
@@ -92,7 +92,7 @@ class TestProviderAgnosticQwenClient(unittest.TestCase):
         self.assertEqual(sent_input["height"], 1024)
 
     def test_tryon_sends_primary_in_lossless_png_with_secondary_jpeg(self):
-        from app.core.flow_b import qwen_client
+        from app.core.ai_generation import qwen_client
 
         face = Image.new("RGB", (1280, 1280), (161, 117, 95))
         garment = Image.new("RGB", (1000, 800), (24, 50, 72))
@@ -116,7 +116,7 @@ class TestProviderAgnosticQwenClient(unittest.TestCase):
         self.assertEqual([payload[2] for _, payload in files], ["image/png", "image/jpeg"])
 
     def test_runpod_in_queue_polls_same_job_id_without_duplicate_run(self):
-        from app.core.flow_b import qwen_client
+        from app.core.ai_generation import qwen_client
 
         out_b64 = base64.b64encode(_make_png_bytes((30, 30, 200))).decode("ascii")
         sync_resp = MagicMock(status_code=200)
@@ -137,8 +137,8 @@ class TestProviderAgnosticQwenClient(unittest.TestCase):
             os.environ,
             {"QWEN_REMOTE_URL": "https://api.runpod.ai/v2/ep_test", "RUNPOD_API_KEY": "rpa_test"},
             clear=False,
-        ), patch("app.core.flow_b.qwen_client.httpx.Client", return_value=single_client), patch(
-            "app.core.flow_b.qwen_client.time.sleep"
+        ), patch("app.core.ai_generation.qwen_client.httpx.Client", return_value=single_client), patch(
+            "app.core.ai_generation.qwen_client.time.sleep"
         ):
             ref = Image.new("RGB", (128, 128), (255, 255, 255))
             img, meta = qwen_client.generate_garment_via_gpu(ref, "studio saree prompt")
@@ -151,7 +151,7 @@ class TestProviderAgnosticQwenClient(unittest.TestCase):
         self.assertEqual(meta["gpu_name"], "NVIDIA A40")
 
     def test_multi_http_round_robin_failover(self):
-        from app.core.flow_b import qwen_client
+        from app.core.ai_generation import qwen_client
 
         png_bytes = _make_png_bytes((90, 90, 90))
         good_resp = MagicMock(
@@ -175,9 +175,9 @@ class TestProviderAgnosticQwenClient(unittest.TestCase):
             os.environ,
             {"QWEN_REMOTE_URL": "http://node1:8001,http://node2:8001", "QWEN_API_KEY": "secret"},
             clear=False,
-        ), patch("app.core.flow_b.qwen_client._rr_counter", 0), patch(
-            "app.core.flow_b.qwen_client.httpx.Client", return_value=client_cm
-        ), patch("app.core.flow_b.qwen_client.time.sleep"):
+        ), patch("app.core.ai_generation.qwen_client._rr_counter", 0), patch(
+            "app.core.ai_generation.qwen_client.httpx.Client", return_value=client_cm
+        ), patch("app.core.ai_generation.qwen_client.time.sleep"):
             ref = Image.new("RGB", (128, 128), (255, 255, 255))
             img, meta = qwen_client.generate_garment_via_gpu(ref, "shirt")
 
@@ -188,7 +188,7 @@ class TestProviderAgnosticQwenClient(unittest.TestCase):
         self.assertEqual(img.mode, "RGB")
 
     def test_concurrency_auto_scales_with_runpod_max_workers(self):
-        from app.api import routes
+        from app.api import studio_routes
 
         with patch.dict(
             os.environ,
@@ -199,7 +199,7 @@ class TestProviderAgnosticQwenClient(unittest.TestCase):
             },
             clear=False,
         ):
-            self.assertEqual(routes._resolve_concurrency_limit(), 16)
+            self.assertEqual(studio_routes._resolve_concurrency_limit(), 16)
 
 
 class TestGpuWorkerAndStudioPipeline(unittest.TestCase):
@@ -306,8 +306,8 @@ class TestGpuWorkerAndStudioPipeline(unittest.TestCase):
         main_paths = {getattr(r, "path", None) for r in main_app.routes}
         self.assertTrue({"/health", "/api/health"}.issubset(main_paths))
 
-        from app.api.routes import router as api_router
-        from app.api.reconstruction import reconstruction_router
+        from app.api.studio_routes import router as api_router
+        from app.api.direct_cloth import reconstruction_router
         api_paths = {getattr(r, "path", None) for r in api_router.routes}
         recon_paths = {getattr(r, "path", None) for r in reconstruction_router.routes}
         self.assertTrue({"/generate-cloth", "/generate-jewelry", "/forward-downstream", "/set-gpu-url"}.issubset(api_paths))
@@ -378,7 +378,7 @@ class TestGpuWorkerAndStudioPipeline(unittest.TestCase):
             self.assertEqual(output.size, (2048, 2048))
 
     def test_direct_1024_studio_endpoint_and_ui(self):
-        from app.core.pipeline import unified_pipeline
+        from app.core.pipeline import studio_pipeline
         from app.main import STATIC_DIR, app as main_app
 
         openapi = main_app.openapi()
@@ -429,12 +429,12 @@ class TestGpuWorkerAndStudioPipeline(unittest.TestCase):
         }]
         fake_generated = Image.new("RGB", (1024, 1024), (255, 255, 255))
 
-        with patch.object(unified_pipeline, "analyze_garment_and_build_prompts", return_value=fake_plan), patch.object(
-            unified_pipeline,
+        with patch.object(studio_pipeline, "analyze_garment_and_build_prompts", return_value=fake_plan), patch.object(
+            studio_pipeline,
             "generate_garment_via_gpu",
             return_value=(fake_generated, {"model": "Qwen/Qwen-Image-2.1-Turbo", "gpu_name": "RTX A6000"}),
         ) as mock_gpu:
-            res = unified_pipeline.process_garment_pipeline(
+            res = studio_pipeline.process_garment_pipeline(
                 image_bytes=_make_png_bytes((220, 220, 220), (512, 512)),
                 target_garment="upper_clothes",
             )
@@ -446,7 +446,7 @@ class TestGpuWorkerAndStudioPipeline(unittest.TestCase):
         self.assertEqual(mock_gpu.call_args.kwargs["width"], 1024)
         self.assertEqual(mock_gpu.call_args.kwargs["height"], 1024)
 
-        out_path = unified_pipeline.OUTPUT_DIR / res["garments"][0]["image"]
+        out_path = studio_pipeline.OUTPUT_DIR / res["garments"][0]["image"]
         try:
             with Image.open(out_path) as saved:
                 self.assertEqual(saved.size, (1024, 1024))

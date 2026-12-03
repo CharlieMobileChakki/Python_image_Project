@@ -9,8 +9,8 @@ from fastapi.testclient import TestClient
 import pytest
 from PIL import Image
 
-from app.core.flow_b import qwen_client
-from app.core.pipeline import unified_pipeline
+from app.core.ai_generation import qwen_client
+from app.core.pipeline import studio_pipeline
 
 
 def png(image: Image.Image) -> bytes:
@@ -46,8 +46,8 @@ def test_jewelry_endpoint_prepares_one_prompt_and_generates_with_qwen(monkeypatc
     }
     monkeypatch.setenv("OPENAI_API_KEY", "test")
     monkeypatch.delenv("QWEN_JEWELRY_STEPS", raising=False)
-    monkeypatch.setattr(unified_pipeline, "generate_garment_via_gpu", generation)
-    monkeypatch.setattr(unified_pipeline, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(studio_pipeline, "generate_garment_via_gpu", generation)
+    monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
     with patch("app.core.image_processing.content_validation.httpx.Client") as vision:
         post = vision.return_value.__enter__.return_value.post
         post.return_value.json.return_value = {"choices": [{"message": {"content": json.dumps(inventory)}}]}
@@ -86,7 +86,7 @@ def test_jewelry_endpoint_prepares_one_prompt_and_generates_with_qwen(monkeypatc
 
 
 def test_necklace_only_prompt_uses_plain_bust_without_companions():
-    from app.core.flow_b.prompt_generator import _build_final_jewelry_prompt
+    from app.core.ai_generation.prompt_generator import _build_final_jewelry_prompt
 
     prompt = _build_final_jewelry_prompt({
         "category": "necklace",
@@ -104,7 +104,7 @@ def test_necklace_only_prompt_uses_plain_bust_without_companions():
 
 
 def test_jewelry_upload_refines_missing_display_inventory(monkeypatch):
-    from app.core.flow_b import prompt_generator
+    from app.core.ai_generation import prompt_generator
     from app.core.image_processing import content_validation
 
     monkeypatch.setattr(content_validation, "validate_image_subject", Mock(return_value={
@@ -126,7 +126,7 @@ def test_jewelry_upload_refines_missing_display_inventory(monkeypatch):
 
 
 def test_engagement_ring_prompt_preserves_split_band_and_uses_unobstructed_support(monkeypatch):
-    from app.core.flow_b import prompt_generator
+    from app.core.ai_generation import prompt_generator
 
     construction = (
         "Two split arms create open gaps on either side of the four-prong head. "
@@ -161,7 +161,7 @@ def test_engagement_ring_prompt_preserves_split_band_and_uses_unobstructed_suppo
 
 @pytest.mark.parametrize("category", ["kada", "wide_gold_kada", "bracelet"])
 def test_rigid_bangle_uses_support_that_exposes_inner_pattern(monkeypatch, category):
-    from app.core.flow_b import prompt_generator
+    from app.core.ai_generation import prompt_generator
 
     construction = "Wide closed band with pierced inner engraving and red stones on the raised outer floral motifs."
     vision = Mock(return_value={
@@ -187,7 +187,7 @@ def test_rigid_bangle_uses_support_that_exposes_inner_pattern(monkeypatch, categ
 
 
 def test_bangle_identified_from_validation_evidence_when_inventory_is_missing(monkeypatch):
-    from app.core.flow_b import prompt_generator
+    from app.core.ai_generation import prompt_generator
     from app.core.image_processing import content_validation
 
     monkeypatch.setattr(content_validation, "validate_image_subject", Mock(return_value={
@@ -204,7 +204,7 @@ def test_bangle_identified_from_validation_evidence_when_inventory_is_missing(mo
 
 
 def test_flexible_bracelet_keeps_its_own_support_style():
-    from app.core.flow_b.prompt_generator import _build_final_jewelry_prompt
+    from app.core.ai_generation.prompt_generator import _build_final_jewelry_prompt
 
     prompt = _build_final_jewelry_prompt({"category": "bracelet", "visible_piece_types": ["bracelet"]})
     assert "Support the flexible bracelet on a slim raised holder" in prompt
@@ -245,10 +245,10 @@ def test_jewelry_worker_receives_lossless_detail_reference(monkeypatch, runpod):
 
 def test_jewelry_rejects_non_native_gpu_image(monkeypatch, tmp_path):
     source = Image.new("RGB", (64, 64), "white")
-    monkeypatch.setattr(unified_pipeline, "OUTPUT_DIR", tmp_path)
-    monkeypatch.setattr(unified_pipeline, "generate_garment_via_gpu", lambda **_: (source, {}))
+    monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(studio_pipeline, "generate_garment_via_gpu", lambda **_: (source, {}))
     with pytest.raises(RuntimeError, match="native 2048x2048"):
-        unified_pipeline.execute_jewelry_studio_pipeline(
+        studio_pipeline.execute_jewelry_studio_pipeline(
             source, "test-job", jewelry_plan={"category": "ring", "prompt": "Stage the ring."}
         )
     assert not list(tmp_path.iterdir())

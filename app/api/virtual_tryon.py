@@ -8,7 +8,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 
-from app.api.routes import _resolve_base_url, get_semaphore, validate_and_read_image
+from app.api.studio_routes import _resolve_base_url, get_semaphore, validate_and_read_image
 from app.core.pipeline import process_virtual_tryon_pipeline
 from app.schemas import VirtualTryOnResponse
 

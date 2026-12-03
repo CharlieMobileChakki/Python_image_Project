@@ -56,9 +56,9 @@ def test_missing_recognition_does_not_allow_generation(monkeypatch):
 
 
 def test_direct_endpoint_rejects_before_routing_or_gpu():
-    from app.api.reconstruction import _run_qwen_pipeline_sync
+    from app.api.direct_cloth import _run_qwen_pipeline_sync
 
-    with patch("app.core.image_processing.content_validation.validate_image_subject", side_effect=HTTPException(422, "Unsupported")), patch("app.api.reconstruction.generate_garment_via_gpu") as gpu:
+    with patch("app.core.image_processing.content_validation.validate_image_subject", side_effect=HTTPException(422, "Unsupported")), patch("app.api.direct_cloth.generate_garment_via_gpu") as gpu:
         with pytest.raises(HTTPException):
             _run_qwen_pipeline_sync(Image.new("RGB", (32, 32)), "all", "generate a dress", 12, 1.4, None)
         gpu.assert_not_called()
@@ -88,7 +88,7 @@ def test_studio_api_returns_rejection_without_pipeline(endpoint):
     from fastapi.testclient import TestClient
     from app.main import app
 
-    with patch("app.core.image_processing.content_validation.validate_image_subject", side_effect=HTTPException(422, "No supported product detected")), patch("app.api.routes.process_garment_pipeline") as pipeline:
+    with patch("app.core.image_processing.content_validation.validate_image_subject", side_effect=HTTPException(422, "No supported product detected")), patch("app.api.studio_routes.process_garment_pipeline") as pipeline:
         response = TestClient(app).post(endpoint, files={"file": ("threads.png", photo_bytes(), "image/png")})
         assert response.status_code == 422
         assert response.json()["detail"] == "No supported product detected"
@@ -109,7 +109,7 @@ def test_cloth_api_rejects_jewelry_upload_and_category(monkeypatch):
         "product_evidence": "22K gold necklace with pendant",
     })}}]}
 
-    with patch("app.core.image_processing.content_validation.httpx.Client") as client, patch("app.api.routes.process_garment_pipeline") as pipeline:
+    with patch("app.core.image_processing.content_validation.httpx.Client") as client, patch("app.api.studio_routes.process_garment_pipeline") as pipeline:
         client.return_value.__enter__.return_value.post.return_value = response
         res = TestClient(app).post("/api/generate-cloth", files={"file": ("necklace.png", photo_bytes(), "image/png")})
         assert res.status_code == 422
@@ -140,7 +140,7 @@ def test_jewelry_api_rejects_cloth_upload_and_category(monkeypatch):
         "product_evidence": "Cotton button-down shirt",
     })}}]}
 
-    with patch("app.core.image_processing.content_validation.httpx.Client") as client, patch("app.api.routes.process_garment_pipeline") as pipeline:
+    with patch("app.core.image_processing.content_validation.httpx.Client") as client, patch("app.api.studio_routes.process_garment_pipeline") as pipeline:
         client.return_value.__enter__.return_value.post.return_value = response
         res = TestClient(app).post("/api/generate-jewelry", files={"file": ("shirt.png", photo_bytes(), "image/png")})
         assert res.status_code == 422
@@ -168,9 +168,9 @@ def test_jewelry_batch_generates_one_output_per_upload_in_order():
     photos = [b"matching-set", b"ring-1", b"ring-2", b"ring-3", b"ring-4"]
     uploads = [("files", (f"{index}.png", photo, "image/png")) for index, photo in enumerate(photos)]
     client = TestClient(app)
-    with patch("app.api.routes.load_image_bytes", return_value=Image.new("RGB", (32, 32))), patch(
-        "app.api.routes.analyze_jewelry_and_build_prompts", return_value={"prompt": "Studio jewelry"}
-    ) as prepare_prompt, patch("app.api.routes.process_garment_pipeline", side_effect=generate) as pipeline:
+    with patch("app.api.studio_routes.load_image_bytes", return_value=Image.new("RGB", (32, 32))), patch(
+        "app.api.studio_routes.analyze_jewelry_and_build_prompts", return_value={"prompt": "Studio jewelry"}
+    ) as prepare_prompt, patch("app.api.studio_routes.process_garment_pipeline", side_effect=generate) as pipeline:
         res = client.post("/api/generate-jewelry", files=uploads)
         assert res.status_code == 200
         assert prepare_prompt.call_count == len(photos)
@@ -190,10 +190,10 @@ def test_jewelry_batch_generates_one_output_per_upload_in_order():
 
 
 def test_jewelry_vision_builds_one_prompt_for_matching_set(monkeypatch):
-    from app.core.flow_b.prompt_generator import analyze_jewelry_and_build_prompts
+    from app.core.ai_generation.prompt_generator import analyze_jewelry_and_build_prompts
 
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
-    with patch("app.core.flow_b.prompt_generator.httpx.Client") as client:
+    with patch("app.core.ai_generation.prompt_generator.httpx.Client") as client:
         post = client.return_value.__enter__.return_value.post
         item = {
             "category": "jewelry_set",
@@ -222,8 +222,8 @@ def test_removed_legacy_endpoints_return_404():
 
 
 def test_pipeline_strict_separation_guards():
-    from app.core.pipeline.unified_pipeline import process_garment_pipeline
-    from app.core.flow_b.prompt_generator import analyze_garment_and_build_prompts
+    from app.core.pipeline.studio_pipeline import process_garment_pipeline
+    from app.core.ai_generation.prompt_generator import analyze_garment_and_build_prompts
 
     raw = photo_bytes()
     with pytest.raises(ValueError, match="Jewelry categor"):
@@ -254,7 +254,7 @@ def test_qwen_image_rejects_jewelry(monkeypatch):
         "product_evidence": "Gold diamond ring",
     })}}]}
 
-    with patch("app.core.image_processing.content_validation.httpx.Client") as client, patch("app.api.reconstruction.generate_garment_via_gpu") as gpu:
+    with patch("app.core.image_processing.content_validation.httpx.Client") as client, patch("app.api.direct_cloth.generate_garment_via_gpu") as gpu:
         client.return_value.__enter__.return_value.post.return_value = response
         res = TestClient(app).post(
             "/api/qwen-image",
@@ -274,7 +274,7 @@ def test_qwen_image_rejects_jewelry(monkeypatch):
 
 
 def test_prompt_generator_rejects_jewelry_only_vision_output(monkeypatch):
-    from app.core.flow_b.prompt_generator import analyze_garment_and_build_prompts
+    from app.core.ai_generation.prompt_generator import analyze_garment_and_build_prompts
 
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     response = MagicMock()
@@ -285,7 +285,7 @@ def test_prompt_generator_rejects_jewelry_only_vision_output(monkeypatch):
             "garment_description": "22K gold necklace",
         }]
     })}}]}
-    with patch("app.core.flow_b.prompt_generator.httpx.Client") as client:
+    with patch("app.core.ai_generation.prompt_generator.httpx.Client") as client:
         client.return_value.__enter__.return_value.post.return_value = response
         with pytest.raises(ValueError, match="Jewelry detected in Cloth pipeline"):
             analyze_garment_and_build_prompts(Image.new("RGB", (64, 64)), target_garment="all", allow_jewelry=False)

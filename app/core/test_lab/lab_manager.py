@@ -23,9 +23,9 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
-from app.core.flow_b import get_worker_capacity
+from app.core.ai_generation import get_worker_capacity
 from app.core.pipeline.pipeline_config import OUTPUT_DIR
-from app.core.pipeline.unified_pipeline import process_garment_pipeline
+from app.core.pipeline.studio_pipeline import process_garment_pipeline
 from app.core.test_lab.diagnosis import diagnose_failure
 
 logger = logging.getLogger(__name__)
@@ -48,12 +48,12 @@ LEGACY_CASES_DIR = OUTPUT_DIR / "cases"
 LEGACY_RESULTS_PATH = LEGACY_CASES_DIR / "verification_results.json"
 
 _PIPELINE_HASH_FILES = (
-    "app/core/flow_b/prompt_generator.py",
-    "app/core/flow_b/qwen_client.py",
+    "app/core/ai_generation/prompt_generator.py",
+    "app/core/ai_generation/qwen_client.py",
     "app/core/image_processing/smart_router.py",
     "app/core/image_processing/studio_composer.py",
     "app/core/image_processing/geometry_profiler.py",
-    "app/core/pipeline/unified_pipeline.py",
+    "app/core/pipeline/studio_pipeline.py",
     "app/schemas/outfit_grouping.py",
     "gpu_worker/engine.py",
     "gpu_worker/rp_handler.py",

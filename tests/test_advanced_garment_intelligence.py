@@ -42,7 +42,7 @@ from app.schemas.outfit_grouping import (
     ParentOutfit,
     create_parent_outfit_from_items,
 )
-from app.core.pipeline.unified_pipeline import process_garment_pipeline
+from app.core.pipeline.studio_pipeline import process_garment_pipeline
 
 
 def _make_flared_jeans_canvas(w: int = 600, h: int = 900) -> Image.Image:

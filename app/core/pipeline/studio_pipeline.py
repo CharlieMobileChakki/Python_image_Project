@@ -13,7 +13,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
-from app.core.flow_b import (
+from app.core.ai_generation import (
     analyze_garment_and_build_prompts,
     analyze_jewelry_and_build_prompts,
     generate_garment_via_gpu,

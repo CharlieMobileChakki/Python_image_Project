@@ -13,11 +13,11 @@ import unittest
 from unittest.mock import MagicMock, patch
 from PIL import Image
 
-from app.core.flow_b.prompt_generator import (
+from app.core.ai_generation.prompt_generator import (
     _build_final_prompt,
     _fallback_garment_plan,
 )
-from app.core.pipeline.unified_pipeline import _process_single_planned_garment
+from app.core.pipeline.studio_pipeline import _process_single_planned_garment
 
 
 class TestStudioGarmentFidelityRegression(unittest.TestCase):
@@ -360,7 +360,7 @@ class TestStudioGarmentFidelityRegression(unittest.TestCase):
 
     def test_lower_garment_crop_padding_preserves_outer_loop(self):
         """Lower garment crop padding must be at least 18% / 50px horizontally so outer loops are never clipped."""
-        from app.core.pipeline.unified_pipeline import get_optimal_item_reference_crop
+        from app.core.pipeline.studio_pipeline import get_optimal_item_reference_crop
 
         test_img = Image.new("RGB", (1000, 1500), (200, 200, 200))
         # Jeans bounding box: ymin=600, xmin=200, ymax=950, xmax=800
@@ -395,8 +395,8 @@ class TestStudioGarmentFidelityRegression(unittest.TestCase):
         self.assertNotIn("uniform solid deep dark raw indigo denim wash with zero artificial thigh fading", pants_plan["prompt"])
         self.assertNotIn("STRAIGHT PARALLEL LEGS: Both trouser legs MUST hang completely straight down vertically", pants_plan["prompt"])
 
-    @patch("app.core.pipeline.unified_pipeline.generate_garment_via_gpu")
-    def test_unified_pipeline_captures_trace_and_preserves_contract(self, mock_gpu):
+    @patch("app.core.pipeline.studio_pipeline.generate_garment_via_gpu")
+    def test_studio_pipeline_captures_trace_and_preserves_contract(self, mock_gpu):
         """_process_single_planned_garment captures Qwen input trace and maintains 1024x1024 API schema."""
         mock_gpu.return_value = (
             Image.new("RGB", (1024, 1024), (255, 255, 255)),
@@ -499,7 +499,7 @@ class TestStudioGarmentFidelityRegression(unittest.TestCase):
 
     def test_lower_garment_crop_sanity_guard(self):
         """If box_2d is erroneously in the upper chest for pants, crop guard routes to lower body."""
-        from app.core.pipeline.unified_pipeline import get_optimal_item_reference_crop
+        from app.core.pipeline.studio_pipeline import get_optimal_item_reference_crop
 
         full_img = Image.new("RGB", (800, 1200), (200, 200, 200))
         # Pass erroneous upper-body box [100, 200, 600, 800]
@@ -638,7 +638,7 @@ class TestStudioGarmentFidelityRegression(unittest.TestCase):
 
     def test_reference_crop_extends_for_long_kurta_bottom_border(self):
         """Regression Test 4: Long kurti reference crop must automatically extend downward to protect bottom hem border."""
-        from app.core.pipeline.unified_pipeline import get_optimal_item_reference_crop
+        from app.core.pipeline.studio_pipeline import get_optimal_item_reference_crop
 
         full_img = Image.new("RGB", (682, 1024), (20, 20, 20))
         # Vision model detected upper box ending at ymax=600 (0.58 of height)

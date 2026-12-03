@@ -11,7 +11,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 import pytest
 
-from app.core.flow_b.prompt_generator import _build_final_prompt
+from app.core.ai_generation.prompt_generator import _build_final_prompt
 from app.core.image_processing.smart_router import (
     ProcessingRoute,
     classify_image_processing_route,
@@ -277,9 +277,9 @@ class TestProductionWebUIApiIntegration:
     """Verifies FastAPI route formatting, schema serialization, and /ui without stale stubs."""
 
     def test_cloth_generates_one_complete_outfit_for_kurta_pants_and_dupatta(self):
-        from app.api.routes import _format_garment_items
+        from app.api.studio_routes import _format_garment_items
         from app.core.pipeline.pipeline_config import OUTPUT_DIR
-        from app.core.pipeline.unified_pipeline import process_garment_pipeline
+        from app.core.pipeline.studio_pipeline import process_garment_pipeline
         from app.main import STATIC_DIR, app
         from app.schemas import ProcessGarmentResponse
 
@@ -347,9 +347,9 @@ class TestProductionWebUIApiIntegration:
             }
 
         with (
-            patch("app.core.pipeline.unified_pipeline.analyze_garment_and_build_prompts", return_value=mock_plans),
-            patch("app.core.pipeline.unified_pipeline.generate_garment_via_gpu", side_effect=fake_gpu) as gpu,
-            patch("app.core.pipeline.unified_pipeline.get_worker_capacity", return_value=2),
+            patch("app.core.pipeline.studio_pipeline.analyze_garment_and_build_prompts", return_value=mock_plans),
+            patch("app.core.pipeline.studio_pipeline.generate_garment_via_gpu", side_effect=fake_gpu) as gpu,
+            patch("app.core.pipeline.studio_pipeline.get_worker_capacity", return_value=2),
         ):
             raw_res = process_garment_pipeline(image_bytes=img_bytes, target_garment="all")
 
@@ -432,7 +432,7 @@ class TestProductionWebUIApiIntegration:
 
 
 def test_outfit_reference_keeps_full_source_when_a_piece_has_no_usable_box():
-    from app.core.pipeline.unified_pipeline import _prepare_outfit_reference
+    from app.core.pipeline.studio_pipeline import _prepare_outfit_reference
 
     source = Image.new("RGB", (300, 600), "navy")
     boxes = [[0.2, 0.1, 0.7, 0.9], None]
@@ -443,7 +443,7 @@ def test_outfit_reference_keeps_full_source_when_a_piece_has_no_usable_box():
 
 @pytest.mark.parametrize("retry_has_wearer", [False, True])
 def test_outfit_retries_wearer_removal_before_saving(tmp_path, retry_has_wearer):
-    from app.core.pipeline import unified_pipeline as pipeline
+    from app.core.pipeline import studio_pipeline as pipeline
 
     source = Image.new("RGB", (300, 600), "navy")
     catalog = Image.new("RGB", (1024, 1024), "white")
@@ -475,7 +475,7 @@ def test_outfit_retries_wearer_removal_before_saving(tmp_path, retry_has_wearer)
 def test_single_outfit_anarkali_with_dupatta_consolidates_without_collapse():
     """Single-piece dress/Anarkali + dupatta (with no separate bottom wear) consolidates into 1 image
     rendering BOTH the full gown and draped dupatta together, while 3-piece suits stay separate."""
-    from app.core.flow_b.prompt_generator import _build_final_prompt, _consolidate_single_outfit_with_dupatta
+    from app.core.ai_generation.prompt_generator import _build_final_prompt, _consolidate_single_outfit_with_dupatta
 
     # 1. Single-piece Black Anarkali Gown + Dupatta -> must consolidate into ONE unified 'dress' entry
     raw_single = [

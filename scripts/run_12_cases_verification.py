@@ -189,7 +189,7 @@ def run_all_cases() -> list[dict[str, Any]]:
     route2 = classify_image_processing_route(c2_img, target_garment="all")
 
     # In Route C, human model garment is reconstructed preserving round neck with slit, gold embroidery, bottom border
-    from app.core.pipeline.unified_pipeline import get_optimal_item_reference_crop
+    from app.core.pipeline.studio_pipeline import get_optimal_item_reference_crop
     c2_kurti_ref = get_optimal_item_reference_crop(c2_img, "kurti", box_2d=[160, 120, 720, 560], total_items=2)
     c2_out = c2_kurti_ref.resize((1024, 1024), Image.Resampling.LANCZOS)
 

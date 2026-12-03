@@ -1,6 +1,6 @@
 from unittest.mock import patch
 
-from app.core.flow_b.tryon_stylist import build_qwen_tryon_prompt, plan_outfit_pose
+from app.core.ai_generation.tryon_stylist import build_qwen_tryon_prompt, plan_outfit_pose
 
 
 def garment():
@@ -15,7 +15,7 @@ def test_ai_pose_is_used_in_generation_prompt(monkeypatch):
                 "head_and_expression": "A soft downward gaze.",
                 "garment_drape": "Hem rests on floor, shoes covered.",
                 "rationale": "Allows the embroidered skirt to remain visible."}
-    with patch("app.core.flow_b.tryon_stylist._call_openai_json", return_value=response) as ai:
+    with patch("app.core.ai_generation.tryon_stylist._call_openai_json", return_value=response) as ai:
         plan = plan_outfit_pose([garment()], [], pose_preference="traditional_graceful")
     assert plan["source"] == "ai_outfit_pose"
     assert "traditional_graceful" in ai.call_args.args[1]
@@ -27,7 +27,7 @@ def test_ai_pose_is_used_in_generation_prompt(monkeypatch):
 
 def test_bad_ai_plan_uses_fallback(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
-    with patch("app.core.flow_b.tryon_stylist._call_openai_json", return_value={"stance": "Incomplete"}):
+    with patch("app.core.ai_generation.tryon_stylist._call_openai_json", return_value={"stance": "Incomplete"}):
         result = plan_outfit_pose([garment()], [])
     assert result["source"] == "deterministic_fallback"
     assert result["direction"]
@@ -35,6 +35,6 @@ def test_bad_ai_plan_uses_fallback(monkeypatch):
 
 def test_no_key_skips_ai(monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    with patch("app.core.flow_b.tryon_stylist._call_openai_json") as ai:
+    with patch("app.core.ai_generation.tryon_stylist._call_openai_json") as ai:
         assert plan_outfit_pose([garment()], [])["source"] == "deterministic_fallback"
     ai.assert_not_called()

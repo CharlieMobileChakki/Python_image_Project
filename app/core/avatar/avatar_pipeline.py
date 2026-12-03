@@ -23,7 +23,7 @@ from app.core.avatar.avatar_stylist import (
     analyze_avatar_identity,
     build_avatar_stylized_prompt,
 )
-from app.core.flow_b import generate_garment_via_gpu, is_gpu_worker_configured
+from app.core.ai_generation import generate_garment_via_gpu, is_gpu_worker_configured
 from app.core.image_processing import image_to_base64_data_uri, load_image_bytes
 from app.core.pipeline.pipeline_config import OUTPUT_DIR
 from app.schemas.avatar_schemas import AvatarIdentityFeatures
