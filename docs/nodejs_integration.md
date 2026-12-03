@@ -12,7 +12,7 @@ Generates one **2048 × 2048 studio PNG** per jewelry photo. Matching pieces in 
 
 For two to five angles of the same piece or matching set, use `upload_mode=same_product_views`. The API checks that the photos belong to the same product, chooses the hero reference, and sends the angles to Qwen for one catalog PNG. The original views return in an angle gallery with their source resolution and no generative edits.
 
-The default `upload_mode=source_angles` makes one clean studio PNG per uploaded angle. Qwen receives each photo independently with instructions to preserve its visible side, perspective and construction while removing hands and background clutter. The older `separate_products` value uses the same behavior. Select `catalog_stand` explicitly when the jewelry may be repositioned onto a display stand.
+The default `upload_mode=source_angles` makes one clean studio PNG per uploaded angle. Qwen receives each photo independently with instructions to preserve its visible side, perspective and construction while removing hands and background clutter. Ring photos use a small ivory display box beneath the ring. The older `separate_products` value uses the same behavior. Select `catalog_stand` explicitly when the jewelry may be repositioned onto a display stand.
 
 ## Request
 

@@ -121,6 +121,8 @@ def test_source_angles_keep_each_upload_separate_and_preserve_its_view(monkeypat
         assert "Keep the exact original camera angle" in opts["prompt"]
         assert "Remove the entire person" in opts["prompt"]
         assert "Stand it upright" not in opts["prompt"]
+        assert "small low matte ivory display box beneath the ring" in opts["prompt"]
+        assert "stand blocking ring opening" in opts["negative_prompt"]
         assert "fixed cutout" in opts["prompt"]
         assert "Do not turn a solid band into a split band" in opts["prompt"]
         assert "fingernails" in opts["negative_prompt"]
@@ -129,6 +131,7 @@ def test_source_angles_keep_each_upload_separate_and_preserve_its_view(monkeypat
     items = response.json()["garments"]
     assert [item["source_angle"] for item in items] == original_angles
     assert all(item["presentation_mode"] == "source_angle" and "angle_gallery" not in item for item in items)
+    assert all(item["stand_type"] == "low_ivory_ring_box" for item in items)
 
 
 def test_necklace_only_prompt_uses_plain_bust_without_companions():

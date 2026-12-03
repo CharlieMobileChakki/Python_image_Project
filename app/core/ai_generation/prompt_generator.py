@@ -2893,6 +2893,13 @@ def _build_final_jewelry_prompt(jewelry_data: dict[str, Any], custom_prompt: str
         ]
         if angle := jewelry_data.get("source_angle"):
             sections.append(f"Visible source angle and orientation: {angle}")
+        if kinds == ["ring"]:
+            sections.append(
+                "Add one small low matte ivory display box beneath the ring. Its top should lightly meet the "
+                "lowest outside edge of the band with a soft contact shadow. Keep the box shorter than the ring "
+                "and modestly wider than its footprint. Keep the full band opening, engraving and stones visible. "
+                "The box adapts to the ring's exact source pose. Use a plain lidless block with no slot, clip or cushion."
+            )
     else:
         sections = [JEWELRY_DISPLAY_RULES, *_jewelry_stand_instructions(kinds)]
     count = jewelry_data.get("item_count")
@@ -2975,7 +2982,10 @@ def _finalize_jewelry_plan(plan: dict[str, Any], custom_prompt: str | None) -> d
         plan.pop("item_count", None)
     kinds = _jewelry_stand_kinds(plan)
     main_kind = "necklace" if "necklace" in kinds else kinds[0]
-    plan["stand_type"] = JEWELRY_STAND_TYPES[main_kind]
+    plan["stand_type"] = (
+        "low_ivory_ring_box" if plan.get("preserve_source_angle") and kinds == ["ring"]
+        else JEWELRY_STAND_TYPES[main_kind]
+    )
     if len(kinds) > 1:
         plan["category"] = "jewelry_set"
     elif main_kind != "other" and plan["category"] in {"jewelry", "jewellery", "auto"}:

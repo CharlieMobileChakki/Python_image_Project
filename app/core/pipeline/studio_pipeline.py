@@ -772,11 +772,15 @@ def execute_jewelry_studio_pipeline(
         references = [conditioned[hero_index], *conditioned[:hero_index], *conditioned[hero_index + 1:]]
     if preserve_source_angle:
         references = _crop_jewelry_reference(image_rgb, jewelry_plan.get("box_2d"))
-        stand = None
+        stand = stand if stand == "low_ivory_ring_box" else None
         negative_prompt = (
             "hand, palm, fingers, thumb, fingernails, skin, person, duplicate jewelry, collage, "
-            "changed viewpoint, mirrored product, invented stone rows, redesigned band, new cutouts, display pedestal"
+            "changed viewpoint, mirrored product, invented stone rows, redesigned band, new cutouts"
         )
+        if stand:
+            negative_prompt += ", bulky stand, tall pedestal, stand clip, stand blocking ring opening"
+        else:
+            negative_prompt += ", display pedestal"
     elif stand == "upright_neck_bust":
         negative_prompt = (
             "diagonal flat lay, overhead view, tilted display plaque, off-center necklace, exposed clasp at front, "
