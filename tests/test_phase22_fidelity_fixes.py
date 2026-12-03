@@ -338,7 +338,7 @@ class TestProductionWebUIApiIntegration:
         ]
 
         def fake_gpu(**kwargs):
-            return src_shirt.resize((1024, 1024)), {
+            return src_shirt.resize((2048, 2048)), {
                 "runpod_job_id": "rp-live-test-1",
                 "model": "Qwen/Qwen-Image-2.1-Turbo",
                 "gpu_name": "NVIDIA A40",
@@ -355,7 +355,8 @@ class TestProductionWebUIApiIntegration:
 
         gpu.assert_called_once()
         call = gpu.call_args.kwargs
-        full_reference = call["reference_image"]
+        full_reference, drape_reference = call["reference_image"]
+        assert drape_reference.size == (328, 379)
         assert full_reference.size == (430, 466)
         assert full_reference.getpixel((215, 25)) == (255, 255, 255)  # Wearer exclusion
         assert full_reference.getpixel((20, 450)) == (255, 255, 255)  # Outside the garment boxes
@@ -446,7 +447,7 @@ def test_outfit_retries_wearer_removal_before_saving(tmp_path, retry_has_wearer)
     from app.core.pipeline import studio_pipeline as pipeline
 
     source = Image.new("RGB", (300, 600), "navy")
-    catalog = Image.new("RGB", (1024, 1024), "white")
+    catalog = Image.new("RGB", (2048, 2048), "white")
     plan = {
         "category": "salwar_suit",
         "recognized_label": "Salwar Suit",
@@ -470,6 +471,13 @@ def test_outfit_retries_wearer_removal_before_saving(tmp_path, retry_has_wearer)
 
     assert gpu.call_count == 2
     assert gpu.call_args.kwargs["guidance_scale"] > gpu.call_args_list[0].kwargs["guidance_scale"]
+
+
+def test_cloth_rejects_worker_output_that_would_require_upscaling():
+    from app.core.pipeline.studio_pipeline import require_native_cloth_canvas
+
+    with pytest.raises(RuntimeError, match="native 2048x2048 cloth image"):
+        require_native_cloth_canvas(Image.new("RGB", (1024, 1024), "white"))
 
 
 def test_single_outfit_anarkali_with_dupatta_consolidates_without_collapse():

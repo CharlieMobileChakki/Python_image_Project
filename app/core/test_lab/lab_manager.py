@@ -24,7 +24,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from app.core.ai_generation import get_worker_capacity
-from app.core.pipeline.pipeline_config import OUTPUT_DIR
+from app.core.pipeline.pipeline_config import CLOTH_RESOLUTION, OUTPUT_DIR
 from app.core.pipeline.studio_pipeline import process_garment_pipeline
 from app.core.test_lab.diagnosis import diagnose_failure
 
@@ -144,7 +144,7 @@ def compute_pipeline_signature() -> dict[str, str]:
     h.update(BACKEND_VERSION.encode("utf-8"))
     h.update(WORKER_VERSION.encode("utf-8"))
     h.update(DEFAULT_MODEL_CHECKPOINT.encode("utf-8"))
-    h.update(os.getenv("QWEN_APPAREL_SIZE", "1024").encode("utf-8"))
+    h.update(CLOTH_RESOLUTION.encode("utf-8"))
     h.update(os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini").encode("utf-8"))
     for rel in _PIPELINE_HASH_FILES:
         p = Path(rel)
@@ -1300,7 +1300,7 @@ class TestLabManager:
             out_b64 = _b64_url(r.get("generated_image_url"))
             mask_b64 = _b64_url(r.get("mask_image_url"))
 
-            # Individual 1024x1024 component gallery when outfit has multiple items
+            # Individual component gallery when outfit has multiple items
             comp_imgs = ""
             if len(r.get("garments") or []) > 1:
                 comp_thumbs = []

@@ -520,8 +520,8 @@ class TestProductionVerificationSuite(unittest.TestCase):
         self.assertEqual(g["processing_route"], "route_a_isolated_catalogue")
         self.assertIn("taxonomy", g)
         self.assertIn("validation_metrics", g)
-        self.assertEqual(g["width"], 1024)
-        self.assertEqual(g["height"], 1024)
+        self.assertEqual(g["width"], 2048)
+        self.assertEqual(g["height"], 2048)
 
     def test_production_qwen_endpoint_route_a_direct(self):
         """Endpoint Test: _run_qwen_pipeline_sync bypasses diffusion for Route A isolated items."""
@@ -536,6 +536,8 @@ class TestProductionVerificationSuite(unittest.TestCase):
         )
 
         self.assertGreater(len(png_bytes), 1000)
+        with Image.open(io.BytesIO(png_bytes)) as saved:
+            self.assertEqual(saved.size, (2048, 2048))
         self.assertEqual(meta["processing_route"], "route_a_isolated_catalogue")
         self.assertIn("Direct Pixel Engine", meta["model"])
 

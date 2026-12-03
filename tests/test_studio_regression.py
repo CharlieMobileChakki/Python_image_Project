@@ -365,8 +365,8 @@ class TestStudioGarmentFidelityRegression(unittest.TestCase):
         test_img = Image.new("RGB", (1000, 1500), (200, 200, 200))
         # Jeans bounding box: ymin=600, xmin=200, ymax=950, xmax=800
         crop = get_optimal_item_reference_crop(test_img, category="pants", box_2d=[600, 200, 950, 800])
-        # Returns centered square canvas of size (1400, 1400)
-        self.assertEqual(crop.size, (1400, 1400))
+        # Returns centered square canvas of size (1536, 1536)
+        self.assertEqual(crop.size, (1536, 1536))
 
     def test_straight_fit_jeans_control(self):
         """Control: standard straight-fit jeans with uniform wash preserve classic straight silhouette."""
@@ -397,9 +397,9 @@ class TestStudioGarmentFidelityRegression(unittest.TestCase):
 
     @patch("app.core.pipeline.studio_pipeline.generate_garment_via_gpu")
     def test_studio_pipeline_captures_trace_and_preserves_contract(self, mock_gpu):
-        """_process_single_planned_garment captures Qwen input trace and maintains 1024x1024 API schema."""
+        """_process_single_planned_garment captures Qwen input trace and maintains 2048x2048 API schema."""
         mock_gpu.return_value = (
-            Image.new("RGB", (1024, 1024), (255, 255, 255)),
+            Image.new("RGB", (2048, 2048), (255, 255, 255)),
             {"gpu_name": "NVIDIA A40", "model": "qwen_gpu"},
         )
 
@@ -432,9 +432,9 @@ class TestStudioGarmentFidelityRegression(unittest.TestCase):
         )
 
         # 1. API Contract preservation
-        self.assertEqual(item_payload["width"], 1024)
-        self.assertEqual(item_payload["height"], 1024)
-        self.assertEqual(item_payload["image_dimensions"], [1024, 1024])
+        self.assertEqual(item_payload["width"], 2048)
+        self.assertEqual(item_payload["height"], 2048)
+        self.assertEqual(item_payload["image_dimensions"], [2048, 2048])
         self.assertEqual(item_payload["category"], "pants")
         self.assertEqual(item_payload["presentation_mode"], "ghost_mannequin")
 
@@ -509,7 +509,7 @@ class TestStudioGarmentFidelityRegression(unittest.TestCase):
             box_2d=[100, 200, 600, 800],
             total_items=3,
         )
-        self.assertEqual(crop.size, (1400, 1400))
+        self.assertEqual(crop.size, (1536, 1536))
 
 
     def test_ethnic_female_kurti_exact_neckline_collarless_with_slit(self):
@@ -648,7 +648,7 @@ class TestStudioGarmentFidelityRegression(unittest.TestCase):
             box_2d=[100, 150, 600, 550],
             total_items=3,
         )
-        self.assertEqual(crop.size, (1400, 1400))
+        self.assertEqual(crop.size, (1536, 1536))
 
     def test_garment_analysis_schema_validation(self):
         """Regression Test 5: GarmentAnalysisSchema validates multi-zone ethnic outfit attributes."""

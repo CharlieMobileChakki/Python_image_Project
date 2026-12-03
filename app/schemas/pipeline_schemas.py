@@ -9,8 +9,8 @@ class GarmentItem(BaseModel):
     """Clean production metadata for a generated 2D studio product image."""
     category: str = Field(default="product", description="Product category (e.g. upper_clothes, pants, dress, necklace)")
     title: str = Field(default="Studio Garment", description="Human-friendly product title/label")
-    url: str = Field(..., description="Direct URL to the generated 1024x1024 white-background PNG")
-    resolution: str = Field(default="1024x1024", description="Output canvas resolution")
+    url: str = Field(..., description="Direct URL to the generated 2048x2048 white-background PNG")
+    resolution: str = Field(default="2048x2048", description="Output canvas resolution")
     output_png_url: str | None = Field(default=None, description="Alias for url")
     recognized_label: str | None = Field(default=None, description="Alias for title")
     garment_id: str | None = Field(default=None, description="Garment identifier")
@@ -71,7 +71,7 @@ class HealthResponse(BaseModel):
     """Health check response schema."""
     status: str = Field(default="ok")
     service: str = Field(default="arangtik-garment-ai")
-    flow: str = Field(default="Direct 1024x1024 Studio Pipeline")
+    flow: str = Field(default="Direct 2048x2048 Studio Pipeline")
     version: str = Field(default="4.1.0")
     model: str = Field(default="Qwen/Qwen-Image-2.1-Turbo")
     docs_url: str = Field(default="/docs")

@@ -2,7 +2,7 @@
 
 Classifies incoming garment photographs into 5 distinct processing routes:
 - Route A: Already isolated catalogue garment (flat lay, mannequin, or studio shot on clean/white background).
-  -> Preserves original pixels 100%! Bypasses generative AI, normalizes canvas to 1024x1024 white background.
+  -> Bypasses generative AI and fits the original garment on a white canvas.
 - Route B: Garment photographed against a complex background (bed, carpet, floor, hanger).
   -> Performs segmentation & background removal, preserving original visible pixels.
 - Route C: Garment worn by a human model.
@@ -465,7 +465,7 @@ def process_isolated_catalogue_route(
     1. Removes any near-white background noise (clamp > 245 to 255).
     2. Bounding box crop tightly around genuine garment pixels.
     3. Resizes proportionally maintaining exact aspect ratio, flare, and stitch geometry.
-    4. Centers on pure solid white #FFFFFF 1024x1024 canvas.
+    4. Centers on a pure white canvas of the requested size.
     """
     rgb = image.convert("RGB")
     w, h = rgb.size
@@ -511,7 +511,7 @@ def process_isolated_catalogue_route(
 
     scaled_garment = cleaned_cropped.resize((new_w, new_h), Image.Resampling.LANCZOS)
 
-    # Composite onto 1024x1024 pure solid white canvas
+    # Composite onto the white canvas
     canvas = Image.new("RGB", target_size, (255, 255, 255))
     paste_x = (tw - new_w) // 2
     paste_y = (th - new_h) // 2

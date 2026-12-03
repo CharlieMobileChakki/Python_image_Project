@@ -19,7 +19,7 @@
       </div>
       <div class="logo-text">
         <h1>Arangtik Garment AI <span class="tag-studio">STUDIO 4.1</span></h1>
-        <p>Direct 1024×1024 Studio Product Generator</p>
+        <p>Direct 2048×2048 Studio Product Generator</p>
       </div>
     </div>
 
@@ -57,12 +57,12 @@
         <div class="banner-icon">⚡</div>
         <div class="banner-details">
           <h3>Direct 3D Cloth Studio (API &amp; Web UI)</h3>
-          <p>Clothing-Only Pipeline (POST /api/generate-cloth): ChatGPT Vision ➔ Remote GPU Qwen-Image-2.1-Turbo ➔ 1024×1024 White-BG PNG</p>
+          <p>Clothing-Only Pipeline (POST /api/generate-cloth): ChatGPT Vision ➔ Remote GPU Qwen-Image-2.1-Turbo ➔ 2048×2048 White-BG PNG</p>
         </div>
       </div>
       <div class="banner-tags">
         <span id="bannerGpuPill" class="mode-pill flow-b">Connecting GPU...</span>
-        <span class="mode-pill flow-a">1024×1024 Cloth PNG</span>
+        <span class="mode-pill flow-a">2048×2048 Cloth PNG</span>
       </div>
     </div>
 
@@ -158,7 +158,7 @@
         <div class="panel-header">
           <div style="display: flex; align-items: center; gap: 8px;">
             <h3>Studio Output</h3>
-            <span id="activeModelBadge" class="status-badge done" style="font-size: 10px;">Direct 1024×1024</span>
+            <span id="activeModelBadge" class="status-badge done" style="font-size: 10px;">Direct 2048×2048</span>
           </div>
 
           <div style="display: flex; align-items: center; gap: 8px;">
@@ -177,12 +177,12 @@
 
           <div id="outputPlaceholder" style="text-align: center; color: var(--text-muted);">
             <div style="font-size: 36px; margin-bottom: 8px; opacity: 0.4;">✨</div>
-            <p style="font-size: 13px; font-weight: 500;">Generated 1024×1024 studio image will appear here.</p>
+            <p style="font-size: 13px; font-weight: 500;">Generated 2048×2048 studio image will appear here.</p>
             <p style="font-size: 11px; color: var(--text-dim); margin-top: 4px;">Click "Generate Studio Image" to start.</p>
           </div>
 
           <div id="activeResultContainer" style="display: none; width: 100%; height: 100%; flex-direction: column; align-items: center; justify-content: center;">
-            <img id="activeOutputPreview" class="viewport-img" alt="1024x1024 Studio Output" />
+            <img id="activeOutputPreview" class="viewport-img" alt="2048x2048 Studio Output" />
 
             <div id="compareContainer" class="compare-container" style="display: none;">
               <img id="compareBeforeImg" class="compare-img" alt="Before Original" />
@@ -203,7 +203,7 @@
 
           <div id="progressContainer" class="progress-card" style="display: none;">
             <div class="pulse-spinner"></div>
-            <h4 id="progressTitle" style="font-size: 14px; font-weight: 700; color: var(--text-primary);">Generating 1024×1024 Studio Image...</h4>
+            <h4 id="progressTitle" style="font-size: 14px; font-weight: 700; color: var(--text-primary);">Generating 2048×2048 Studio Image...</h4>
             <p id="progressSubtitle" style="font-size: 12px; color: var(--text-secondary); margin-top: 4px;">Sending directly to Remote GPU Worker</p>
 
             <div class="step-tracker">
@@ -213,7 +213,7 @@
               </div>
               <div class="tracker-item" id="trackerStep2">
                 <span id="trackerDot2">○</span>
-                <span>2. Direct 1024×1024 Studio Generation (Qwen-2.1 GPU ➔ Final PNG)</span>
+                <span>2. Direct 2048×2048 Studio Generation (Qwen-2.1 GPU ➔ Final PNG)</span>
               </div>
             </div>
             <span id="elapsedTimer" style="display: inline-block; margin-top: 12px; font-size: 11px; font-family: monospace; color: var(--accent-primary);">Time: 0.0s</span>
@@ -717,7 +717,7 @@
       const w = rpHealth.workers || {};
       const j = rpHealth.jobs || {};
       const q = Number(j.inQueue || 0);
-      if (Number(w.running || 0) > 0) return `⚡ GPU Running Qwen-2.1 (Generating 1024×1024 PNG...)`;
+      if (Number(w.running || 0) > 0) return `⚡ GPU Running Qwen-2.1 (Generating 2048×2048 PNG...)`;
       if (Number(w.initializing || 0) > 0) return `⏳ Cold Start: Booting RunPod GPU worker (Queue: ${q})...`;
       if (Number(w.throttled || 0) > 0) return `⚠️ RunPod GPU Throttled — waiting for free 48GB GPU (Queue: ${q})`;
       if (q > 0) return `🕒 Waiting in RunPod queue (${q} pending)...`;
@@ -956,7 +956,7 @@
     function showEmptyOutputState() {
       document.getElementById('outputPlaceholder').innerHTML = `
         <div style="font-size: 36px; margin-bottom: 8px; opacity: 0.4;">✨</div>
-        <p style="font-size: 13px; font-weight: 500;">Generated 1024×1024 studio image will appear here.</p>
+        <p style="font-size: 13px; font-weight: 500;">Generated 2048×2048 studio image will appear here.</p>
         <p style="font-size: 11px; color: var(--text-dim); margin-top: 4px;">Click "Generate Studio Image" to start.</p>
       `;
       document.getElementById('outputPlaceholder').style.display = 'block';
@@ -1008,7 +1008,7 @@
           dot2.textContent = '⟳';
           dot2.parentElement.className = 'tracker-item active';
           if (subtitleEl && subtitleEl.textContent.startsWith('Analyzing')) {
-            subtitleEl.textContent = 'Generating 1024×1024 Studio PNG on Remote GPU...';
+            subtitleEl.textContent = 'Generating 2048×2048 Studio PNG on Remote GPU...';
           }
         }
       }, 100);
@@ -1317,7 +1317,7 @@
         ${colorBadge}
         ${deltaBadge}
         ${qualityScore}
-        <div class="telemetry-badge">Canvas: <strong>${activeGarment.resolution || '1024×1024'} PNG</strong></div>
+        <div class="telemetry-badge">Canvas: <strong>${activeGarment.resolution || '2048×2048'} PNG</strong></div>
         <div class="telemetry-badge">Engine: <strong>${activeGarment.engine || 'NVIDIA GPU Turbo (bfloat16)'}</strong></div>
         <div class="telemetry-badge" ${timeTitle}>Time: <strong>${elapsedSec}s</strong></div>
       `;
@@ -1426,7 +1426,7 @@
 
       const a = document.createElement('a');
       a.href = g.output_png_url;
-      a.download = `${baseName}_${g.category}_${g.resolution || '1024x1024'}.png`;
+      a.download = `${baseName}_${g.category}_${g.resolution || '2048x2048'}.png`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -1439,7 +1439,7 @@
         item.result.garments.forEach(g => {
           const a = document.createElement('a');
           a.href = g.output_png_url;
-          a.download = `${baseName}_${g.category}_${g.resolution || '1024x1024'}.png`;
+          a.download = `${baseName}_${g.category}_${g.resolution || '2048x2048'}.png`;
           document.body.appendChild(a);
           a.click();
           a.remove();

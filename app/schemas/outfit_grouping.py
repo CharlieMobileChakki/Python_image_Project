@@ -50,7 +50,7 @@ class OutfitComponent(BaseModel):
     role: EnsembleRole = Field(..., description="Role within the outfit ensemble")
     subcategory: str = Field(..., description="kurta, churidar, dupatta, blouse, trousers, etc.")
     title: str = Field(..., description="Display title for component")
-    output_png_url: str = Field(..., description="1024x1024 studio isolated PNG URL")
+    output_png_url: str = Field(..., description="2048x2048 studio isolated PNG URL")
     primary_color: str = Field(default="black")
     secondary_color: str | None = None
     fabric_estimate: str | None = None

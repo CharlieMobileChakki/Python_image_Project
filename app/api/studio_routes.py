@@ -18,6 +18,7 @@ from starlette.concurrency import run_in_threadpool
 from app.core.ai_generation.prompt_generator import analyze_jewelry_and_build_prompts, is_jewelry_domain
 from app.core.image_processing import load_image_bytes
 from app.core.pipeline import OUTPUT_DIR, process_garment_pipeline
+from app.core.pipeline.pipeline_config import CLOTH_RESOLUTION
 from app.schemas import ProcessGarmentResponse
 
 logger = logging.getLogger(__name__)
@@ -103,7 +104,7 @@ def _format_garment_items(
             "category": g.get("category", "product"),
             "title": title,
             "url": full_url,
-            "resolution": g.get("resolution") or ("2048x2048" if g.get("stand_type") else "1024x1024"),
+            "resolution": g.get("resolution") or CLOTH_RESOLUTION,
             "output_png_url": full_url,
             "recognized_label": title,
             "garment_id": g.get("garment_id"),
@@ -141,7 +142,7 @@ ALLOWED_JEWELRY_TYPES = {
     "/generate-cloth",
     response_model=ProcessGarmentResponse,
     response_model_exclude_none=True,
-    summary="Direct 1024x1024 Studio Cloth & Garment Generator API",
+    summary="Direct 2048x2048 Studio Cloth & Garment Generator API",
 )
 async def generate_garment_endpoint(
     request: Request,
@@ -152,7 +153,7 @@ async def generate_garment_endpoint(
     custom_prompt: str | None = Form(None, description="Optional custom prompt override"),
     item_count_override: int | None = Form(None, description="Optional manual quantity override"),
 ) -> Any:
-    """Direct AI Studio Clothing/Garment Generation API (`1024x1024` white-background PNG)."""
+    """Direct AI Studio Clothing/Garment Generation API (`2048x2048` white-background PNG)."""
     if is_jewelry_domain(target_garment):
         if file is not None:
             await file.close()
@@ -232,7 +233,7 @@ async def generate_garment_endpoint(
                     "X-Garment-Category": top_garment["category"],
                     "X-Garment-Label": top_garment["recognized_label"],
                     "X-Execution-Time-Ms": str(result["execution_time_ms"]),
-                    "X-Canvas-Size": "1024x1024",
+                    "X-Canvas-Size": top_garment.get("resolution") or CLOTH_RESOLUTION,
                 },
             )
 

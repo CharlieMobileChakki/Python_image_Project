@@ -3,7 +3,7 @@
 Provides:
 - Browser Studio UI (served at / and /ui).
 - Production APIs:
-  - POST /api/generate-cloth (Clothing-only ChatGPT Vision + Remote GPU Qwen-Image-2.1-Turbo -> 1024x1024 Studio PNG)
+  - POST /api/generate-cloth (Clothing-only ChatGPT Vision + Remote GPU Qwen-Image-2.1-Turbo -> 2048x2048 Studio PNG)
   - POST /api/generate-jewelry (Jewelry-only batch generator -> one 2048x2048 display-stand PNG per photo)
   - POST /api/virtual-tryon (ChatGPT Vision Outfit Stylist + Multi-Image Qwen 2.1 Avatar Try-On)
   - POST /api/qwen-image (Direct single-image Clothing Qwen 2.1 PNG endpoint)
@@ -62,14 +62,14 @@ _configure_app_logging()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Startup banner for lightweight API orchestrator (delegates inference to remote GPU)."""
-    print("Arangtik Garment AI ready (Direct 1024x1024 Studio Pipeline -> ChatGPT Vision + Remote GPU Qwen 2.1).")
+    print("Arangtik Garment AI ready (Direct 2048x2048 Studio Pipeline -> ChatGPT Vision + Remote GPU Qwen 2.1).")
     yield
 
 
 app = FastAPI(
     title="Arangtik Garment AI",
     version="4.1.0",
-    description="Direct 1024x1024 AI Studio Generator via ChatGPT Vision and Qwen-Image-2.1-Turbo.",
+    description="Direct 2048x2048 AI Studio Generator via ChatGPT Vision and Qwen-Image-2.1-Turbo.",
     lifespan=lifespan,
 )
 
@@ -154,7 +154,7 @@ async def health_check() -> HealthResponse:
     return HealthResponse(
         status="ok",
         service="arangtik-garment-ai",
-        flow="Direct 1024x1024 Studio Pipeline (ChatGPT Vision + Remote GPU Qwen 2.1)",
+        flow="Direct 2048x2048 Studio Pipeline (ChatGPT Vision + Remote GPU Qwen 2.1)",
         version="4.1.0",
         model="Qwen/Qwen-Image-2.1-Turbo",
         docs_url="/docs",

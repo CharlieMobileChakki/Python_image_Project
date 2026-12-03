@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import io
 import logging
-import os
 from typing import Optional
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
@@ -22,6 +21,7 @@ from app.core.image_processing.smart_router import (
     classify_image_processing_route,
     process_isolated_catalogue_route,
 )
+from app.core.pipeline.pipeline_config import CLOTH_CANVAS_SIZE, CLOTH_RESOLUTION
 
 logger = logging.getLogger(__name__)
 reconstruction_router = APIRouter(tags=["Qwen Studio Generation"])
@@ -56,7 +56,7 @@ def _run_qwen_pipeline_sync(
     guidance_scale: float,
     seed: Optional[int],
 ) -> tuple[bytes, dict]:
-    """Execute ChatGPT Vision -> Remote GPU Qwen -> Direct 1024x1024 White-BG PNG (Cloth/Garment only)."""
+    """Execute ChatGPT Vision -> Remote GPU Qwen -> Direct 2048x2048 White-BG PNG (Cloth/Garment only)."""
     from app.core.image_processing.content_validation import validate_image_subject
 
     if is_jewelry_domain(target_garment):
@@ -71,7 +71,7 @@ def _run_qwen_pipeline_sync(
     # Check if image is already an isolated catalogue garment on clean white background (Route A)
     route_info = classify_image_processing_route(original_pil, target_garment=target_garment)
     if route_info.route == ProcessingRoute.ROUTE_A_ISOLATED_CATALOGUE:
-        final_img = process_isolated_catalogue_route(original_pil, target_size=(1024, 1024))
+        final_img = process_isolated_catalogue_route(original_pil, target_size=CLOTH_CANVAS_SIZE)
         buf = io.BytesIO()
         final_img.save(buf, format="PNG", compress_level=1)
         meta = {
@@ -87,7 +87,7 @@ def _run_qwen_pipeline_sync(
         return buf.getvalue(), meta
 
     from app.core.image_processing import validate_product_output
-    from app.core.pipeline.studio_pipeline import get_optimal_item_reference_crop
+    from app.core.pipeline.studio_pipeline import get_optimal_item_reference_crop, require_native_cloth_canvas
 
     plans = analyze_garment_and_build_prompts(
         image_rgb=original_pil,
@@ -102,7 +102,6 @@ def _run_qwen_pipeline_sync(
         total_items=len(plans),
     )
 
-    apparel_size = max(512, int(os.getenv("QWEN_APPAREL_SIZE", "1024")))
     generated_raw, gpu_meta = generate_garment_via_gpu(
         reference_image=ref_crop,
         prompt=primary["prompt"],
@@ -110,13 +109,12 @@ def _run_qwen_pipeline_sync(
         steps=steps,
         guidance_scale=guidance_scale,
         seed=seed,
-        width=apparel_size,
-        height=apparel_size,
+        width=CLOTH_CANVAS_SIZE[0],
+        height=CLOTH_CANVAS_SIZE[1],
+        preserve_reference=True,
     )
 
-    direct_img = generated_raw.convert("RGB")
-    if direct_img.size != (1024, 1024):
-        direct_img = direct_img.resize((1024, 1024), Image.Resampling.LANCZOS)
+    direct_img = require_native_cloth_canvas(generated_raw)
 
     val_res = validate_product_output(ref_crop, direct_img, expected_count=1, plan=primary)
 
@@ -150,7 +148,7 @@ async def qwen_image_endpoint(
     guidance_scale: float = Form(1.0, description="Guidance scale."),
     seed: Optional[int] = Form(None, description="Optional random seed."),
 ):
-    """Generate a direct 1024x1024 studio white-background garment PNG from a photo."""
+    """Generate a direct 2048x2048 studio white-background garment PNG from a photo."""
     configured, info = is_gpu_worker_configured()
     if not configured:
         raise HTTPException(status_code=503, detail=info)
@@ -189,5 +187,6 @@ async def qwen_image_endpoint(
             "X-Garment-Category": meta["category"],
             "X-Garment-Label": meta["recognized_label"],
             "X-Seed": meta["seed"],
+            "X-Canvas-Size": CLOTH_RESOLUTION,
         },
     )

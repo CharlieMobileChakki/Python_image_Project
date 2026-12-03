@@ -1,4 +1,4 @@
-"""Pipeline package: End-to-end direct 1024x1024 studio generation."""
+"""Pipeline package: End-to-end direct 2048x2048 studio generation."""
 from __future__ import annotations
 
 from app.core.image_processing import image_to_base64_data_uri

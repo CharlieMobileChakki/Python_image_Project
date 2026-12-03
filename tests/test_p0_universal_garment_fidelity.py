@@ -149,7 +149,7 @@ class TestFailureBBurgundyEveningBallGown:
 
         # Output must be a valid PIL Image with dimensions intact
         assert isinstance(cropped, Image.Image)
-        assert cropped.size == (1400, 1400)
+        assert cropped.size == (1536, 1536)
 
     def test_gown_validation_category_is_dresses(self):
         """An embroidered ball gown MUST evaluate under 'dresses', NOT 'ethnic_wear'."""

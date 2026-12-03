@@ -1,4 +1,4 @@
-"""Master Pipeline Orchestrator: Direct 1024x1024 Studio Generation (Apparel & Jewelry)."""
+"""Master Pipeline Orchestrator: Direct 2048x2048 Studio Generation (Apparel & Jewelry)."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
@@ -26,7 +26,7 @@ from app.core.image_processing import (
     load_image_bytes,
     validate_product_output,
 )
-from app.core.pipeline.pipeline_config import OUTPUT_DIR
+from app.core.pipeline.pipeline_config import CLOTH_CANVAS_SIZE, CLOTH_RESOLUTION, OUTPUT_DIR
 from app.core.image_processing.smart_router import (
     ProcessingRoute,
     classify_image_processing_route,
@@ -92,7 +92,7 @@ def get_optimal_item_reference_crop(
     """Produce a square-conditioned reference image centered for Qwen visual conditioning."""
     try:
         w, h = image.size
-        target_square = 1400
+        target_square = 1400 if is_jewelry_domain(category) else 1536
 
         if category in ("earrings", "jhumkas") and total_items > 1:
             use_heuristic = True
@@ -249,8 +249,8 @@ def _build_outfit_generation_plan(
         "Use one centered, upright, front-facing composition, with space around the outfit from the shoulders "
         "to the lowest hem, on a seamless white studio background.",
         "Use the references for garment construction, fabric, colors, embroidery, trim and how the pieces layer. "
-        "Arrange the clothing in a neutral catalog pose. Show one continuous dressed silhouette of the "
-        "listed garments only. Preserve each piece's own decorative borders at their original positions. "
+        "Arrange the clothing in a neutral catalog pose in one assembled catalog view. Keep every distinct "
+        "garment layer visible. Preserve each piece's own decorative borders at their original positions. "
         "Where the reference shows embroidered trouser or skirt hems, reproduce those borders on the lower "
         "garment itself and keep them visible below the top garment.",
     ]
@@ -263,9 +263,10 @@ def _build_outfit_generation_plan(
         None,
     )
     if drape or described_drape:
-        sections.append(
+        sections.insert(1,
             "Required visible outfit piece: retain the uploaded dupatta as one separate continuous fabric drape "
-            "on the same mannequin. Show the drape at its reference length, including the original border, "
+            "on the same mannequin. Hang its full panel down the visible side of the outfit, distinct from "
+            "the sleeve and trouser legs. Reserve room next to the outfit for its full reference length, original border, "
             "visible end and any tassels beside the outfit. Keep enough of the kurta front, sleeve details and "
             "embroidered hem exposed, with the bottom garment visible below. Reproduce the dupatta's original "
             "color, transparency and border from the reference."
@@ -283,6 +284,8 @@ def _build_outfit_generation_plan(
                 sections.append(f"{field.replace('_', ' ')}: {details}")
     if custom_prompt and custom_prompt.strip():
         sections.append(f"Apply compatible presentation instructions: {custom_prompt.strip()}")
+    if drape or described_drape:
+        sections.append("Before finishing the image, ensure the entire separate dupatta panel, border and end are visible.")
     sections.append("Final image: one fully visible garment-only outfit, with empty openings and no visible wearer or mannequin parts.")
     return {
         "category": outfit.outfit_category,
@@ -293,6 +296,7 @@ def _build_outfit_generation_plan(
         "is_part_of_ensemble": True,
         "outfit_component_count": outfit.component_count,
         "outfit_component_boxes": [garment.get("box_2d") for garment in garments],
+        "dupatta_box_2d": drape.get("box_2d") if drape else None,
         "wearer_exclusion_boxes": garments[0].get("wearer_exclusion_boxes"),
         "has_embroidery": any(garment.get("has_embroidery") for garment in garments),
         "negative_constraints": (
@@ -425,19 +429,28 @@ def _process_single_planned_garment(
         gpu_steps = 10
         gpu_guidance = 1.2
 
-    apparel_size = max(512, int(os.getenv("QWEN_APPAREL_SIZE", "1024")))
     negative_prompt_val = plan.get("negative_constraints")
 
     t_gpu_start = time.perf_counter()
+    reference_image: Image.Image | list[Image.Image] = item_ref_image
+    if is_complete_outfit and _outfit_box_pixels(image_rgb, plan.get("dupatta_box_2d")):
+        drape_reference = _prepare_outfit_reference(
+            image_rgb, [plan["dupatta_box_2d"]], plan.get("wearer_exclusion_boxes"),
+        )
+        reference_image = [item_ref_image, drape_reference]
+        qwen_prompt += (
+            "\n<image1> is the whole outfit. <image2> is a close reference of the same separate dupatta. "
+            "Include its full drape visibly beside the other confirmed garments in this single image."
+        )
     generation_options = dict(
-        reference_image=item_ref_image,
+        reference_image=reference_image,
         negative_prompt=negative_prompt_val,
         steps=gpu_steps,
         guidance_scale=gpu_guidance,
-        width=1024 if is_jewelry else apparel_size,
-        height=1024 if is_jewelry else apparel_size,
+        width=1024 if is_jewelry else CLOTH_CANVAS_SIZE[0],
+        height=1024 if is_jewelry else CLOTH_CANVAS_SIZE[1],
     )
-    if is_complete_outfit:
+    if not is_jewelry:
         generation_options["preserve_reference"] = True
     generated_raw, gpu_meta = generate_garment_via_gpu(prompt=qwen_prompt, **generation_options)
     wearer_retry = False
@@ -462,10 +475,7 @@ def _process_single_planned_garment(
         stand = _JEWELRY_STAND_MAP.get(cat_key, "beige_velvet_brass_neck_bust")
         val_res = validate_product_output(item_ref_image, final_output, expected_count=expected_cnt, plan=plan)
     else:
-        direct_rgb = generated_raw.convert("RGB")
-        if direct_rgb.size != (1024, 1024):
-            direct_rgb = direct_rgb.resize((1024, 1024), Image.Resampling.LANCZOS)
-        final_output = direct_rgb
+        final_output = require_native_cloth_canvas(generated_raw)
         out_filename = f"{job_id}_{g_id}.png"
         OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
         final_output.save(OUTPUT_DIR / out_filename, format="PNG", compress_level=1)
@@ -510,9 +520,10 @@ def _process_single_planned_garment(
         "gpu_name": gpu_meta.get("gpu_name", "NVIDIA GPU"),
         "gpu_job_id": gpu_meta.get("job_id") or gpu_meta.get("runpod_job_id") or "gpu_direct",
         "runpod_job_id": gpu_meta.get("runpod_job_id") or gpu_meta.get("job_id"),
-        "width": 2048 if is_jewelry else 1024,
-        "height": 2048 if is_jewelry else 1024,
-        "image_dimensions": [2048, 2048] if is_jewelry else [1024, 1024],
+        "resolution": f"{final_output.width}x{final_output.height}",
+        "width": final_output.width,
+        "height": final_output.height,
+        "image_dimensions": list(final_output.size),
         "output_png_base64": b64_data,
         "garment_preservation_status": (
             "needs_review" if is_complete_outfit else ("preserved" if val_res.get("verified", True) else "modified")
@@ -563,6 +574,12 @@ def _process_single_planned_garment(
     return item_payload, gpu_ms, postprocess_ms
 
 
+def require_native_cloth_canvas(image: Image.Image) -> Image.Image:
+    if image.size != CLOTH_CANVAS_SIZE:
+        raise RuntimeError(f"Qwen did not return a native {CLOTH_RESOLUTION} cloth image. Check the GPU worker deployment.")
+    return image.convert("RGB")
+
+
 def execute_studio_generation(
     image_rgb: Image.Image,
     job_id: str,
@@ -573,7 +590,7 @@ def execute_studio_generation(
     item_count_override: int | None = None,
     route_label: str | None = None,
 ) -> dict[str, Any]:
-    """Execute Direct Studio Generation: ChatGPT Vision -> Remote GPU Qwen 2.1 -> 1024x1024 RGB PNG."""
+    """Execute Direct Studio Generation: ChatGPT Vision -> Remote GPU Qwen 2.1 -> 2048x2048 RGB PNG."""
     if t_start is None:
         t_start = time.perf_counter()
 
@@ -815,7 +832,7 @@ def process_garment_pipeline(
     job_id: str | None = None,
     jewelry_plan: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Execute the Direct 1024x1024 Studio Generation Pipeline (strictly separated Cloth vs Jewelry)."""
+    """Execute the Direct 2048x2048 Studio Generation Pipeline (strictly separated Cloth vs Jewelry)."""
     t_start = time.perf_counter()
     job_id = job_id or uuid.uuid4().hex[:10]
 
@@ -872,7 +889,7 @@ def process_garment_pipeline(
     # Preserves original pixels 100%! Bypasses generative AI redesign to prevent knee/flare distortion on jeans.
     if route_info.route == ProcessingRoute.ROUTE_A_ISOLATED_CATALOGUE:
         logger.info("[SMART ROUTER] Selected Route A (Already Isolated Catalogue Garment). Preserving original pixels directly.")
-        final_output = process_isolated_catalogue_route(primary_image, target_size=(1024, 1024))
+        final_output = process_isolated_catalogue_route(primary_image, target_size=CLOTH_CANVAS_SIZE)
         out_filename = f"{job_id}_garment_001.png"
         final_output.save(OUTPUT_DIR / out_filename, format="PNG", compress_level=1)
 
@@ -914,9 +931,10 @@ def process_garment_pipeline(
             "repair_method": "direct_catalogue_pixel_preservation (Route A)",
             "engine": "Direct Pixel Preservation (Zero Generative Hallucination)",
             "gpu_name": "Direct Pixel Engine",
-            "width": 1024,
-            "height": 1024,
-            "image_dimensions": [1024, 1024],
+            "resolution": CLOTH_RESOLUTION,
+            "width": final_output.width,
+            "height": final_output.height,
+            "image_dimensions": list(final_output.size),
             "output_png_base64": b64_data,
             "garment_preservation_status": "preserved",
             "validation_errors": val_res.get("errors", []),

@@ -1,4 +1,4 @@
-# Arangtik Garment AI — Direct 1024×1024 Studio Generator
+# Arangtik Garment AI — Direct 2048×2048 Studio Generator
 
 Lightweight FastAPI orchestrator and web UI that pairs **ChatGPT Vision** with a remote **Qwen/Qwen-Image-2.1-Turbo** GPU worker (RunPod Serverless or HTTP GPU servers) for apparel catalog photos. The jewelry endpoint uses OpenAI Vision for prompt preparation and Qwen for generation, returning native **`2048×2048` PNGs** with matching sets kept together.
 
@@ -28,13 +28,15 @@ Loose wrist threads are excluded from fashion jewelry; designed bracelets remain
 eligible. This check adds one recognition request per uploaded image, including
 custom-prompt and direct catalogue requests, and requires OPENAI_API_KEY.
 
-- `POST /api/generate-cloth` — **Cloth-only** studio generator (`json` response with `url`, or `response_format=image_direct` binary PNG; strictly rejects jewelry uploads with HTTP 422)
+- `POST /api/generate-cloth` — **Cloth-only** 2048×2048 studio generator (`json` response with `url`, or `response_format=image_direct` binary PNG; strictly rejects jewelry uploads with HTTP 422)
 - `POST /api/generate-jewelry` — **Jewelry-only** batch jewelry boutique stand generator with one output per photo and matching sets kept together (`2048×2048`; strictly rejects clothing uploads with HTTP 422)
 - `POST /api/virtual-tryon` — Multi-garment & accessory virtual try-on (`avatar` + `garments`/`tops`/`bottoms` + optional `accessories` ➔ curated outfit combinations on user avatar)
 - `POST /api/qwen-image` — Direct single-image **Cloth-only** PNG response endpoint
 - `POST /api/forward-downstream` — Forward generated job PNGs in a single multipart request to an external API
 - `GET /api/outputs/{filename}` — Retrieve generated studio PNG
 - `GET /health` — Backend and remote GPU cluster health telemetry
+
+Cloth Studio requests native 2048×2048 from Qwen with a lossless reference. Photos already isolated on a catalog background keep the direct processing path and are fitted onto the same canvas. The older `QWEN_APPAREL_SIZE` setting no longer controls these endpoints.
 
 ## GPU Worker Deployment
 
