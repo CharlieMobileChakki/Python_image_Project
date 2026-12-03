@@ -2707,6 +2707,8 @@ JEWELRY_STAND_KINDS = {
     **dict.fromkeys(("ring", "rings"), "ring"),
     **dict.fromkeys(("bangle", "bangles", "kada", "kadas", "cuff", "cuffs"), "bangle"),
     **dict.fromkeys(("bracelet", "bracelets"), "bracelet"),
+    **dict.fromkeys(("anklet", "anklets", "payal"), "anklet"),
+    **dict.fromkeys(("brooch", "brooches"), "brooch"),
 }
 
 JEWELRY_STAND_TYPES = {
@@ -2715,6 +2717,8 @@ JEWELRY_STAND_TYPES = {
     "ring": "ring_support",
     "bangle": "bangle_support",
     "bracelet": "bracelet_holder",
+    "anklet": "anklet_holder",
+    "brooch": "brooch_display",
     "other": "matte_ivory_display",
 }
 
@@ -2748,6 +2752,8 @@ JEWELRY_STAND_INSTRUCTIONS = {
         "positions and colors of visible stones. Soft diffuse lighting should reveal the inner pattern and outer relief."
     ),
     "bracelet": "Support the flexible bracelet on a slim raised holder with the front-facing design unobstructed.",
+    "anklet": "Suspend the anklet in a shallow curve on a narrow raised holder so charms and links hang visibly.",
+    "brooch": "Mount the brooch upright on a small matte display with the front design and silhouette fully exposed.",
     "other": "Use a fitted upright holder shaped to support only the visible pieces.",
 }
 
@@ -2939,6 +2945,94 @@ def _jewelry_vision(instruction: str, request: str, *images: Image.Image) -> dic
     return result
 
 
+def _finalize_jewelry_plan(plan: dict[str, Any], custom_prompt: str | None) -> dict[str, Any]:
+    category = re.sub(r"[^a-z0-9_]+", "_", str(plan.get("category") or "").lower()).strip("_")
+    plan["category"] = category[:48] or "jewelry"
+    count = plan.get("item_count")
+    if type(count) is not int or count < 1:
+        plan.pop("item_count", None)
+    kinds = _jewelry_stand_kinds(plan)
+    main_kind = "necklace" if "necklace" in kinds else kinds[0]
+    plan["stand_type"] = JEWELRY_STAND_TYPES[main_kind]
+    if len(kinds) > 1:
+        plan["category"] = "jewelry_set"
+    elif main_kind != "other" and plan["category"] in {"jewelry", "jewellery", "auto"}:
+        plan["category"] = main_kind
+    plan["prompt"] = _build_final_jewelry_prompt(plan, custom_prompt)
+    return plan
+
+
+def analyze_jewelry_views(
+    images: list[Image.Image], jewelry_type: str = "auto", custom_prompt: str | None = None,
+) -> dict[str, Any]:
+    """Check product consistency and describe what each uploaded view actually shows."""
+    try:
+        parsed = _jewelry_vision(
+            SYSTEM_JEWELRY_VISION_PROMPT + (
+                "\nThe user grouped these photos as views of the same product. Inspect each image independently "
+                "to confirm it shows designed jewelry; exclude unrelated objects and loose or ritual threads. "
+                "Then compare persistent design details such as shape, settings and engravings across views. "
+                "Return same_product as true only if all photos show the same product or members of the same "
+                "identifiable matching set. Return false if different, or null if uncertain. Use jewelry_item "
+                "to inventory physical pieces across the group exactly once, never counting photo repetitions. "
+                "Return hero_index (zero-based), choosing the sharpest view showing the most distinctive design. "
+                "Return views in upload order, one object per image with jewelry (boolean), angle (short label), "
+                "details (only construction clearly visible in that photo), and box_2d (tight bounds around all "
+                "visible product jewelry, [ymin, xmin, ymax, xmax] on a 0–1000 scale). Return missing_views as short "
+                "labels for useful product angles or close-ups still needed to confirm obscured details. "
+                "Keep it empty if nothing material is missing. Never infer hidden or mirrored features."
+            ),
+            f"Analyze these {len(images)} views of one product. Category hint: {jewelry_type}.",
+            *images,
+        )
+    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
+        raise RuntimeError("Jewelry angle analysis could not be completed. Please retry.") from exc
+
+    views = parsed.get("views")
+    if not isinstance(views, list) or len(views) != len(images) or any(
+        not isinstance(view, dict) or not isinstance(view.get("jewelry"), bool) for view in views
+    ):
+        raise RuntimeError("Jewelry angle analysis did not return a result for every upload.")
+    if any(not view["jewelry"] for view in views):
+        raise ValueError("Each angle must show identifiable jewelry. Remove unrelated photos and try again.")
+    if parsed.get("same_product") is not True:
+        raise ValueError("These views could not be confirmed as one jewelry product. Upload clearer matching angles or use Separate products.")
+
+    inventory = parsed.get("jewelry_item")
+    hero_index = parsed.get("hero_index")
+    if not isinstance(inventory, dict) or not inventory or type(hero_index) is not int or not 0 <= hero_index < len(views):
+        raise RuntimeError("Jewelry angle analysis did not identify a product and hero angle.")
+    plan = _finalize_jewelry_plan({**inventory, "prompt_source": "openai_vision"}, custom_prompt)
+    angle_gallery = [
+        {
+            "angle": str(view.get("angle") or f"Angle {index + 1}").strip()[:64],
+            "details": str(view.get("details") or "").strip()[:400],
+        }
+        for index, view in enumerate(views)
+    ]
+    reference_order = [hero_index] + [i for i in range(len(views)) if i != hero_index]
+    evidence = "\n".join(
+        f"<image{number}> ({angle_gallery[index]['angle']}): {angle_gallery[index]['details']}"
+        for number, index in enumerate(reference_order, start=1)
+    )
+    plan["prompt"] = (
+        "These references are different views of one jewelry product or matching set. "
+        "Make a single studio photograph, with each physical piece appearing once. "
+        "Use <image1> as the primary guide for the hero angle, adjusting the stand for an unobstructed view. "
+        "Use the other images to preserve visible design. Do not create a collage, duplicate the product, "
+        "mirror engravings, or invent details for unseen surfaces.\n"
+        + plan["prompt"] + "\nVisible evidence by reference:\n" + evidence
+    )
+    plan["hero_reference_index"] = hero_index
+    plan["angle_gallery"] = angle_gallery
+    plan["angle_boxes"] = [view.get("box_2d") for view in views]
+    missing = parsed.get("missing_views")
+    plan["suggested_angles"] = [
+        label.strip()[:120] for label in missing if isinstance(label, str) and label.strip()
+    ][:6] if isinstance(missing, list) else []
+    return plan
+
+
 def analyze_jewelry_and_build_prompts(
     image: Image.Image,
     jewelry_type: str = "auto",
@@ -2985,23 +3079,10 @@ def analyze_jewelry_and_build_prompts(
             logger.warning("Jewelry display inventory could not be refined (%s).", type(exc).__name__)
     if isinstance(inventory, dict) and inventory:
         plan = inventory.copy()
-        category = re.sub(r"[^a-z0-9_]+", "_", str(plan.get("category", "")).lower()).strip("_")
-        plan["category"] = category[:48] or "jewelry"
-        count = plan.get("item_count")
-        if type(count) is not int or count < 1:
-            plan.pop("item_count", None)
         plan["prompt_source"] = "openai_vision"
     else:
         plan = {"category": jewelry_type if jewelry_type != "auto" else "jewelry", "prompt_source": "reference"}
         if evidence := parsed.get("product_evidence"):
             plan["jewelry_description"] = evidence
 
-    kinds = _jewelry_stand_kinds(plan)
-    main_kind = "necklace" if "necklace" in kinds else kinds[0]
-    plan["stand_type"] = JEWELRY_STAND_TYPES[main_kind]
-    if len(kinds) > 1:
-        plan["category"] = "jewelry_set"
-    elif main_kind != "other" and plan["category"] in {"jewelry", "jewellery", "auto"}:
-        plan["category"] = main_kind
-    plan["prompt"] = _build_final_jewelry_prompt(plan, custom_prompt)
-    return plan
+    return _finalize_jewelry_plan(plan, custom_prompt)

@@ -306,8 +306,8 @@ def _build_outfit_generation_plan(
     }
 
 
-def _outfit_box_pixels(image: Image.Image, box: Any) -> tuple[int, int, int, int] | None:
-    """Convert a Vision garment box to a usable crop within the source image."""
+def _reference_box_pixels(image: Image.Image, box: Any) -> tuple[int, int, int, int] | None:
+    """Convert a Vision product box to a usable crop within the source image."""
     if not isinstance(box, (list, tuple)) or len(box) != 4:
         return None
     try:
@@ -331,7 +331,7 @@ def _outfit_box_pixels(image: Image.Image, box: Any) -> tuple[int, int, int, int
 
 def _prepare_outfit_reference(image: Image.Image, boxes: list[Any], wearer_boxes: Any) -> Image.Image:
     """Build a single reference from the visible garments and blank localized wearer features."""
-    garment_bounds = [bounds for box in boxes if (bounds := _outfit_box_pixels(image, box)) is not None]
+    garment_bounds = [bounds for box in boxes if (bounds := _reference_box_pixels(image, box)) is not None]
     crop_bounds = (0, 0, *image.size)
     if garment_bounds and len(garment_bounds) == len(boxes):
         reference = Image.new("RGB", image.size, "white")
@@ -350,7 +350,7 @@ def _prepare_outfit_reference(image: Image.Image, boxes: list[Any], wearer_boxes
         exclusion = Image.new("L", image.size)
         draw = ImageDraw.Draw(exclusion)
         for box in wearer_boxes:
-            if bounds := _outfit_box_pixels(image, box):
+            if bounds := _reference_box_pixels(image, box):
                 left, top, right, bottom = bounds
                 draw.rectangle((left, top, right - 1, bottom - 1), fill=255)
         # Ignore malformed localization that would wipe out most of the clothing reference.
@@ -433,7 +433,7 @@ def _process_single_planned_garment(
 
     t_gpu_start = time.perf_counter()
     reference_image: Image.Image | list[Image.Image] = item_ref_image
-    if is_complete_outfit and _outfit_box_pixels(image_rgb, plan.get("dupatta_box_2d")):
+    if is_complete_outfit and _reference_box_pixels(image_rgb, plan.get("dupatta_box_2d")):
         drape_reference = _prepare_outfit_reference(
             image_rgb, [plan["dupatta_box_2d"]], plan.get("wearer_exclusion_boxes"),
         )
@@ -722,8 +722,9 @@ def execute_jewelry_studio_pipeline(
     t_start: float | None = None,
     item_count_override: int | None = None,
     jewelry_plan: dict[str, Any] | None = None,
+    angle_images: list[Image.Image] | None = None,
 ) -> dict[str, Any]:
-    """Generate one high-resolution Qwen studio image from one jewelry photo."""
+    """Generate one high-resolution Qwen studio image of a jewelry product."""
     if t_start is None:
         t_start = time.perf_counter()
 
@@ -745,6 +746,21 @@ def execute_jewelry_studio_pipeline(
 
     t_gpu_start = time.perf_counter()
     canvas_size = (2048, 2048)
+    references: Image.Image | list[Image.Image] = image_rgb
+    hero_index = jewelry_plan.get("hero_reference_index", 0)
+    if angle_images:
+        conditioned = []
+        for image, box in zip(angle_images, jewelry_plan["angle_boxes"], strict=True):
+            if bounds := _reference_box_pixels(image, box):
+                left, top, right, bottom = bounds
+                pad_x = round((right - left) * 0.12)
+                pad_y = round((bottom - top) * 0.12)
+                image = image.crop((
+                    max(0, left - pad_x), max(0, top - pad_y),
+                    min(image.width, right + pad_x), min(image.height, bottom + pad_y),
+                ))
+            conditioned.append(image)
+        references = [conditioned[hero_index], *conditioned[:hero_index], *conditioned[hero_index + 1:]]
     bust_options = {
         "negative_prompt": (
             "diagonal flat lay, overhead view, tilted display plaque, off-center necklace, exposed clasp at front, "
@@ -752,7 +768,7 @@ def execute_jewelry_studio_pipeline(
         ),
     } if stand == "upright_neck_bust" else {}
     generated, gpu_meta = generate_garment_via_gpu(
-        reference_image=image_rgb,
+        reference_image=references,
         prompt=prompt,
         width=canvas_size[0],
         height=canvas_size[1],
@@ -770,6 +786,21 @@ def execute_jewelry_studio_pipeline(
     out_filename = f"{job_id}_jewelry_{cat}.png"
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     generated.save(OUTPUT_DIR / out_filename, format="PNG", compress_level=1)
+
+    angle_gallery = []
+    if angle_images:
+        for index, (source, description) in enumerate(zip(angle_images, jewelry_plan["angle_gallery"], strict=True)):
+            angle_filename = f"jewelry_angle_{job_id}_{index + 1:02d}.png"
+            source.save(OUTPUT_DIR / angle_filename, format="PNG", compress_level=1)
+            angle_gallery.append({
+                **description,
+                "upload_index": index,
+                "url": f"/api/outputs/{angle_filename}",
+                "is_hero_reference": index == hero_index,
+                "width": source.width,
+                "height": source.height,
+            })
+    views_analyzed = len(angle_gallery) or 1
 
     b64_data = image_to_base64_data_uri(generated) if include_base64 else None
     total_time_ms = round((time.perf_counter() - t_start) * 1000, 2)
@@ -791,7 +822,9 @@ def execute_jewelry_studio_pipeline(
         "gpu_name": gpu_meta.get("gpu_name"),
         "gpu_job_id": gpu_meta.get("job_id"),
         "runpod_job_id": gpu_meta.get("runpod_job_id"),
-        "views_analyzed": 1,
+        "views_analyzed": views_analyzed,
+        "angle_gallery": angle_gallery or None,
+        "suggested_angles": jewelry_plan.get("suggested_angles"),
         "output_png_base64": b64_data,
         "validation_errors": [],
     }
@@ -815,7 +848,7 @@ def execute_jewelry_studio_pipeline(
             "stand_type": stand,
             "source_item_count": jewelry_plan.get("item_count"),
             "expected_count": expected_count,
-            "views_analyzed": 1,
+            "views_analyzed": views_analyzed,
             "prompt_time_ms": prompt_time_ms,
             "gpu_generation_time_ms": gpu_time_ms,
         },

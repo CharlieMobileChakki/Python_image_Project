@@ -229,7 +229,7 @@
           <div class="banner-icon">💍</div>
           <div class="banner-details">
             <h3>Dedicated 3D Luxury Jewelry Studio (API &amp; Web UI)</h3>
-            <p>Generate one 2048 x 2048 studio PNG per photo. Matching sets stay together.</p>
+            <p>Generate 2048 × 2048 catalog images and show original angles together for one product.</p>
           </div>
         </div>
         <div class="banner-tags">
@@ -240,6 +240,14 @@
 
       <div class="control-bar">
         <div class="control-group">
+          <div class="setting-item">
+            <label for="jewelryUploadMode">Photos:</label>
+            <select id="jewelryUploadMode" class="studio-select" onchange="changeJewelryUploadMode()">
+              <option value="separate_products">Separate products</option>
+              <option value="same_product_views">Same product, different angles</option>
+            </select>
+            <span id="jewelryAngleHint" hidden>Upload 2–5 views of one product.</span>
+          </div>
           <div class="setting-item">
             <label for="jewelryTypeSelect">Jewelry Type:</label>
             <select id="jewelryTypeSelect" class="studio-select">
@@ -269,7 +277,7 @@
             <span>➕</span> Add Jewelry
           </button>
           <button id="jewelryProcessCurrentBtn" class="btn-primary" onclick="processCurrentJewelry()" disabled>
-            <span>💍</span> Generate Jewelry Image
+            <span>💍</span> <span id="jewelryGenerateLabel">Generate Jewelry Image</span>
           </button>
           <button id="jewelryProcessAllBtn" class="btn-secondary" onclick="processAllJewelry()" disabled>
             <span>▶</span> Process All (<span id="jewelryBatchCountNum">0</span>)
@@ -362,6 +370,7 @@
               </div>
 
               <div class="telemetry-row" id="jewelryTelemetryRow"></div>
+              <section id="jewelryAngleGallery" class="jewelry-angle-gallery" aria-label="Original angle gallery" hidden></section>
             </div>
 
             <div id="jewelryProgressContainer" class="progress-card" style="display: none;">
@@ -1600,11 +1609,27 @@
       resetJewelryViewports();
     }
 
+    function jewelryGroupsAngles() {
+      return document.getElementById('jewelryUploadMode').value === 'same_product_views';
+    }
+
+    function changeJewelryUploadMode() {
+      updateJewelryToolbar();
+      if (jewelrySelectedIndex >= 0) displaySelectedJewelry(jewelrySelectedIndex);
+    }
+
     function updateJewelryToolbar() {
       const count = jewelryQueue.length;
-      const completed = jewelryQueue.filter(i => i.status === 'done').length;
-      document.getElementById('jewelryProcessCurrentBtn').disabled = jewelrySelectedIndex < 0 || jewelryProcessing;
-      document.getElementById('jewelryProcessAllBtn').disabled = count === 0 || jewelryProcessing || completed === count;
+      const grouped = jewelryGroupsAngles();
+      const completed = jewelryQueue.filter(i => i.status === 'done' && i.result?.grouped === grouped).length;
+      document.getElementById('jewelryUploadMode').disabled = jewelryProcessing;
+      document.getElementById('jewelryAngleHint').hidden = !grouped;
+      document.getElementById('jewelryGenerateLabel').textContent = grouped ? 'Generate Hero Image' : 'Generate Jewelry Image';
+      document.getElementById('jewelryProcessCurrentBtn').disabled = jewelryProcessing ||
+        (grouped ? count < 2 || count > 5 : jewelrySelectedIndex < 0);
+      const processAll = document.getElementById('jewelryProcessAllBtn');
+      processAll.hidden = grouped;
+      processAll.disabled = grouped || count === 0 || jewelryProcessing || completed === count;
       document.getElementById('jewelryDownloadAllBtn').disabled = completed === 0;
     }
 
@@ -1616,7 +1641,7 @@
       inputImg.src = item.objectUrl;
       inputImg.style.display = 'block';
       document.getElementById('jewelrySelectedMeta').textContent = `${item.file.name} (${(item.file.size / (1024 * 1024)).toFixed(2)} MB)`;
-      if (item.status === 'done' && item.result) renderJewelryOutputResult(item.result);
+      if (item.status === 'done' && item.result?.grouped === jewelryGroupsAngles()) renderJewelryOutputResult(item.result);
       else if (item.status === 'error') showJewelryErrorState(item.errorMsg);
       else showJewelryEmptyState();
       updateJewelryToolbar();
@@ -1675,7 +1700,7 @@
       jewelryTimerId = null;
     }
 
-    async function processJewelryItems(items) {
+    async function processJewelryItems(items, grouped = false) {
       if (!items.length || jewelryProcessing) return;
       const fd = new FormData();
       items.forEach(item => {
@@ -1683,8 +1708,9 @@
         item.status = 'processing';
       });
       fd.append('jewelry_type', document.getElementById('jewelryTypeSelect').value);
+      fd.append('upload_mode', grouped ? 'same_product_views' : 'separate_products');
       const countVal = document.getElementById('jewelryCountOverride').value;
-      if (countVal !== 'auto') fd.append('item_count_override', countVal);
+      if (countVal !== 'auto' && !grouped) fd.append('item_count_override', countVal);
       fd.append('response_format', 'json');
 
       jewelryProcessing = true;
@@ -1698,13 +1724,14 @@
           throw new Error(err.detail || 'Jewelry inference error');
         }
         const result = await res.json();
-        if (result.garments?.length !== items.length) {
-          throw new Error('Jewelry response did not contain one result per photo.');
+        if (result.garments?.length !== (grouped ? 1 : items.length)) {
+          throw new Error('Jewelry response did not contain the expected number of products.');
         }
         items.forEach((item, index) => {
           item.result = {
-            garments: [result.garments[index]],
+            garments: [result.garments[grouped ? 0 : index]],
             execution_time_ms: result.execution_time_ms,
+            grouped,
           };
           item.status = 'done';
           item.errorMsg = null;
@@ -1724,12 +1751,13 @@
     }
 
     function processCurrentJewelry() {
+      if (jewelryGroupsAngles()) return processJewelryItems([...jewelryQueue], true);
       const item = jewelryQueue[jewelrySelectedIndex];
       if (item) return processJewelryItems([item]);
     }
 
     function processAllJewelry() {
-      return processJewelryItems(jewelryQueue.filter(item => item.status !== 'done'));
+      return processJewelryItems(jewelryQueue.filter(item => item.status !== 'done' || item.result?.grouped));
     }
 
     function renderJewelryOutputResult(result) {
@@ -1743,7 +1771,8 @@
       document.getElementById('jewelryActiveOutputPreview').src = active.output_png_url;
       const cur = jewelryQueue[jewelrySelectedIndex];
       if (cur) {
-        document.getElementById('jewelryCompareBeforeImg').src = cur.objectUrl;
+        document.getElementById('jewelryCompareBeforeImg').src =
+          active.angle_gallery?.find(angle => angle.is_hero_reference)?.url || cur.objectUrl;
         document.getElementById('jewelryCompareAfterImg').src = active.output_png_url;
       }
       const elapsedSec = ((result.execution_time_ms || (result.processing_time_sec ? result.processing_time_sec * 1000 : 0)) / 1000).toFixed(1);
@@ -1753,6 +1782,18 @@
         <div class="telemetry-badge">Canvas: <strong>${escapeHtml(active.resolution || '2048x2048')} PNG</strong></div>
         <div class="telemetry-badge">Time: <strong>${elapsedSec}s</strong></div>
       `;
+      const gallery = document.getElementById('jewelryAngleGallery');
+      const angles = active.angle_gallery || [];
+      gallery.hidden = angles.length === 0;
+      gallery.innerHTML = angles.length ? `
+        <h4>Original angles</h4>
+        <div class="jewelry-angle-grid">${angles.map(angle => `
+          <a href="${escapeHtml(angle.url)}" target="_blank" rel="noopener" title="${escapeHtml(angle.details || angle.angle)}">
+            <img src="${escapeHtml(angle.url)}" alt="${escapeHtml(angle.angle)}" loading="lazy">
+            <span>${escapeHtml(angle.angle)}${angle.is_hero_reference ? ' · Hero reference' : ''}</span>
+          </a>`).join('')}</div>
+        ${active.suggested_angles?.length ? `<p>Suggested close-ups: ${escapeHtml(active.suggested_angles.join(', '))}</p>` : ''}
+      ` : '';
       switchJewelryOutputView(jewelryOutputView);
     }
 
@@ -1787,10 +1828,14 @@
     }
 
     async function downloadAllJewelry() {
-      const done = jewelryQueue.filter(i => i.status === 'done' && i.result && i.result.garments);
+      const grouped = jewelryGroupsAngles();
+      const done = jewelryQueue.filter(i => i.status === 'done' && i.result?.grouped === grouped);
+      const seen = new Set();
       for (const item of done) {
         const baseName = item.file.name.replace(/\.[^/.]+$/, '');
         item.result.garments.forEach(g => {
+          if (seen.has(g.output_png_url)) return;
+          seen.add(g.output_png_url);
           const a = document.createElement('a');
           a.href = g.output_png_url;
           a.download = `${baseName}_${g.category}_${g.resolution || '2048x2048'}.png`;

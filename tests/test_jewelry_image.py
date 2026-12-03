@@ -103,6 +103,86 @@ def test_necklace_only_prompt_uses_plain_bust_without_companions():
     assert "earring" not in prompt.lower()
 
 
+def test_same_product_views_generate_one_hero_and_keep_all_original_angles(monkeypatch, tmp_path):
+    from app.core.ai_generation import prompt_generator
+    from app.main import app
+
+    colors = [(160 + index, 125, 80) for index in range(5)]
+    originals = [Image.new("RGB", (100, 120), color) for color in colors]
+    inventory = {
+        "same_product": True,
+        "hero_index": 4,
+        "jewelry_item": {"category": "ring", "item_count": 1, "ring_construction": "Horizontal grooves and star engraving"},
+        "views": [
+            {"jewelry": True, "angle": angle, "details": angle, "box_2d": [200, 250, 800, 750]}
+            for angle in ("Side engraving", "Inner band", "Back", "Opposite profile", "Stone face")
+        ],
+        "missing_views": ["Clasp close-up"],
+    }
+    vision = Mock(return_value=inventory)
+    generate = Mock(return_value=(Image.new("RGB", (2048, 2048)), {
+        "model": "Qwen/Qwen-Image-2.1-Turbo", "conditioning_applied": True,
+    }))
+    monkeypatch.setattr(prompt_generator, "_jewelry_vision", vision)
+    monkeypatch.setattr(studio_pipeline, "generate_garment_via_gpu", generate)
+    monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr("app.api.studio_routes.OUTPUT_DIR", tmp_path)
+    client = TestClient(app)
+    response = client.post(
+        "/api/generate-jewelry",
+        data={"upload_mode": "same_product_views"},
+        files=[("files", (f"angle-{index}.png", png(photo), "image/png")) for index, photo in enumerate(originals)],
+    )
+
+    assert response.status_code == 200
+    vision.assert_called_once()
+    assert len(vision.call_args.args[2:]) == 5
+    generate.assert_called_once()
+    params = generate.call_args.kwargs
+    assert "<image1> (Stone face)" in params["prompt"]
+    assert "<image2> (Side engraving)" in params["prompt"]
+    assert [photo.getpixel((0, 0)) for photo in params["reference_image"]] == [colors[-1], *colors[:-1]]
+    assert params["reference_image"][0].width < originals[0].width
+    assert (params["width"], params["height"]) == (2048, 2048)
+    item, = response.json()["garments"]
+    assert item["detected_item_count"] == 1
+    assert item["views_analyzed"] == 5
+    assert item["stand_type"] == "ring_support"
+    assert item["suggested_angles"] == ["Clasp close-up"]
+    hero = client.get(item["output_png_url"])
+    assert hero.status_code == 200
+    assert Image.open(BytesIO(hero.content)).size == (2048, 2048)
+    assert [angle["is_hero_reference"] for angle in item["angle_gallery"]] == [False] * 4 + [True]
+    for index, angle in enumerate(item["angle_gallery"]):
+        assert angle["upload_index"] == index
+        original = client.get(angle["url"])
+        assert original.status_code == 200
+        assert original.headers["content-disposition"].startswith("inline")
+        with Image.open(BytesIO(original.content)) as saved:
+            assert saved.size == originals[index].size
+            assert saved.tobytes() == originals[index].tobytes()
+
+
+@pytest.mark.parametrize(("same_product", "second_is_jewelry"), [(False, True), (None, True), (True, False)])
+def test_same_product_mode_rejects_unconfirmed_groups_before_generation(monkeypatch, same_product, second_is_jewelry):
+    from app.core.ai_generation import prompt_generator
+    from app.main import app
+
+    monkeypatch.setattr(prompt_generator, "_jewelry_vision", Mock(return_value={
+        "same_product": same_product,
+        "views": [{"jewelry": True}, {"jewelry": second_is_jewelry}],
+    }))
+    generate = Mock()
+    monkeypatch.setattr(studio_pipeline, "generate_garment_via_gpu", generate)
+    photo = png(Image.new("RGB", (64, 64)))
+    response = TestClient(app).post(
+        "/api/generate-jewelry", data={"upload_mode": "same_product_views"},
+        files=[("files", ("view.png", photo, "image/png"))] * 2,
+    )
+    assert response.status_code == 422
+    generate.assert_not_called()
+
+
 def test_jewelry_upload_refines_missing_display_inventory(monkeypatch):
     from app.core.ai_generation import prompt_generator
     from app.core.image_processing import content_validation

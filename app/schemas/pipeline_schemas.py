@@ -5,6 +5,16 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 
+class JewelryAngle(BaseModel):
+    upload_index: int
+    url: str
+    angle: str
+    details: str
+    is_hero_reference: bool
+    width: int
+    height: int
+
+
 class GarmentItem(BaseModel):
     """Clean production metadata for a generated 2D studio product image."""
     category: str = Field(default="product", description="Product category (e.g. upper_clothes, pants, dress, necklace)")
@@ -24,6 +34,8 @@ class GarmentItem(BaseModel):
     gpu_job_id: str | None = Field(default=None, description="GPU execution job identifier")
     runpod_job_id: str | None = Field(default=None, description="Remote RunPod Serverless job ID")
     views_analyzed: int | None = Field(default=1, description="Number of reference photos analyzed")
+    angle_gallery: list[JewelryAngle] | None = Field(default=None, description="Uploaded jewelry views in upload order")
+    suggested_angles: list[str] | None = Field(default=None, description="Suggested photos to show unverified details")
     parent_outfit_id: str | None = Field(default=None, description="Parent outfit container ID if part of an ensemble")
     ensemble_role: str | None = Field(default=None, description="Role within multi-piece ensemble e.g. upper_garment, lower_garment, dupatta")
     is_part_of_ensemble: bool | None = Field(default=False, description="True if part of a multi-piece outfit")
