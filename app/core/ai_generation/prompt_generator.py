@@ -2882,24 +2882,45 @@ def _build_final_jewelry_prompt(jewelry_data: dict[str, Any], custom_prompt: str
     kinds = _jewelry_stand_kinds(jewelry_data)
     if source_angle:
         sections = [
-            "Edit the background of this exact jewelry photograph. Treat the visible jewelry as a fixed cutout, "
+            "Create a studio display of this exact jewelry photograph. Treat the visible design as a fixed cutout, "
             "including all visible edges, stones, engravings and openings. Remove the entire person, "
             "including every hand, palm, finger, fingernail and any skin visible through the jewelry opening. "
             "Replace those pixels and all scenery with a clean off-white studio background. "
-            "Keep the exact original camera angle, visible side, product tilt and perspective. "
-            "Keep the original screen-left and screen-right details. Do not flip, rotate, change to a hero angle "
-            "or reveal a different side. Only move the whole piece in the frame and scale it uniformly. "
-            "Keep the design and openings unobstructed. Use a faint contact shadow where appropriate.",
+            "Keep the same visible side, viewing direction, and original screen-left and screen-right details. "
+            "A small tilt correction is allowed to level the product on its stand. Do not flip the product or reveal "
+            "a different side. Preserve the original size relationships, thickness, proportions and outline; any scaling "
+            "to fit the frame must be uniform. Keep the design and openings unobstructed.",
         ]
         if angle := jewelry_data.get("source_angle"):
             sections.append(f"Visible source angle and orientation: {angle}")
-        if kinds == ["ring"]:
+        if "necklace" in kinds:
+            sections.append(
+                "Display the necklace on a clearly visible sculpted upright matte ivory neck bust with two shoulders, "
+                "a curved chest and a visible base. Viewed from near the front, the necklace rests naturally on both "
+                "shoulders, with the pendant centered below the neck. Bring the source's visible ornament face upright "
+                "as a whole so its original panel order, pendant size, fringe and stone layout remain intact. "
+                "Preserve the visible tie cord and fastening as small functional parts, with any exposed length "
+                "following the shoulders. Keep empty areas of the bust bare."
+            )
+            if "earrings" in kinds:
+                sections.append("Mount only the visible matching earrings above the necklace on the same bust.")
+        if "ring" in kinds:
             sections.append(
                 "Add one small low matte ivory display box beneath the ring. Its top should lightly meet the "
                 "lowest outside edge of the band with a soft contact shadow. Keep the box shorter than the ring "
                 "and modestly wider than its footprint. Keep the full band opening, engraving and stones visible. "
                 "The box adapts to the ring's exact source pose. Use a plain lidless block with no slot, clip or cushion."
             )
+        for kind in kinds:
+            if kind == "earrings" and "necklace" in kinds:
+                continue
+            if kind == "bangle":
+                sections.append(
+                    "Support the bangle on a small ivory base with slim supports touching only its lower outside rim. "
+                    "Match the source view and keep its opening, engravings and outline fully visible."
+                )
+            elif kind not in {"necklace", "ring"}:
+                sections.append(JEWELRY_STAND_INSTRUCTIONS[kind])
     else:
         sections = [JEWELRY_DISPLAY_RULES, *_jewelry_stand_instructions(kinds)]
     count = jewelry_data.get("item_count")
@@ -2928,7 +2949,7 @@ def _build_final_jewelry_prompt(jewelry_data: dict[str, Any], custom_prompt: str
         if value := jewelry_data.get(key):
             sections.append(f"{label}: {value}")
     if custom_prompt and custom_prompt.strip():
-        style_scope = "background and lighting" if source_angle else "lighting and stand finish"
+        style_scope = "background, lighting and stand finish" if source_angle else "lighting and stand finish"
         sections.append(f"Apply styling preferences only to the {style_scope}, without adding jewelry: {custom_prompt.strip()}")
     sections.append(
         "The source photo defines the jewelry design and colors. "

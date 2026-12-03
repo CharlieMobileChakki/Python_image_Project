@@ -118,7 +118,7 @@ def test_source_angles_keep_each_upload_separate_and_preserve_its_view(monkeypat
     for index, call in enumerate(generate.call_args_list):
         opts = call.kwargs
         assert original_angles[index] in opts["prompt"]
-        assert "Keep the exact original camera angle" in opts["prompt"]
+        assert "Keep the same visible side, viewing direction" in opts["prompt"]
         assert "Remove the entire person" in opts["prompt"]
         assert "Stand it upright" not in opts["prompt"]
         assert "small low matte ivory display box beneath the ring" in opts["prompt"]
@@ -132,6 +132,22 @@ def test_source_angles_keep_each_upload_separate_and_preserve_its_view(monkeypat
     assert [item["source_angle"] for item in items] == original_angles
     assert all(item["presentation_mode"] == "source_angle" and "angle_gallery" not in item for item in items)
     assert all(item["stand_type"] == "low_ivory_ring_box" for item in items)
+
+
+def test_same_angle_necklace_uses_upright_bust_and_keeps_only_visible_design():
+    from app.core.ai_generation.prompt_generator import _build_final_jewelry_prompt
+
+    prompt = _build_final_jewelry_prompt({
+        "category": "necklace",
+        "item_count": 1,
+        "preserve_source_angle": True,
+        "source_angle": "slightly tilted front, with green center stone and visible tie cord",
+    })
+    assert "upright matte ivory neck bust" in prompt
+    assert "original panel order, pendant size, fringe and stone layout" in prompt
+    assert "visible tie cord and fastening" in prompt
+    assert "A small tilt correction is allowed" in prompt
+    assert "earring" not in prompt.lower()
 
 
 def test_necklace_only_prompt_uses_plain_bust_without_companions():
