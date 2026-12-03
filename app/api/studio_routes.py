@@ -119,6 +119,7 @@ def _format_garment_items(
             "gpu_job_id": g.get("gpu_job_id"),
             "runpod_job_id": g.get("runpod_job_id"),
             "views_analyzed": g.get("views_analyzed", 1),
+            "source_angle": g.get("source_angle"),
             "angle_gallery": [
                 {**angle, "url": base_url + angle["url"] if angle["url"].startswith("/") else angle["url"]}
                 for angle in g["angle_gallery"]
@@ -272,7 +273,7 @@ async def jewelry_studio_endpoint(
     request: Request,
     file: UploadFile = File(None, description="Single jewelry photo or first photo in the batch"),
     files: list[UploadFile] = File(None, description="Repeat this field for product photos or angles"),
-    upload_mode: str = Form("separate_products", description="separate_products or same_product_views"),
+    upload_mode: str = Form("separate_products", description="separate_products, source_angles, or same_product_views"),
     jewelry_type: str = Form("auto", description="Category: 'auto', 'necklace', 'ring', 'earrings', 'bangles'"),
     custom_prompt: str | None = Form(None, description="Optional custom prompt override"),
     include_base64: bool = Form(False, description="Include Base64 data URI in JSON"),
@@ -295,8 +296,8 @@ async def jewelry_studio_endpoint(
     batch_id = uuid.uuid4().hex[:10] if len(uploads) > 1 and not grouped else None
 
     try:
-        if upload_mode not in {"separate_products", "same_product_views"}:
-            raise HTTPException(status_code=422, detail="upload_mode must be separate_products or same_product_views.")
+        if upload_mode not in {"separate_products", "same_product_views", "source_angles"}:
+            raise HTTPException(status_code=422, detail="upload_mode must be separate_products, source_angles or same_product_views.")
         if grouped and not 2 <= len(uploads) <= MAX_JEWELRY_ANGLES:
             raise HTTPException(status_code=400, detail=f"Upload 2 to {MAX_JEWELRY_ANGLES} angles of the same jewelry product.")
         jewelry_norm = (jewelry_type or "auto").strip().lower()
@@ -342,6 +343,7 @@ async def jewelry_studio_endpoint(
                         jewelry_type=jewelry_norm,
                         custom_prompt=custom_prompt,
                         validate_upload=True,
+                        **({"preserve_source_angle": True} if upload_mode == "source_angles" else {}),
                     ))
                     await upload.seek(0)
 

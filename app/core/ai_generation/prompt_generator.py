@@ -2878,9 +2878,22 @@ def _jewelry_stand_instructions(kinds: list[str]) -> list[str]:
 
 
 def _build_final_jewelry_prompt(jewelry_data: dict[str, Any], custom_prompt: str | None = None) -> str:
-    sections = [JEWELRY_DISPLAY_RULES]
+    source_angle = jewelry_data.get("preserve_source_angle")
     kinds = _jewelry_stand_kinds(jewelry_data)
-    sections.extend(_jewelry_stand_instructions(kinds))
+    if source_angle:
+        sections = [
+            "Create a jewelry-only macro product photo from this single reference. Remove the entire person, "
+            "including every hand, palm, finger, fingernail and any skin visible through the jewelry opening. "
+            "Replace those pixels and all scenery with a clean off-white studio background. "
+            "Keep the exact original camera angle, visible side, product tilt and perspective. "
+            "Keep the original screen-left and screen-right details. Do not flip, rotate, change to a hero angle "
+            "or reveal a different side. Center and enlarge the jewelry with breathing room. "
+            "A tiny neutral support may touch it if compatible with the source angle. Keep the design and openings unobstructed.",
+        ]
+        if angle := jewelry_data.get("source_angle"):
+            sections.append(f"Visible source angle and orientation: {angle}")
+    else:
+        sections = [JEWELRY_DISPLAY_RULES, *_jewelry_stand_instructions(kinds)]
     count = jewelry_data.get("item_count")
     if type(count) is int and count > 0:
         quantity = "one jewelry piece" if count == 1 else f"{count} jewelry pieces"
@@ -2889,7 +2902,11 @@ def _build_final_jewelry_prompt(jewelry_data: dict[str, Any], custom_prompt: str
         sections.append(f"Observed ring construction to preserve exactly: {construction}")
     if "bangle" in kinds and (construction := jewelry_data.get("bangle_construction")):
         sections.append(f"Observed bangle construction to preserve exactly: {construction}")
-    sections.append(JEWELRY_REFERENCE_RULES)
+    sections.append(
+        "Preserve the exact silhouette, visible patterns, count, metal tone, settings and material placement. "
+        "Show only the jewelry visible from this camera angle. Keep open negative space clear with the "
+        "studio background visible through it." if source_angle else JEWELRY_REFERENCE_RULES
+    )
     if piece_descriptor := jewelry_data.get("piece_descriptor"):
         sections.append(f"Display {piece_descriptor} together in one frame.")
     for key, label in (
@@ -2904,7 +2921,8 @@ def _build_final_jewelry_prompt(jewelry_data: dict[str, Any], custom_prompt: str
         sections.append(f"Apply styling preferences only to the lighting and stand finish, without adding jewelry: {custom_prompt.strip()}")
     sections.append(
         "The source photo defines the jewelry design and colors. "
-        "The final composition contains only the jewelry visible in the source photo, mounted on the visible upright display."
+        + ("Keep the same view and show no human body parts." if source_angle else
+           "The final composition contains only the jewelry visible in the source photo, mounted on the visible upright display.")
     )
     return "\n".join(sections)
 
@@ -3039,20 +3057,29 @@ def analyze_jewelry_and_build_prompts(
     custom_prompt: str | None = None,
     *,
     validate_upload: bool = False,
+    preserve_source_angle: bool = False,
 ) -> dict[str, Any]:
     """Build a reference-grounded studio prompt for a single photo."""
+    instruction = SYSTEM_JEWELRY_VISION_PROMPT
+    if preserve_source_angle:
+        instruction += (
+            "\nFor a same-angle catalog edit, include source_angle in jewelry_item. Describe the visible side, "
+            "the camera elevation and the orientation of distinctive features in the frame. Also include box_2d "
+            "as tight [ymin, xmin, ymax, xmax] jewelry bounds on a 0 to 1000 scale. Include every visible matching "
+            "piece, and keep the bounds off the person as far as the product shape permits."
+        )
     if validate_upload:
         from app.core.image_processing.content_validation import validate_image_subject
 
         parsed = validate_image_subject(
             image,
             expected="jewelry",
-            prompt_instruction=f"{SYSTEM_JEWELRY_VISION_PROMPT} Category hint: {jewelry_type}.",
+            prompt_instruction=f"{instruction} Category hint: {jewelry_type}.",
         )
     else:
         try:
             parsed = _jewelry_vision(
-                SYSTEM_JEWELRY_VISION_PROMPT,
+                instruction,
                 f"Analyze the visible jewelry. Category hint: {jewelry_type}.",
                 image,
             )
@@ -3068,7 +3095,7 @@ def analyze_jewelry_and_build_prompts(
     ):
         try:
             inspected = _jewelry_vision(
-                SYSTEM_JEWELRY_VISION_PROMPT,
+                instruction,
                 "Identify the confirmed individual jewelry types and counts for choosing a physical display.",
                 image,
             )
@@ -3085,4 +3112,21 @@ def analyze_jewelry_and_build_prompts(
         if evidence := parsed.get("product_evidence"):
             plan["jewelry_description"] = evidence
 
+    if preserve_source_angle:
+        if not plan.get("box_2d") or not plan.get("source_angle"):
+            try:
+                angle = _jewelry_vision(
+                    "Localize only the jewelry in this photo. Return JSON containing box_2d as tight jewelry "
+                    "bounds [ymin, xmin, ymax, xmax] on a 0 to 1000 scale, and source_angle as a description "
+                    "of the visible side, angle and orientation. Exclude the hand from the box wherever possible.",
+                    "Identify the original jewelry angle and tight crop bounds.",
+                    image,
+                )
+                for key in ("box_2d", "source_angle"):
+                    if not plan.get(key) and angle.get(key):
+                        plan[key] = angle[key]
+            except (httpx.HTTPError, RuntimeError, ValueError, KeyError, IndexError, TypeError) as exc:
+                logger.warning("Jewelry angle localization could not be refined (%s).", type(exc).__name__)
+        plan["preserve_source_angle"] = True
+        plan["source_angle"] = str(plan.get("source_angle") or "").strip()[:240]
     return _finalize_jewelry_plan(plan, custom_prompt)

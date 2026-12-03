@@ -85,6 +85,48 @@ def test_jewelry_endpoint_prepares_one_prompt_and_generates_with_qwen(monkeypatc
         assert saved.tobytes() == output.tobytes()
 
 
+def test_source_angles_keep_each_upload_separate_and_preserve_its_view(monkeypatch, tmp_path):
+    from app.main import app
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
+    original_angles = ["Right shoulder with star engraving", "Straight through the inner band"]
+    inventories = [
+        {
+            "subject": "jewelry", "face_visible": False, "excluded_subject": False, "confidence": 0.99,
+            "product_evidence": "Silver-tone ring",
+            "jewelry_item": {"category": "ring", "item_count": 1, "source_angle": angle, "box_2d": [200, 250, 800, 750]},
+        }
+        for angle in original_angles
+    ]
+    generate = Mock(return_value=(Image.new("RGB", (2048, 2048)), {"model": "Qwen/Qwen-Image-2.1-Turbo"}))
+    monkeypatch.setattr(studio_pipeline, "generate_garment_via_gpu", generate)
+    with patch("app.core.image_processing.content_validation.httpx.Client") as vision:
+        post = vision.return_value.__enter__.return_value.post
+        post.return_value.json.side_effect = [
+            {"choices": [{"message": {"content": json.dumps(inventory)}}]} for inventory in inventories
+        ]
+        response = TestClient(app).post(
+            "/api/generate-jewelry", data={"upload_mode": "source_angles"},
+            files=[("files", (f"{i}.png", png(Image.new("RGB", (100, 140), (i, 200, 240))), "image/png")) for i in range(2)],
+        )
+
+    assert response.status_code == 200
+    assert generate.call_count == 2
+    for index, call in enumerate(generate.call_args_list):
+        opts = call.kwargs
+        assert original_angles[index] in opts["prompt"]
+        assert "Keep the exact original camera angle" in opts["prompt"]
+        assert "Remove the entire person" in opts["prompt"]
+        assert "Stand it upright" not in opts["prompt"]
+        assert "fingernails" in opts["negative_prompt"]
+        assert opts["reference_image"].width < 100
+        assert opts["reference_image"].getpixel((0, 0)) == (index, 200, 240)
+    items = response.json()["garments"]
+    assert [item["source_angle"] for item in items] == original_angles
+    assert all(item["presentation_mode"] == "source_angle" and "angle_gallery" not in item for item in items)
+
+
 def test_necklace_only_prompt_uses_plain_bust_without_companions():
     from app.core.ai_generation.prompt_generator import _build_final_jewelry_prompt
 

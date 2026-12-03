@@ -243,8 +243,9 @@
           <div class="setting-item">
             <label for="jewelryUploadMode">Photos:</label>
             <select id="jewelryUploadMode" class="studio-select" onchange="changeJewelryUploadMode()">
+              <option value="source_angles" selected>Keep each photo's angle</option>
               <option value="separate_products">Separate products</option>
-              <option value="same_product_views">Same product, different angles</option>
+              <option value="same_product_views">Same product, one hero image</option>
             </select>
             <span id="jewelryAngleHint" hidden>Upload 2–5 views of one product.</span>
           </div>
@@ -337,7 +338,7 @@
           <div class="panel-header">
             <div style="display: flex; align-items: center; gap: 8px;">
               <h3>Jewelry Studio Output</h3>
-              <span class="status-badge done" style="font-size: 10px;">2048×2048 Stand</span>
+              <span id="jewelryResolutionBadge" class="status-badge done" style="font-size: 10px;">2048×2048</span>
             </div>
 
             <div style="display: flex; align-items: center; gap: 8px;">
@@ -1609,8 +1610,8 @@
       resetJewelryViewports();
     }
 
-    function jewelryGroupsAngles() {
-      return document.getElementById('jewelryUploadMode').value === 'same_product_views';
+    function jewelryUploadMode() {
+      return document.getElementById('jewelryUploadMode').value;
     }
 
     function changeJewelryUploadMode() {
@@ -1620,16 +1621,19 @@
 
     function updateJewelryToolbar() {
       const count = jewelryQueue.length;
-      const grouped = jewelryGroupsAngles();
-      const completed = jewelryQueue.filter(i => i.status === 'done' && i.result?.grouped === grouped).length;
+      const mode = jewelryUploadMode();
+      const grouped = mode === 'same_product_views';
+      const sameAngles = mode === 'source_angles';
+      const completed = jewelryQueue.filter(i => i.status === 'done' && i.result?.mode === mode).length;
       document.getElementById('jewelryUploadMode').disabled = jewelryProcessing;
       document.getElementById('jewelryAngleHint').hidden = !grouped;
-      document.getElementById('jewelryGenerateLabel').textContent = grouped ? 'Generate Hero Image' : 'Generate Jewelry Image';
+      document.getElementById('jewelryGenerateLabel').textContent = grouped ? 'Generate Hero Image' :
+        sameAngles ? 'Generate Same Angles' : 'Generate Jewelry Image';
       document.getElementById('jewelryProcessCurrentBtn').disabled = jewelryProcessing ||
         (grouped ? count < 2 || count > 5 : jewelrySelectedIndex < 0);
       const processAll = document.getElementById('jewelryProcessAllBtn');
-      processAll.hidden = grouped;
-      processAll.disabled = grouped || count === 0 || jewelryProcessing || completed === count;
+      processAll.hidden = grouped || sameAngles;
+      processAll.disabled = grouped || sameAngles || count === 0 || jewelryProcessing || completed === count;
       document.getElementById('jewelryDownloadAllBtn').disabled = completed === 0;
     }
 
@@ -1641,7 +1645,7 @@
       inputImg.src = item.objectUrl;
       inputImg.style.display = 'block';
       document.getElementById('jewelrySelectedMeta').textContent = `${item.file.name} (${(item.file.size / (1024 * 1024)).toFixed(2)} MB)`;
-      if (item.status === 'done' && item.result?.grouped === jewelryGroupsAngles()) renderJewelryOutputResult(item.result);
+      if (item.status === 'done' && item.result?.mode === jewelryUploadMode()) renderJewelryOutputResult(item.result);
       else if (item.status === 'error') showJewelryErrorState(item.errorMsg);
       else showJewelryEmptyState();
       updateJewelryToolbar();
@@ -1700,15 +1704,16 @@
       jewelryTimerId = null;
     }
 
-    async function processJewelryItems(items, grouped = false) {
+    async function processJewelryItems(items, mode = jewelryUploadMode()) {
       if (!items.length || jewelryProcessing) return;
+      const grouped = mode === 'same_product_views';
       const fd = new FormData();
       items.forEach(item => {
         fd.append('files', item.file);
         item.status = 'processing';
       });
       fd.append('jewelry_type', document.getElementById('jewelryTypeSelect').value);
-      fd.append('upload_mode', grouped ? 'same_product_views' : 'separate_products');
+      fd.append('upload_mode', mode);
       const countVal = document.getElementById('jewelryCountOverride').value;
       if (countVal !== 'auto' && !grouped) fd.append('item_count_override', countVal);
       fd.append('response_format', 'json');
@@ -1731,7 +1736,7 @@
           item.result = {
             garments: [result.garments[grouped ? 0 : index]],
             execution_time_ms: result.execution_time_ms,
-            grouped,
+            mode,
           };
           item.status = 'done';
           item.errorMsg = null;
@@ -1751,13 +1756,14 @@
     }
 
     function processCurrentJewelry() {
-      if (jewelryGroupsAngles()) return processJewelryItems([...jewelryQueue], true);
+      if (jewelryUploadMode() !== 'separate_products') return processJewelryItems([...jewelryQueue]);
       const item = jewelryQueue[jewelrySelectedIndex];
       if (item) return processJewelryItems([item]);
     }
 
     function processAllJewelry() {
-      return processJewelryItems(jewelryQueue.filter(item => item.status !== 'done' || item.result?.grouped));
+      const mode = jewelryUploadMode();
+      return processJewelryItems(jewelryQueue.filter(item => item.status !== 'done' || item.result?.mode !== mode));
     }
 
     function renderJewelryOutputResult(result) {
@@ -1768,6 +1774,8 @@
       const items = result.garments || [];
       if (!items.length) return;
       const active = items[0];
+      document.getElementById('jewelryResolutionBadge').textContent =
+        active.presentation_mode === 'source_angle' ? '2048×2048 · Same Angle' : '2048×2048 · Stand';
       document.getElementById('jewelryActiveOutputPreview').src = active.output_png_url;
       const cur = jewelryQueue[jewelrySelectedIndex];
       if (cur) {
@@ -1828,8 +1836,8 @@
     }
 
     async function downloadAllJewelry() {
-      const grouped = jewelryGroupsAngles();
-      const done = jewelryQueue.filter(i => i.status === 'done' && i.result?.grouped === grouped);
+      const mode = jewelryUploadMode();
+      const done = jewelryQueue.filter(i => i.status === 'done' && i.result?.mode === mode);
       const seen = new Set();
       for (const item of done) {
         const baseName = item.file.name.replace(/\.[^/.]+$/, '');

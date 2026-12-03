@@ -713,6 +713,19 @@ def execute_studio_generation(
     }
 
 
+def _crop_jewelry_reference(image: Image.Image, box: Any) -> Image.Image:
+    bounds = _reference_box_pixels(image, box)
+    if not bounds:
+        return image
+    left, top, right, bottom = bounds
+    pad_x = round((right - left) * 0.12)
+    pad_y = round((bottom - top) * 0.12)
+    return image.crop((
+        max(0, left - pad_x), max(0, top - pad_y),
+        min(image.width, right + pad_x), min(image.height, bottom + pad_y),
+    ))
+
+
 def execute_jewelry_studio_pipeline(
     image_rgb: Image.Image,
     job_id: str,
@@ -748,34 +761,32 @@ def execute_jewelry_studio_pipeline(
     canvas_size = (2048, 2048)
     references: Image.Image | list[Image.Image] = image_rgb
     hero_index = jewelry_plan.get("hero_reference_index", 0)
+    preserve_source_angle = bool(jewelry_plan.get("preserve_source_angle"))
+    negative_prompt = None
     if angle_images:
-        conditioned = []
-        for image, box in zip(angle_images, jewelry_plan["angle_boxes"], strict=True):
-            if bounds := _reference_box_pixels(image, box):
-                left, top, right, bottom = bounds
-                pad_x = round((right - left) * 0.12)
-                pad_y = round((bottom - top) * 0.12)
-                image = image.crop((
-                    max(0, left - pad_x), max(0, top - pad_y),
-                    min(image.width, right + pad_x), min(image.height, bottom + pad_y),
-                ))
-            conditioned.append(image)
+        conditioned = [
+            _crop_jewelry_reference(image, box)
+            for image, box in zip(angle_images, jewelry_plan["angle_boxes"], strict=True)
+        ]
         references = [conditioned[hero_index], *conditioned[:hero_index], *conditioned[hero_index + 1:]]
-    bust_options = {
-        "negative_prompt": (
+    if preserve_source_angle:
+        references = _crop_jewelry_reference(image_rgb, jewelry_plan.get("box_2d"))
+        stand = None
+        negative_prompt = "hand, palm, fingers, thumb, fingernails, skin, person, duplicate jewelry, collage, changed viewpoint"
+    elif stand == "upright_neck_bust":
+        negative_prompt = (
             "diagonal flat lay, overhead view, tilted display plaque, off-center necklace, exposed clasp at front, "
             "floating jewelry, jewelry lying beside the display, added pieces"
-        ),
-    } if stand == "upright_neck_bust" else {}
+        )
     generated, gpu_meta = generate_garment_via_gpu(
         reference_image=references,
         prompt=prompt,
         width=canvas_size[0],
         height=canvas_size[1],
         steps=int(os.getenv("QWEN_JEWELRY_STEPS", "8")),
-        guidance_scale=2.5 if bust_options else 1.0,
+        guidance_scale=3.0 if preserve_source_angle else 2.5 if negative_prompt else 1.0,
         preserve_reference=True,
-        **bust_options,
+        negative_prompt=negative_prompt,
     )
     gpu_time_ms = round((time.perf_counter() - t_gpu_start) * 1000, 2)
     if generated.size != canvas_size:
@@ -816,7 +827,8 @@ def execute_jewelry_studio_pipeline(
         "output_png_url": f"/api/outputs/{out_filename}",
         "resolution": "2048x2048",
         "stand_type": stand,
-        "presentation_mode": "mode_c_display_stand",
+        "presentation_mode": "source_angle" if preserve_source_angle else "mode_c_display_stand",
+        "source_angle": jewelry_plan.get("source_angle") or None,
         "detected_item_count": jewelry_plan.get("item_count"),
         "engine": gpu_meta["model"],
         "gpu_name": gpu_meta.get("gpu_name"),

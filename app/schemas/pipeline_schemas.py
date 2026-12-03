@@ -34,6 +34,7 @@ class GarmentItem(BaseModel):
     gpu_job_id: str | None = Field(default=None, description="GPU execution job identifier")
     runpod_job_id: str | None = Field(default=None, description="Remote RunPod Serverless job ID")
     views_analyzed: int | None = Field(default=1, description="Number of reference photos analyzed")
+    source_angle: str | None = Field(default=None, description="Observed jewelry orientation in same-angle mode")
     angle_gallery: list[JewelryAngle] | None = Field(default=None, description="Uploaded jewelry views in upload order")
     suggested_angles: list[str] | None = Field(default=None, description="Suggested photos to show unverified details")
     parent_outfit_id: str | None = Field(default=None, description="Parent outfit container ID if part of an ensemble")

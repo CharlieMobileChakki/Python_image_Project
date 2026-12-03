@@ -12,6 +12,8 @@ Generates one **2048 × 2048 studio PNG** per jewelry photo. Matching pieces in 
 
 For two to five angles of the same piece or matching set, use `upload_mode=same_product_views`. The API checks that the photos belong to the same product, chooses the hero reference, and sends the angles to Qwen for one catalog PNG. The original views return in an angle gallery with their source resolution and no generative edits.
 
+Use `upload_mode=source_angles` to make one clean studio PNG per uploaded angle. Qwen receives each photo independently with instructions to preserve its visible side and perspective and remove hands and background clutter.
+
 ## Request
 
 Send `multipart/form-data`. Supported formats are JPEG, PNG, and WebP. The default limit is 15 MiB per photo.
@@ -20,7 +22,7 @@ Send `multipart/form-data`. Supported formats are JPEG, PNG, and WebP. The defau
 | --- | --- | --- | --- | --- |
 | `file` | File | Send at least one photo via `file` or `files` | — | Single photo. If both fields are sent, this photo is processed first. |
 | `files` | File | Send at least one photo via `file` or `files` | — | Repeat the exact field name `files` for each product photo or angle. |
-| `upload_mode` | String | No | `separate_products` | Use `same_product_views` for 2–5 photos of a single product or matching set. |
+| `upload_mode` | String | No | `separate_products` | Use `source_angles` for one output per original angle, or `same_product_views` for one hero image from 2–5 photographs. |
 | `jewelry_type` | String | No | `auto` | Category hint, such as `necklace`, `ring`, `earrings`, or `bangles`. Use `auto` for mixed batches. |
 | `response_format` | String | No | `json` | Use `json` for a batch or an angle gallery. `image_direct` returns only the hero PNG when there is one output. |
 | `include_base64` | Boolean | No | `false` | Set to `true` to include a PNG data URI in each JSON result. |
@@ -93,6 +95,7 @@ console.log(result.garments[0].output_png_url);
 | `garments[].detected_item_count` | Number of jewelry pieces detected in the source photo. |
 | `garments[].output_png_base64` | PNG data URI included when `include_base64=true`. |
 | `garments[].views_analyzed` | Number of uploaded views analyzed for this result. |
+| `garments[].source_angle` | Detected camera angle and visible side for a `source_angles` output, when available. |
 | `garments[].angle_gallery` | Grouped mode only. Original views in upload order. Each has `upload_index` (zero-based), `angle`, `details`, `url`, pixel `width` and `height`, and `is_hero_reference`. |
 | `garments[].suggested_angles` | Grouped mode only. Additional close-ups suggested when details are obscured. |
 
