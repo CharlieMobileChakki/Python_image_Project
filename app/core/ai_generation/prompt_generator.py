@@ -2882,13 +2882,14 @@ def _build_final_jewelry_prompt(jewelry_data: dict[str, Any], custom_prompt: str
     kinds = _jewelry_stand_kinds(jewelry_data)
     if source_angle:
         sections = [
-            "Create a jewelry-only macro product photo from this single reference. Remove the entire person, "
+            "Edit the background of this exact jewelry photograph. Treat the visible jewelry as a fixed cutout, "
+            "including all visible edges, stones, engravings and openings. Remove the entire person, "
             "including every hand, palm, finger, fingernail and any skin visible through the jewelry opening. "
             "Replace those pixels and all scenery with a clean off-white studio background. "
             "Keep the exact original camera angle, visible side, product tilt and perspective. "
             "Keep the original screen-left and screen-right details. Do not flip, rotate, change to a hero angle "
-            "or reveal a different side. Center and enlarge the jewelry with breathing room. "
-            "A tiny neutral support may touch it if compatible with the source angle. Keep the design and openings unobstructed.",
+            "or reveal a different side. Only move the whole piece in the frame and scale it uniformly. "
+            "Keep the design and openings unobstructed. Use a faint contact shadow where appropriate.",
         ]
         if angle := jewelry_data.get("source_angle"):
             sections.append(f"Visible source angle and orientation: {angle}")
@@ -2897,14 +2898,16 @@ def _build_final_jewelry_prompt(jewelry_data: dict[str, Any], custom_prompt: str
     count = jewelry_data.get("item_count")
     if type(count) is int and count > 0:
         quantity = "one jewelry piece" if count == 1 else f"{count} jewelry pieces"
-        sections.append(f"Show exactly {quantity} from the source photo. Leave all unused mounting space empty.")
+        sections.append(f"Show exactly {quantity} from the source photo.")
     if "ring" in kinds and (construction := jewelry_data.get("ring_construction")):
         sections.append(f"Observed ring construction to preserve exactly: {construction}")
     if "bangle" in kinds and (construction := jewelry_data.get("bangle_construction")):
         sections.append(f"Observed bangle construction to preserve exactly: {construction}")
     sections.append(
         "Preserve the exact silhouette, visible patterns, count, metal tone, settings and material placement. "
-        "Show only the jewelry visible from this camera angle. Keep open negative space clear with the "
+        "Keep visible engravings and stone rows confined to their exact areas. Do not turn a solid band into "
+        "a split band or add cutouts, missing patterns, stone rows or metalwork. Leave obscured sections "
+        "out of view. Keep open negative space clear with the "
         "studio background visible through it." if source_angle else JEWELRY_REFERENCE_RULES
     )
     if piece_descriptor := jewelry_data.get("piece_descriptor"):
@@ -2918,7 +2921,8 @@ def _build_final_jewelry_prompt(jewelry_data: dict[str, Any], custom_prompt: str
         if value := jewelry_data.get(key):
             sections.append(f"{label}: {value}")
     if custom_prompt and custom_prompt.strip():
-        sections.append(f"Apply styling preferences only to the lighting and stand finish, without adding jewelry: {custom_prompt.strip()}")
+        style_scope = "background and lighting" if source_angle else "lighting and stand finish"
+        sections.append(f"Apply styling preferences only to the {style_scope}, without adding jewelry: {custom_prompt.strip()}")
     sections.append(
         "The source photo defines the jewelry design and colors. "
         + ("Keep the same view and show no human body parts." if source_angle else

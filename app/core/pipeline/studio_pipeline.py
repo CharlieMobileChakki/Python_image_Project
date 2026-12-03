@@ -746,6 +746,7 @@ def execute_jewelry_studio_pipeline(
         image=image_rgb,
         jewelry_type=jewelry_type,
         custom_prompt=custom_prompt,
+        preserve_source_angle=True,
     )
     prompt_time_ms = round((time.perf_counter() - t_prompt_start) * 1000, 2)
 
@@ -772,7 +773,10 @@ def execute_jewelry_studio_pipeline(
     if preserve_source_angle:
         references = _crop_jewelry_reference(image_rgb, jewelry_plan.get("box_2d"))
         stand = None
-        negative_prompt = "hand, palm, fingers, thumb, fingernails, skin, person, duplicate jewelry, collage, changed viewpoint"
+        negative_prompt = (
+            "hand, palm, fingers, thumb, fingernails, skin, person, duplicate jewelry, collage, "
+            "changed viewpoint, mirrored product, invented stone rows, redesigned band, new cutouts, display pedestal"
+        )
     elif stand == "upright_neck_bust":
         negative_prompt = (
             "diagonal flat lay, overhead view, tilted display plaque, off-center necklace, exposed clasp at front, "

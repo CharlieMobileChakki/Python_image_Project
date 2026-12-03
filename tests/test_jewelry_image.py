@@ -52,7 +52,8 @@ def test_jewelry_endpoint_prepares_one_prompt_and_generates_with_qwen(monkeypatc
         post = vision.return_value.__enter__.return_value.post
         post.return_value.json.return_value = {"choices": [{"message": {"content": json.dumps(inventory)}}]}
         response = TestClient(app).post(
-            "/api/generate-jewelry", files={"files": ("set.png", png(reference), "image/png")}
+            "/api/generate-jewelry", data={"upload_mode": "catalog_stand"},
+            files={"files": ("set.png", png(reference), "image/png")},
         )
 
     assert response.status_code == 200
@@ -85,7 +86,8 @@ def test_jewelry_endpoint_prepares_one_prompt_and_generates_with_qwen(monkeypatc
         assert saved.tobytes() == output.tobytes()
 
 
-def test_source_angles_keep_each_upload_separate_and_preserve_its_view(monkeypatch, tmp_path):
+@pytest.mark.parametrize("upload_mode", [None, "separate_products", "source_angles"])
+def test_source_angles_keep_each_upload_separate_and_preserve_its_view(monkeypatch, tmp_path, upload_mode):
     from app.main import app
 
     monkeypatch.setenv("OPENAI_API_KEY", "test")
@@ -107,7 +109,7 @@ def test_source_angles_keep_each_upload_separate_and_preserve_its_view(monkeypat
             {"choices": [{"message": {"content": json.dumps(inventory)}}]} for inventory in inventories
         ]
         response = TestClient(app).post(
-            "/api/generate-jewelry", data={"upload_mode": "source_angles"},
+            "/api/generate-jewelry", data={"upload_mode": upload_mode} if upload_mode else {},
             files=[("files", (f"{i}.png", png(Image.new("RGB", (100, 140), (i, 200, 240))), "image/png")) for i in range(2)],
         )
 
@@ -119,6 +121,8 @@ def test_source_angles_keep_each_upload_separate_and_preserve_its_view(monkeypat
         assert "Keep the exact original camera angle" in opts["prompt"]
         assert "Remove the entire person" in opts["prompt"]
         assert "Stand it upright" not in opts["prompt"]
+        assert "fixed cutout" in opts["prompt"]
+        assert "Do not turn a solid band into a split band" in opts["prompt"]
         assert "fingernails" in opts["negative_prompt"]
         assert opts["reference_image"].width < 100
         assert opts["reference_image"].getpixel((0, 0)) == (index, 200, 240)

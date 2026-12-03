@@ -244,7 +244,7 @@
             <label for="jewelryUploadMode">Photos:</label>
             <select id="jewelryUploadMode" class="studio-select" onchange="changeJewelryUploadMode()">
               <option value="source_angles" selected>Keep each photo's angle</option>
-              <option value="separate_products">Separate products</option>
+              <option value="catalog_stand">Re-stage on a display stand</option>
               <option value="same_product_views">Same product, one hero image</option>
             </select>
             <span id="jewelryAngleHint" hidden>Upload 2–5 views of one product.</span>
@@ -278,7 +278,7 @@
             <span>➕</span> Add Jewelry
           </button>
           <button id="jewelryProcessCurrentBtn" class="btn-primary" onclick="processCurrentJewelry()" disabled>
-            <span>💍</span> <span id="jewelryGenerateLabel">Generate Jewelry Image</span>
+            <span>💍</span> <span id="jewelryGenerateLabel">Generate Same Angles</span>
           </button>
           <button id="jewelryProcessAllBtn" class="btn-secondary" onclick="processAllJewelry()" disabled>
             <span>▶</span> Process All (<span id="jewelryBatchCountNum">0</span>)
@@ -1628,7 +1628,7 @@
       document.getElementById('jewelryUploadMode').disabled = jewelryProcessing;
       document.getElementById('jewelryAngleHint').hidden = !grouped;
       document.getElementById('jewelryGenerateLabel').textContent = grouped ? 'Generate Hero Image' :
-        sameAngles ? 'Generate Same Angles' : 'Generate Jewelry Image';
+        sameAngles ? 'Generate Same Angles' : 'Generate Stand Image';
       document.getElementById('jewelryProcessCurrentBtn').disabled = jewelryProcessing ||
         (grouped ? count < 2 || count > 5 : jewelrySelectedIndex < 0);
       const processAll = document.getElementById('jewelryProcessAllBtn');
@@ -1756,7 +1756,7 @@
     }
 
     function processCurrentJewelry() {
-      if (jewelryUploadMode() !== 'separate_products') return processJewelryItems([...jewelryQueue]);
+      if (jewelryUploadMode() !== 'catalog_stand') return processJewelryItems([...jewelryQueue]);
       const item = jewelryQueue[jewelrySelectedIndex];
       if (item) return processJewelryItems([item]);
     }

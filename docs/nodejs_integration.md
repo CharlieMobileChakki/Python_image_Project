@@ -12,7 +12,7 @@ Generates one **2048 × 2048 studio PNG** per jewelry photo. Matching pieces in 
 
 For two to five angles of the same piece or matching set, use `upload_mode=same_product_views`. The API checks that the photos belong to the same product, chooses the hero reference, and sends the angles to Qwen for one catalog PNG. The original views return in an angle gallery with their source resolution and no generative edits.
 
-Use `upload_mode=source_angles` to make one clean studio PNG per uploaded angle. Qwen receives each photo independently with instructions to preserve its visible side and perspective and remove hands and background clutter.
+The default `upload_mode=source_angles` makes one clean studio PNG per uploaded angle. Qwen receives each photo independently with instructions to preserve its visible side, perspective and construction while removing hands and background clutter. The older `separate_products` value uses the same behavior. Select `catalog_stand` explicitly when the jewelry may be repositioned onto a display stand.
 
 ## Request
 
@@ -22,7 +22,7 @@ Send `multipart/form-data`. Supported formats are JPEG, PNG, and WebP. The defau
 | --- | --- | --- | --- | --- |
 | `file` | File | Send at least one photo via `file` or `files` | — | Single photo. If both fields are sent, this photo is processed first. |
 | `files` | File | Send at least one photo via `file` or `files` | — | Repeat the exact field name `files` for each product photo or angle. |
-| `upload_mode` | String | No | `separate_products` | Use `source_angles` for one output per original angle, or `same_product_views` for one hero image from 2–5 photographs. |
+| `upload_mode` | String | No | `source_angles` | Preserve each source angle with `source_angles` or `separate_products`, re-stage with `catalog_stand`, or use `same_product_views` for one hero image from 2–5 photographs. |
 | `jewelry_type` | String | No | `auto` | Category hint, such as `necklace`, `ring`, `earrings`, or `bangles`. Use `auto` for mixed batches. |
 | `response_format` | String | No | `json` | Use `json` for a batch or an angle gallery. `image_direct` returns only the hero PNG when there is one output. |
 | `include_base64` | Boolean | No | `false` | Set to `true` to include a PNG data URI in each JSON result. |
@@ -86,7 +86,7 @@ console.log(result.garments[0].output_png_url);
 | `status`, `success` | Set to `"success"` and `true` when generation completes. |
 | `job_id` | ID of the generation request. |
 | `total_garments` | Number of generated jewelry images. |
-| `garments` | One result per photo in `separate_products`. One hero result in `same_product_views`. |
+| `garments` | One result per photo, or one hero result in `same_product_views`. |
 | `garments[].garment_id` | ID of the result within the request. |
 | `garments[].category` | Detected jewelry category. A matching set can return `jewelry_set`. |
 | `garments[].title` | Human-readable jewelry label. |
