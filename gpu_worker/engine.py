@@ -28,11 +28,14 @@ import torch
 
 load_dotenv()
 
+# Avoid probing optional Hub kernels on cold start. PyTorch provides the reference implementations.
+os.environ.setdefault("USE_HUB_KERNELS", "0")
+
 logger = logging.getLogger("qwen21-gpu-worker")
 
 MODEL_ID = os.getenv("QWEN_MODEL_ID", "Qwen/Qwen-Image-2.1-Turbo").strip()
 MODEL_PRECISION = "int8_bitsandbytes"
-WORKER_VERSION = os.getenv("ARANGTIK_WORKER_VERSION", "4.2.1-qwen21-int8").strip()
+WORKER_VERSION = os.getenv("ARANGTIK_WORKER_VERSION", "4.2.2-qwen21-int8").strip()
 API_KEY = os.getenv("QWEN_API_KEY", "").strip()
 PRELOAD_MODEL = os.getenv("PRELOAD_MODEL", "false").strip().lower() in ("1", "true", "yes")
 AUTO_WARMUP_QWEN = os.getenv("AUTO_WARMUP_QWEN", "true").strip().lower() in ("1", "true", "yes")
@@ -148,13 +151,14 @@ def load_qwen21_pipeline():
         model_source, has_local = resolve_model_source(MODEL_ID, "model_index.json", "QWEN_LOCAL_MODEL_DIR")
         total_vram_gb = torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
         logger.info(
-            "Loading %s from '%s' (cached=%s, precision=%s, other layers=%s, VRAM=%.1f GiB)...",
+            "Loading %s from '%s' (cached=%s, precision=%s, other layers=%s, VRAM=%.1f GiB, USE_HUB_KERNELS=%s)...",
             MODEL_ID,
             model_source,
             has_local,
             MODEL_PRECISION,
             dtype,
             total_vram_gb,
+            os.environ["USE_HUB_KERNELS"],
         )
         t0 = time.perf_counter()
 

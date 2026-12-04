@@ -77,6 +77,12 @@ Build the updated worker on a test endpoint. Keep the current RunPod **Model** f
 
 Submit the same reference, prompt, seed, steps, guidance, and output dimensions to both worker builds. Check the garment details at full size alongside inference time, CUDA OOM retry status, and peak CUDA memory. The INT8 worker reports `int8_bitsandbytes` as its precision and logs PyTorch peak allocated and reserved GiB for each inference, including any retry. If the previous BF16 build only has an OOM snapshot, treat it as an OOM measurement rather than a successful-run peak.
 
+## Checking cold-start and generation time
+
+Optional Hub kernels default to off in this worker to skip repeated probes when the GPU uses PyTorch's reference implementations. Set `USE_HUB_KERNELS=1` on a test endpoint if compatible kernels are available and compare both startup and inference times.
+
+Run the same 2K request twice on the same worker to compare a cold request with a warm one. The garment UI's **Time** tooltip shows RunPod queue and execution times. If the next request usually arrives just after the worker scales down, a longer idle timeout can reuse that worker. An active worker avoids scale-to-zero cold starts and incurs running charges during idle periods.
+
 ## Testing model CPU offload for 2K CUDA out-of-memory errors
 
 Set `QWEN_FORCE_CPU_OFFLOAD=true` in the **GPU worker's** environment and restart the worker on a test deployment. This moves components between host RAM and GPU as needed. Offloading may increase generation time and host RAM usage.

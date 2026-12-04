@@ -58,10 +58,13 @@ class TestProviderAgnosticQwenClient(unittest.TestCase):
         mock_resp.json.return_value = {
             "id": "rp-job-1",
             "status": "COMPLETED",
+            "delayTime": 0,
+            "executionTime": 7650,
             "output": {
                 "image_base64": out_b64,
                 "metadata": {
                     "model": "Qwen/Qwen-Image-2.1-Turbo",
+                    "precision": "int8_bitsandbytes",
                     "gpu_name": "NVIDIA RTX A6000",
                     "vram_total_gb": 48.0,
                     "inference_time_sec": "7.65",
@@ -86,6 +89,9 @@ class TestProviderAgnosticQwenClient(unittest.TestCase):
         self.assertEqual(img.mode, "RGB")
         self.assertEqual(meta["execution_mode"], "runpod_serverless")
         self.assertEqual(meta["gpu_name"], "NVIDIA RTX A6000")
+        self.assertEqual(meta["precision"], "int8_bitsandbytes")
+        self.assertEqual(meta["runpod_queue_time_ms"], 0)
+        self.assertEqual(meta["runpod_execution_time_ms"], 7650)
 
         sent_input = mock_client.__enter__.return_value.post.call_args.kwargs["json"]["input"]
         self.assertNotIn("transparent", sent_input)
@@ -130,6 +136,8 @@ class TestProviderAgnosticQwenClient(unittest.TestCase):
         status_resp.json.return_value = {
             "id": "rp-cold-77",
             "status": "COMPLETED",
+            "delayTime": 92492,
+            "executionTime": 86089,
             "output": {"image_base64": out_b64, "metadata": {"gpu_name": "NVIDIA A40"}},
         }
 
@@ -153,6 +161,9 @@ class TestProviderAgnosticQwenClient(unittest.TestCase):
         self.assertTrue(called_url.endswith("/status/rp-cold-77"))
         self.assertEqual(img.mode, "RGB")
         self.assertEqual(meta["gpu_name"], "NVIDIA A40")
+        self.assertEqual(meta["runpod_job_id"], "rp-cold-77")
+        self.assertEqual(meta["runpod_queue_time_ms"], 92492)
+        self.assertEqual(meta["runpod_execution_time_ms"], 86089)
 
     def test_multi_http_round_robin_failover(self):
         from app.core.ai_generation import qwen_client

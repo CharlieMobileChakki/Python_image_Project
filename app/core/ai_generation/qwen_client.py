@@ -252,6 +252,17 @@ def _cancel_runpod_job(client: httpx.Client, base_url: str, job_id: str, headers
         pass
 
 
+def _runpod_job_output(state: dict[str, Any]) -> dict[str, Any]:
+    output = state.get("output") or {}
+    if isinstance(output, dict):
+        if output.get("error"):
+            raise RuntimeError(f"RunPod worker error: {output['error']}")
+        output["runpod_job_id"] = state.get("id")
+        output["runpod_queue_time_ms"] = state.get("delayTime")
+        output["runpod_execution_time_ms"] = state.get("executionTime")
+    return output
+
+
 def _call_runpod_endpoint(
     base_url: str,
     input_payload: dict[str, Any],
@@ -288,10 +299,7 @@ def _call_runpod_endpoint(
 
         data = submit_resp.json()
         if str(data.get("status") or "").upper() == "COMPLETED" and "output" in data:
-            output = data.get("output") or {}
-            if isinstance(output, dict) and output.get("error"):
-                raise RuntimeError(f"RunPod worker error: {output['error']}")
-            return output
+            return _runpod_job_output(data)
 
         job_id = str(data["id"])
         logger.info("RunPod job %s queued; polling status...", job_id)
@@ -333,12 +341,8 @@ def _call_runpod_endpoint(
             status = str(state.get("status") or "").upper()
             if status == "COMPLETED":
                 logger.info("RunPod job %s completed in %.2fs.", job_id, time.perf_counter() - t_start)
-                output = state.get("output") or {}
-                if isinstance(output, dict):
-                    output["runpod_job_id"] = job_id
-                    if output.get("error"):
-                        raise RuntimeError(f"RunPod worker error: {output['error']}")
-                return output
+                state.setdefault("id", job_id)
+                return _runpod_job_output(state)
             if status in ("FAILED", "CANCELLED", "TIMED_OUT"):
                 raise RuntimeError(f"RunPod job {job_id} {status}: {state.get('error') or state}")
 
@@ -387,6 +391,7 @@ def _call_http_worker_generate(
                     gpu_time = gen_resp.headers.get("X-Inference-Time-Sec", str(round(time.perf_counter() - t_start, 2)))
                     meta = {
                         "model": gen_resp.headers.get("X-Model-Name", "Qwen/Qwen-Image-2.1-Turbo"),
+                        "precision": gen_resp.headers.get("X-Model-Precision"),
                         "gpu_name": gen_resp.headers.get("X-GPU-Name", "NVIDIA GPU"),
                         "vram_gb": gen_resp.headers.get("X-VRAM-GB", ""),
                         "inference_time_sec": str(gpu_time),
@@ -473,6 +478,7 @@ def _call_http_worker_generate(
     generated_img = Image.open(io.BytesIO(result_resp.content)).convert("RGB")
     metadata = {
         "model": result_resp.headers.get("X-Model-Name", "Qwen/Qwen-Image-2.1-Turbo"),
+        "precision": result_resp.headers.get("X-Model-Precision"),
         "inference_time_sec": result_resp.headers.get("X-Inference-Time-Sec", "0"),
         "gpu_name": result_resp.headers.get("X-GPU-Name", "NVIDIA GPU"),
         "vram_gb": result_resp.headers.get("X-VRAM-GB", "48.0"),
@@ -568,6 +574,7 @@ def generate_garment_via_gpu(
                     raise RuntimeError("RunPod worker must be redeployed to preserve primary reference detail.")
                 meta = {
                     "model": raw_meta.get("model", "Qwen/Qwen-Image-2.1-Turbo"),
+                    "precision": raw_meta.get("precision"),
                     "worker_version": raw_meta.get("worker_version", "remote_container_pre_telemetry"),
                     "pipeline_class": raw_meta.get("pipeline_class", "unreported_by_remote_worker"),
                     "conditioning_supported": raw_meta.get("conditioning_supported"),
@@ -578,6 +585,8 @@ def generate_garment_via_gpu(
                     "inference_time_sec": str(raw_meta.get("inference_time_sec", "0")),
                     "seed": str(raw_meta.get("seed", seed or "")),
                     "execution_mode": "runpod_serverless",
+                    "runpod_queue_time_ms": output.get("runpod_queue_time_ms"),
+                    "runpod_execution_time_ms": output.get("runpod_execution_time_ms"),
                     "job_id": output.get("runpod_job_id") or raw_meta.get("job_id") or "gpu_runpod",
                     "runpod_job_id": output.get("runpod_job_id") or raw_meta.get("job_id"),
                 }

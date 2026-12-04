@@ -1239,9 +1239,16 @@
 
       const elapsedSec = ((result.execution_time_ms || (result.processing_time_sec ? result.processing_time_sec * 1000 : 0)) / 1000).toFixed(1);
       const diag = result.diagnostics || {};
+      const runpodTimes = [
+        ['RunPod queue', activeGarment.runpod_queue_time_ms],
+        ['RunPod execution', activeGarment.runpod_execution_time_ms],
+      ].filter(([, milliseconds]) => Number.isFinite(milliseconds))
+        .map(([label, milliseconds]) => `${label}: ${(milliseconds / 1000).toFixed(2)}s`);
       const timeDetails = [
         diag.prompt_time_ms ? `Vision: ${(diag.prompt_time_ms / 1000).toFixed(2)}s` : '',
-        diag.gpu_generation_time_ms ? `GPU: ${(diag.gpu_generation_time_ms / 1000).toFixed(2)}s` : '',
+        ...(runpodTimes.length ? runpodTimes : [
+          diag.gpu_generation_time_ms ? `GPU request: ${(diag.gpu_generation_time_ms / 1000).toFixed(2)}s` : '',
+        ]),
         diag.postprocess_time_ms ? `Post: ${(diag.postprocess_time_ms / 1000).toFixed(2)}s` : '',
       ].filter(Boolean).join(' | ');
       const timeTitle = timeDetails ? `title="${timeDetails}"` : '';
@@ -1328,7 +1335,7 @@
         ${deltaBadge}
         ${qualityScore}
         <div class="telemetry-badge">Canvas: <strong>${activeGarment.resolution || '2048×2048'} PNG</strong></div>
-        <div class="telemetry-badge">Engine: <strong>${activeGarment.engine || 'NVIDIA GPU Turbo (bfloat16)'}</strong></div>
+        <div class="telemetry-badge">Engine: <strong>${escapeHtml(activeGarment.engine || 'NVIDIA GPU Turbo')}</strong></div>
         <div class="telemetry-badge" ${timeTitle}>Time: <strong>${elapsedSec}s</strong></div>
       `;
 

@@ -498,6 +498,10 @@ def _process_single_planned_garment(
     val_conf = val_res.get("mask_quality", None if is_complete_outfit else 0.98)
     b64_data = image_to_base64_data_uri(final_output) if include_base64 else None
     tax_node = resolve_fashion_taxonomy(cat_key, label=cat_label, description=qwen_prompt)
+    engine_name = f"{gpu_meta.get('gpu_name', 'NVIDIA GPU')} Turbo"
+    precision = gpu_meta.get("precision")
+    if precision:
+        engine_name += f" ({'INT8' if precision == 'int8_bitsandbytes' else precision})"
 
     item_payload = {
         "garment_id": g_id,
@@ -517,8 +521,10 @@ def _process_single_planned_garment(
         "is_fused": False,
         "repaired": True,
         "repair_method": f"chatgpt_vision + {gpu_meta.get('model', 'qwen_gpu')}",
-        "engine": f"{gpu_meta.get('gpu_name', 'NVIDIA GPU')} Turbo (bfloat16)",
+        "engine": engine_name,
         "gpu_name": gpu_meta.get("gpu_name", "NVIDIA GPU"),
+        "runpod_queue_time_ms": gpu_meta.get("runpod_queue_time_ms"),
+        "runpod_execution_time_ms": gpu_meta.get("runpod_execution_time_ms"),
         "gpu_job_id": gpu_meta.get("job_id") or gpu_meta.get("runpod_job_id") or "gpu_direct",
         "runpod_job_id": gpu_meta.get("runpod_job_id") or gpu_meta.get("job_id"),
         "resolution": f"{final_output.width}x{final_output.height}",
