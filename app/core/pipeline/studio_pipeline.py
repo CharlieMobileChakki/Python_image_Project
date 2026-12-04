@@ -26,7 +26,7 @@ from app.core.image_processing import (
     load_image_bytes,
     validate_product_output,
 )
-from app.core.pipeline.pipeline_config import CLOTH_CANVAS_SIZE, CLOTH_RESOLUTION, OUTPUT_DIR
+from app.core.pipeline.pipeline_config import CLOTH_CANVAS_SIZE, CLOTH_GENERATION_SIZE, CLOTH_RESOLUTION, OUTPUT_DIR
 from app.core.image_processing.smart_router import (
     ProcessingRoute,
     classify_image_processing_route,
@@ -447,8 +447,8 @@ def _process_single_planned_garment(
         negative_prompt=negative_prompt_val,
         steps=gpu_steps,
         guidance_scale=gpu_guidance,
-        width=1024 if is_jewelry else CLOTH_CANVAS_SIZE[0],
-        height=1024 if is_jewelry else CLOTH_CANVAS_SIZE[1],
+        width=1024 if is_jewelry else CLOTH_GENERATION_SIZE[0],
+        height=1024 if is_jewelry else CLOTH_GENERATION_SIZE[1],
     )
     if not is_jewelry:
         generation_options["preserve_reference"] = True
@@ -476,7 +476,7 @@ def _process_single_planned_garment(
         stand = _JEWELRY_STAND_MAP.get(cat_key, "beige_velvet_brass_neck_bust")
         val_res = validate_product_output(item_ref_image, final_output, expected_count=expected_cnt, plan=plan)
     else:
-        final_output = require_native_cloth_canvas(generated_raw)
+        final_output = prepare_cloth_canvas(generated_raw)
         out_filename = f"{job_id}_{g_id}.png"
         OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
         final_output.save(OUTPUT_DIR / out_filename, format="PNG", compress_level=1)
@@ -546,6 +546,7 @@ def _process_single_planned_garment(
         "trace": {
             "box_2d": plan.get("box_2d"),
             "crop_dimensions": list(item_ref_image.size),
+            "generation_dimensions": list(generated_raw.size),
             "crop_applied": bool(plan.get("box_2d")),
             "collar_style": plan.get("collar_style"),
             "closure_state": plan.get("closure_state"),
@@ -581,10 +582,11 @@ def _process_single_planned_garment(
     return item_payload, gpu_ms, postprocess_ms
 
 
-def require_native_cloth_canvas(image: Image.Image) -> Image.Image:
-    if image.size != CLOTH_CANVAS_SIZE:
-        raise RuntimeError(f"Qwen did not return a native {CLOTH_RESOLUTION} cloth image. Check the GPU worker deployment.")
-    return image.convert("RGB")
+def prepare_cloth_canvas(image: Image.Image) -> Image.Image:
+    if image.size != CLOTH_GENERATION_SIZE:
+        width, height = CLOTH_GENERATION_SIZE
+        raise RuntimeError(f"Qwen did not return the requested {width}x{height} cloth image. Check the GPU worker deployment.")
+    return image.convert("RGB").resize(CLOTH_CANVAS_SIZE, Image.Resampling.LANCZOS)
 
 
 def execute_studio_generation(
@@ -597,7 +599,7 @@ def execute_studio_generation(
     item_count_override: int | None = None,
     route_label: str | None = None,
 ) -> dict[str, Any]:
-    """Execute Direct Studio Generation: ChatGPT Vision -> Remote GPU Qwen 2.1 -> 2048x2048 RGB PNG."""
+    """Generate apparel at 1024x1024 and export a 2048x2048 RGB PNG."""
     if t_start is None:
         t_start = time.perf_counter()
 

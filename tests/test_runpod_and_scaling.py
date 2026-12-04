@@ -552,8 +552,8 @@ class TestGpuWorkerAndStudioPipeline(unittest.TestCase):
             "box_2d": None,
             "item_count": 1,
         }]
-        fake_generated = Image.new("RGB", (2048, 2048), (255, 255, 255))
-        fake_generated.putpixel((1025, 1025), (17, 42, 71))
+        fake_generated = Image.new("RGB", (1024, 1024), (255, 255, 255))
+        fake_generated.paste((17, 42, 71), (500, 500, 524, 524))
 
         with patch.object(studio_pipeline, "analyze_garment_and_build_prompts", return_value=fake_plan), patch.object(
             studio_pipeline,
@@ -569,11 +569,12 @@ class TestGpuWorkerAndStudioPipeline(unittest.TestCase):
         self.assertEqual(res["total_garments"], 1)
         self.assertEqual(res["mode"], "studio_generation")
         self.assertNotIn("background_removal_status", res["garments"][0])
-        self.assertEqual(mock_gpu.call_args.kwargs["width"], 2048)
-        self.assertEqual(mock_gpu.call_args.kwargs["height"], 2048)
+        self.assertEqual(mock_gpu.call_args.kwargs["width"], 1024)
+        self.assertEqual(mock_gpu.call_args.kwargs["height"], 1024)
         self.assertTrue(mock_gpu.call_args.kwargs["preserve_reference"])
         self.assertTrue(mock_gpu.call_args.kwargs["vae_tiling"])
         self.assertEqual(res["garments"][0]["resolution"], "2048x2048")
+        self.assertEqual(res["garments"][0]["trace"]["generation_dimensions"], [1024, 1024])
 
         out_path = studio_pipeline.OUTPUT_DIR / res["garments"][0]["image"]
         try:

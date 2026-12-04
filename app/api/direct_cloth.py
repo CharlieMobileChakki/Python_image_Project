@@ -21,7 +21,7 @@ from app.core.image_processing.smart_router import (
     classify_image_processing_route,
     process_isolated_catalogue_route,
 )
-from app.core.pipeline.pipeline_config import CLOTH_CANVAS_SIZE, CLOTH_RESOLUTION
+from app.core.pipeline.pipeline_config import CLOTH_CANVAS_SIZE, CLOTH_GENERATION_SIZE, CLOTH_RESOLUTION
 
 logger = logging.getLogger(__name__)
 reconstruction_router = APIRouter(tags=["Qwen Studio Generation"])
@@ -56,7 +56,7 @@ def _run_qwen_pipeline_sync(
     guidance_scale: float,
     seed: Optional[int],
 ) -> tuple[bytes, dict]:
-    """Execute ChatGPT Vision -> Remote GPU Qwen -> Direct 2048x2048 White-BG PNG (Cloth/Garment only)."""
+    """Generate apparel with Qwen and export a 2048x2048 white-background PNG."""
     from app.core.image_processing.content_validation import validate_image_subject
 
     if is_jewelry_domain(target_garment):
@@ -87,7 +87,7 @@ def _run_qwen_pipeline_sync(
         return buf.getvalue(), meta
 
     from app.core.image_processing import validate_product_output
-    from app.core.pipeline.studio_pipeline import get_optimal_item_reference_crop, require_native_cloth_canvas
+    from app.core.pipeline.studio_pipeline import get_optimal_item_reference_crop, prepare_cloth_canvas
 
     plans = analyze_garment_and_build_prompts(
         image_rgb=original_pil,
@@ -109,13 +109,13 @@ def _run_qwen_pipeline_sync(
         steps=steps,
         guidance_scale=guidance_scale,
         seed=seed,
-        width=CLOTH_CANVAS_SIZE[0],
-        height=CLOTH_CANVAS_SIZE[1],
+        width=CLOTH_GENERATION_SIZE[0],
+        height=CLOTH_GENERATION_SIZE[1],
         preserve_reference=True,
         vae_tiling=True,
     )
 
-    direct_img = require_native_cloth_canvas(generated_raw)
+    direct_img = prepare_cloth_canvas(generated_raw)
 
     val_res = validate_product_output(ref_crop, direct_img, expected_count=1, plan=primary)
 
@@ -149,7 +149,7 @@ async def qwen_image_endpoint(
     guidance_scale: float = Form(1.0, description="Guidance scale."),
     seed: Optional[int] = Form(None, description="Optional random seed."),
 ):
-    """Generate a direct 2048x2048 studio white-background garment PNG from a photo."""
+    """Generate a 2048x2048 studio white-background garment PNG from a photo."""
     configured, info = is_gpu_worker_configured()
     if not configured:
         raise HTTPException(status_code=503, detail=info)
