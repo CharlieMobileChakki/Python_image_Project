@@ -71,6 +71,12 @@ curl -s http://127.0.0.1:8000/health
 - **Blackwell GPUs (`B200`, `RTX PRO 6000`, `RTX 5090`):** Use the default PyTorch 2.7.1 / CUDA 12.8 worker image. Rebuild and redeploy if the endpoint still uses the older CUDA 12.4 image. The RTX PRO 6000 requires a PyTorch build that supports `sm_120`. A worker with the older build can load model weights and still fail the CUDA fitness check with `no kernel image is available for execution on the device`.
 - **Pre-Blackwell hosts limited to CUDA 12.4:** Build with `--build-arg BASE_IMAGE=pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime`.
 
+## Testing model CPU offload for 2K CUDA out-of-memory errors
+
+Set `QWEN_FORCE_CPU_OFFLOAD=true` in the **GPU worker's** environment and restart the worker on a test deployment. This loads the same model at the worker's usual precision and moves components between host RAM and GPU as needed. Generation settings and output dimensions are independent of this switch. Offloading may increase generation time and host RAM usage.
+
+Compare the same reference, prompt, seed, and generation settings with and without offload. Check that the offloaded runs complete on the first attempt and compare garment details at full size before enabling it in production. Remove the variable or set it to `false` and restart to restore automatic placement.
+
 ## Troubleshooting a missing C compiler
 
 If a job fails with `Failed to find C compiler`, rebuild and redeploy the GPU worker from the updated `gpu_worker/Dockerfile`. The image installs GCC and the C development headers used by Triton during inference and sets `CC=/usr/bin/gcc`. After the new worker is active, submit a new generation job to verify inference.

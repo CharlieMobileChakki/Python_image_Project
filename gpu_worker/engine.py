@@ -35,6 +35,7 @@ WORKER_VERSION = os.getenv("ARANGTIK_WORKER_VERSION", "4.1.0-qwen21").strip()
 API_KEY = os.getenv("QWEN_API_KEY", "").strip()
 PRELOAD_MODEL = os.getenv("PRELOAD_MODEL", "false").strip().lower() in ("1", "true", "yes")
 AUTO_WARMUP_QWEN = os.getenv("AUTO_WARMUP_QWEN", "true").strip().lower() in ("1", "true", "yes")
+FORCE_CPU_OFFLOAD = os.getenv("QWEN_FORCE_CPU_OFFLOAD", "false").strip().lower() in ("1", "true", "yes")
 OUTPUT_WIDTH = int(os.getenv("QWEN_OUTPUT_WIDTH", "1024"))
 OUTPUT_HEIGHT = int(os.getenv("QWEN_OUTPUT_HEIGHT", "1024"))
 DETAIL_REFERENCE_EDGE = 1536
@@ -128,7 +129,7 @@ def is_pipeline_warming() -> bool:
 
 
 def load_qwen21_pipeline():
-    """Load official Qwen/Qwen-Image-2.1-Turbo in lossless bfloat16 directly into GPU VRAM."""
+    """Load Qwen for CUDA inference with optional model CPU offload."""
     global _pipeline
     if _pipeline is not None:
         return _pipeline
@@ -145,6 +146,7 @@ def load_qwen21_pipeline():
         dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
         model_source, has_local = resolve_model_source(MODEL_ID, "model_index.json", "QWEN_LOCAL_MODEL_DIR")
         total_vram_gb = torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
+        use_cpu_offload = FORCE_CPU_OFFLOAD or total_vram_gb <= 36
         logger.info(
             "Loading %s from '%s' (cached=%s, precision=%s, VRAM=%.1f GB)...",
             MODEL_ID,
@@ -159,7 +161,7 @@ def load_qwen21_pipeline():
         loaded_via_device_map = False
 
         # Prefer direct device_map="cuda" on >36 GB GPUs to stream weights straight into VRAM
-        if total_vram_gb > 36:
+        if not use_cpu_offload:
             try:
                 t_dm = time.perf_counter()
                 logger.info("Attempting direct CUDA stream load (device_map='cuda')...")
@@ -188,7 +190,16 @@ def load_qwen21_pipeline():
                 local_files_only=has_local,
             )
 
-        if total_vram_gb > 36 and not loaded_via_device_map:
+        if use_cpu_offload:
+            enable_cpu_offload = getattr(pipe, "enable_model_cpu_offload", None)
+            if callable(enable_cpu_offload):
+                enable_cpu_offload()
+                logger.info("Enabled model CPU offload (forced=%s, VRAM=%.1f GiB).", FORCE_CPU_OFFLOAD, total_vram_gb)
+            elif FORCE_CPU_OFFLOAD:
+                raise RuntimeError("QWEN_FORCE_CPU_OFFLOAD is enabled, but this pipeline does not support model CPU offload.")
+            else:
+                pipe.to("cuda")
+        elif not loaded_via_device_map:
             logger.info("High VRAM GPU detected (%.1f GB). Moving components to CUDA...", total_vram_gb)
             for comp_name, comp in pipe.components.items():
                 if isinstance(comp, torch.nn.Module):
@@ -201,12 +212,6 @@ def load_qwen21_pipeline():
                     gc.collect()
                     logger.info("Moved '%s' to CUDA in %.2fs.", comp_name, time.perf_counter() - tc)
             logger.info("Model 100%% resident in CUDA VRAM.")
-        elif total_vram_gb <= 36:
-            if hasattr(pipe, "enable_model_cpu_offload"):
-                pipe.enable_model_cpu_offload()
-                logger.info("Enabled model_cpu_offload (safe fallback for <=36GB VRAM GPUs).")
-            else:
-                pipe.to("cuda")
 
         # Tensor Core TF32 acceleration & cuDNN auto-tuner
         torch.backends.cuda.matmul.allow_tf32 = True
@@ -228,7 +233,7 @@ def load_qwen21_pipeline():
 
 
 def preload_models(background_qwen: bool = False) -> None:
-    """Preload Qwen-Image-2.1-Turbo into VRAM (blocking or background warmup)."""
+    """Preload the Qwen pipeline (blocking or background warmup)."""
     if not background_qwen:
         load_qwen21_pipeline()
         return
@@ -241,7 +246,7 @@ def preload_models(background_qwen: bool = False) -> None:
             try:
                 logger.info("Background Qwen warmup thread started...")
                 load_qwen21_pipeline()
-                logger.info("Background Qwen warmup complete - GPU pipeline resident.")
+                logger.info("Background Qwen warmup complete.")
             except Exception as exc:
                 logger.error("Background Qwen warmup failed (will retry on first request): %s", exc)
             finally:
