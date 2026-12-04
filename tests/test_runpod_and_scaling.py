@@ -203,6 +203,64 @@ class TestProviderAgnosticQwenClient(unittest.TestCase):
 
 
 class TestGpuWorkerAndStudioPipeline(unittest.TestCase):
+    def test_worker_loads_both_qwen_components_in_int8(self):
+        class DiffusersInt8:
+            def __init__(self, *, load_in_8bit):
+                self.load_in_8bit = load_in_8bit
+
+        class TransformersInt8(DiffusersInt8):
+            pass
+
+        pipe = MagicMock()
+        pipe.components = {
+            name: types.SimpleNamespace(is_loaded_in_8bit=True)
+            for name in ("transformer", "text_encoder")
+        }
+        loader = MagicMock(return_value=pipe)
+        torch_stub = MagicMock()
+        torch_stub.cuda.is_available.return_value = True
+        torch_stub.cuda.is_bf16_supported.return_value = True
+        torch_stub.cuda.get_device_properties.return_value.total_memory = 24 * 1024**3
+        with patch.dict(sys.modules, {"torch": torch_stub}):
+            from gpu_worker import engine
+
+        diffusers = types.SimpleNamespace(
+            QwenImage21Pipeline=types.SimpleNamespace(from_pretrained=loader),
+            PipelineQuantizationConfig=types.SimpleNamespace,
+            BitsAndBytesConfig=DiffusersInt8,
+        )
+        transformers = types.SimpleNamespace(BitsAndBytesConfig=TransformersInt8)
+
+        for force_offload in (False, True):
+            with self.subTest(force_offload=force_offload), patch.dict(
+                sys.modules, {"diffusers": diffusers, "transformers": transformers}
+            ), patch.multiple(engine, _pipeline=None, torch=torch_stub, FORCE_CPU_OFFLOAD=force_offload), patch.object(
+                engine, "resolve_model_source", return_value=("cached-model", True)
+            ):
+                loader.reset_mock()
+                pipe.reset_mock()
+                self.assertIs(engine.load_qwen21_pipeline(), pipe)
+                self.assertIs(engine.load_qwen21_pipeline(), pipe)
+                loader.assert_called_once()
+                self.assertEqual(loader.call_args.args, ("cached-model",))
+                kwargs = loader.call_args.kwargs
+                self.assertEqual(kwargs["device_map"], None if force_offload else "cuda")
+                self.assertIs(kwargs["dtype"], torch_stub.bfloat16)
+                quant_mapping = kwargs["quantization_config"].quant_mapping
+                self.assertIs(type(quant_mapping["transformer"]), DiffusersInt8)
+                self.assertIs(type(quant_mapping["text_encoder"]), TransformersInt8)
+                self.assertTrue(all(config.load_in_8bit for config in quant_mapping.values()))
+                self.assertEqual(pipe.enable_model_cpu_offload.call_count, int(force_offload))
+                pipe.to.assert_not_called()
+
+        pipe.components["text_encoder"].is_loaded_in_8bit = False
+        with patch.dict(sys.modules, {"diffusers": diffusers, "transformers": transformers}), patch.multiple(
+            engine, _pipeline=None, torch=torch_stub, FORCE_CPU_OFFLOAD=False
+        ):
+            with self.assertRaisesRegex(RuntimeError, "text_encoder did not load in INT8"):
+                engine.load_qwen21_pipeline()
+            self.assertFalse(engine.is_pipeline_loaded())
+
     def test_runpod_cached_model_snapshot_resolution(self):
         worker_dir = str(Path(__file__).resolve().parent.parent / "gpu_worker")
         if worker_dir not in sys.path:
@@ -246,6 +304,7 @@ class TestGpuWorkerAndStudioPipeline(unittest.TestCase):
 
             health_out = rp_handler.handler({"input": {"action": "health"}})
             self.assertEqual(health_out["status"], "ok")
+            self.assertEqual(health_out["precision"], "int8_bitsandbytes")
             self.assertEqual(health_out["output_size"], "1024x1024")
             self.assertNotIn("rmbg_loaded", health_out)
 
@@ -351,6 +410,9 @@ class TestGpuWorkerAndStudioPipeline(unittest.TestCase):
             is_available=lambda: True,
             mem_get_info=lambda _: (60 * gib, 96 * gib),
             empty_cache=MagicMock(side_effect=empty_cache),
+            reset_peak_memory_stats=MagicMock(),
+            max_memory_allocated=lambda _: 22 * gib,
+            max_memory_reserved=lambda _: 24 * gib,
         )
         fake_torch.Generator = MagicMock()
         fake_torch.inference_mode = nullcontext
@@ -362,7 +424,7 @@ class TestGpuWorkerAndStudioPipeline(unittest.TestCase):
                 engine, "load_qwen21_pipeline", return_value=pipe
             ), patch.object(engine, "get_gpu_info", return_value={"gpu_name": "test", "vram_total_gb": 96}):
                 reference = Image.new("RGB", (1536, 1536))
-                data, _, metadata = engine.run_inference_sync(
+                data, headers, metadata = engine.run_inference_sync(
                     reference, "Stage this jewelry set", width=2048, height=2048, preserve_reference=True
                 )
 
@@ -371,6 +433,11 @@ class TestGpuWorkerAndStudioPipeline(unittest.TestCase):
             (reference, 2048, 2048, 1536, False),
         ])
         self.assertEqual(fake_torch.cuda.empty_cache.call_count, 2)
+        fake_torch.cuda.reset_peak_memory_stats.assert_called_once_with(0)
+        self.assertEqual(metadata["peak_vram_allocated_gib"], 22.0)
+        self.assertEqual(metadata["peak_vram_reserved_gib"], 24.0)
+        self.assertTrue(metadata["cuda_oom_retry"])
+        self.assertEqual(headers["X-Model-Precision"], "int8_bitsandbytes")
         pipe.vae.enable_tiling.assert_called_once()
         pipe.vae.disable_tiling.assert_called_once()
         self.assertTrue(metadata["reference_detail_preserved"])

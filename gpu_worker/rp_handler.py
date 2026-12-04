@@ -22,6 +22,7 @@ import runpod
 
 from engine import (
     MODEL_ID,
+    MODEL_PRECISION,
     DETAIL_REFERENCE_EDGE,
     OUTPUT_HEIGHT,
     OUTPUT_WIDTH,
@@ -70,7 +71,7 @@ def handler(job: dict[str, Any]) -> dict[str, Any]:
             "worker_version": WORKER_VERSION,
             "pipeline_class": "QwenImage21Pipeline",
             "conditioning_supported": True,
-            "precision": "full_bfloat16",
+            "precision": MODEL_PRECISION,
             "model_loaded": is_pipeline_loaded(),
             "output_size": f"{OUTPUT_WIDTH}x{OUTPUT_HEIGHT}",
             **get_gpu_info(),

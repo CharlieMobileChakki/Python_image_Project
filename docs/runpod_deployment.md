@@ -7,7 +7,7 @@ This guide explains how to deploy `gpu_worker/` cleanly onto **RunPod Serverless
 
 ## 1. Architecture Overview
 
-- **`gpu_worker/engine.py`**: Single shared inference core (`Qwen/Qwen-Image-2.1-Turbo` full `bfloat16`, direct `2048×2048` RGB studio PNG for Cloth and Jewelry requests). Automatically detects weights cached by RunPod at `/runpod-volume/huggingface-cache/hub/...` or local HuggingFace cache.
+- **`gpu_worker/engine.py`**: Shared inference core for `Qwen/Qwen-Image-2.1-Turbo`. Diffusers uses bitsandbytes to quantize the denoiser and Qwen3-VL encoder when loading the official cached checkpoint. The VAE and other unquantized layers use the worker's usual BF16 or FP16 dtype. Cloth and jewelry can still use native `2048×2048` generation.
 - **`gpu_worker/rp_handler.py`**: RunPod Serverless Queue worker (`runpod.serverless.start`). Handles `generate` and `health` jobs safely without cold-start connection drops (also supports `WORKER_MODE=http` fallback to Uvicorn).
 - **`gpu_worker/server.py`**: FastAPI HTTP server (`/generate`, `/jobs`, `/health`) sharing `engine.py` for dedicated HTTP Pods/nodes.
 - **`app/core/ai_generation/qwen_client.py`**: Backend client that auto-detects **RunPod Serverless** (`https://api.runpod.ai/v2/<ENDPOINT_ID>`) vs **HTTP GPU Server(s)** purely from `.env` with zero code changes.
@@ -25,7 +25,7 @@ This guide explains how to deploy `gpu_worker/` cleanly onto **RunPod Serverless
    - **Endpoint Type:** **`Queue`**
    - **GPU Configuration:**
      - Select **`Previous generation -> 48 GB`** (`A6000 / A40`, `$1.22/hr`) and optionally **`Latest generation -> 48 GB`** (`L40S / 6000 Ada`) with `Worker priority: Cost`.
-     - **Do NOT select 32 GB / 24 GB GPUs** (`Qwen-Image-2.1-Turbo` in `bfloat16` requires `>32 GB` VRAM).
+     - Start the comparison on the same GPU type as your BF16 baseline. Test a smaller GPU after checking peak VRAM and first-attempt completion on representative jobs.
    - **Workers Scaling:**
      - **Active Workers (Min):** `0` *(no idle cost)*
      - **Max Workers:** `1` (or scale up to `5–10` when needed)
@@ -71,11 +71,17 @@ curl -s http://127.0.0.1:8000/health
 - **Blackwell GPUs (`B200`, `RTX PRO 6000`, `RTX 5090`):** Use the default PyTorch 2.7.1 / CUDA 12.8 worker image. Rebuild and redeploy if the endpoint still uses the older CUDA 12.4 image. The RTX PRO 6000 requires a PyTorch build that supports `sm_120`. A worker with the older build can load model weights and still fail the CUDA fitness check with `no kernel image is available for execution on the device`.
 - **Pre-Blackwell hosts limited to CUDA 12.4:** Build with `--build-arg BASE_IMAGE=pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime`.
 
+## Comparing INT8 with the previous BF16 build
+
+Build the updated worker on a test endpoint. Keep the current RunPod **Model** field pointing to the official Turbo weights. The worker quantizes them at load time, so it still uses the existing checkpoint cache and disk space. This build has no BF16-only loading path.
+
+Submit the same reference, prompt, seed, steps, guidance, and output dimensions to both worker builds. Check the garment details at full size alongside inference time, CUDA OOM retry status, and peak CUDA memory. The INT8 worker reports `int8_bitsandbytes` as its precision and logs PyTorch peak allocated and reserved GiB for each inference, including any retry. If the previous BF16 build only has an OOM snapshot, treat it as an OOM measurement rather than a successful-run peak.
+
 ## Testing model CPU offload for 2K CUDA out-of-memory errors
 
-Set `QWEN_FORCE_CPU_OFFLOAD=true` in the **GPU worker's** environment and restart the worker on a test deployment. This loads the same model at the worker's usual precision and moves components between host RAM and GPU as needed. Generation settings and output dimensions are independent of this switch. Offloading may increase generation time and host RAM usage.
+Set `QWEN_FORCE_CPU_OFFLOAD=true` in the **GPU worker's** environment and restart the worker on a test deployment. This moves components between host RAM and GPU as needed. Offloading may increase generation time and host RAM usage.
 
-Compare the same reference, prompt, seed, and generation settings with and without offload. Check that the offloaded runs complete on the first attempt and compare garment details at full size before enabling it in production. Remove the variable or set it to `false` and restart to restore automatic placement.
+Compare the same reference, prompt, seed, and generation settings with and without offload. Check that the offloaded runs complete on the first attempt and compare garment details at full size before enabling it in production. Remove the variable or set it to `false` and restart to load the INT8 pipeline directly on CUDA.
 
 ## Troubleshooting a missing C compiler
 

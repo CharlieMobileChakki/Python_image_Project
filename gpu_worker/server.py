@@ -29,6 +29,7 @@ from starlette.concurrency import run_in_threadpool
 from engine import (
     API_KEY,
     MODEL_ID,
+    MODEL_PRECISION,
     DETAIL_REFERENCE_EDGE,
     OUTPUT_HEIGHT,
     OUTPUT_WIDTH,
@@ -148,7 +149,7 @@ def health(x_api_key: Optional[str] = Header(default=None)):
     return {
         "status": "ok",
         "model_id": MODEL_ID,
-        "precision": "full_bfloat16",
+        "precision": MODEL_PRECISION,
         "model_loaded": is_pipeline_loaded(),
         "model_warming": is_pipeline_warming(),
         "workers_total": int(os.getenv("GPU_WORKERS_TOTAL", "1")),

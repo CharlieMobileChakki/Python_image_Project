@@ -31,7 +31,8 @@ load_dotenv()
 logger = logging.getLogger("qwen21-gpu-worker")
 
 MODEL_ID = os.getenv("QWEN_MODEL_ID", "Qwen/Qwen-Image-2.1-Turbo").strip()
-WORKER_VERSION = os.getenv("ARANGTIK_WORKER_VERSION", "4.1.0-qwen21").strip()
+MODEL_PRECISION = "int8_bitsandbytes"
+WORKER_VERSION = os.getenv("ARANGTIK_WORKER_VERSION", "4.2.0-qwen21-int8").strip()
 API_KEY = os.getenv("QWEN_API_KEY", "").strip()
 PRELOAD_MODEL = os.getenv("PRELOAD_MODEL", "false").strip().lower() in ("1", "true", "yes")
 AUTO_WARMUP_QWEN = os.getenv("AUTO_WARMUP_QWEN", "true").strip().lower() in ("1", "true", "yes")
@@ -97,14 +98,6 @@ def has_local_qwen_cache() -> bool:
     return has_local
 
 
-def _from_pretrained_compat(loader_cls: Any, source: str, dtype: torch.dtype, **kwargs: Any) -> Any:
-    """Call `.from_pretrained()` handling both `dtype` and legacy `torch_dtype` kwargs."""
-    try:
-        return loader_cls.from_pretrained(source, dtype=dtype, **kwargs)
-    except TypeError:
-        return loader_cls.from_pretrained(source, torch_dtype=dtype, **kwargs)
-
-
 def get_gpu_info() -> dict[str, Any]:
     """Return CUDA device telemetry (name, total VRAM, allocated VRAM)."""
     if not torch.cuda.is_available():
@@ -129,7 +122,7 @@ def is_pipeline_warming() -> bool:
 
 
 def load_qwen21_pipeline():
-    """Load Qwen for CUDA inference with optional model CPU offload."""
+    """Load the Turbo transformer and Qwen3-VL encoder in INT8."""
     global _pipeline
     if _pipeline is not None:
         return _pipeline
@@ -141,77 +134,45 @@ def load_qwen21_pipeline():
         if not torch.cuda.is_available():
             raise RuntimeError("CUDA GPU not detected on this server.")
 
-        from diffusers import QwenImage21Pipeline
+        from diffusers import BitsAndBytesConfig as DiffusersBitsAndBytesConfig
+        from diffusers import PipelineQuantizationConfig, QwenImage21Pipeline
+        from transformers import BitsAndBytesConfig as TransformersBitsAndBytesConfig
 
         dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+        quantization = PipelineQuantizationConfig(
+            quant_mapping={
+                "transformer": DiffusersBitsAndBytesConfig(load_in_8bit=True),
+                "text_encoder": TransformersBitsAndBytesConfig(load_in_8bit=True),
+            }
+        )
         model_source, has_local = resolve_model_source(MODEL_ID, "model_index.json", "QWEN_LOCAL_MODEL_DIR")
         total_vram_gb = torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
-        use_cpu_offload = FORCE_CPU_OFFLOAD or total_vram_gb <= 36
         logger.info(
-            "Loading %s from '%s' (cached=%s, precision=%s, VRAM=%.1f GB)...",
+            "Loading %s from '%s' (cached=%s, precision=%s, other layers=%s, VRAM=%.1f GiB)...",
             MODEL_ID,
             model_source,
             has_local,
+            MODEL_PRECISION,
             dtype,
             total_vram_gb,
         )
         t0 = time.perf_counter()
 
-        pipe = None
-        loaded_via_device_map = False
+        pipe = QwenImage21Pipeline.from_pretrained(
+            model_source,
+            dtype=dtype,
+            quantization_config=quantization,
+            device_map=None if FORCE_CPU_OFFLOAD else "cuda",
+            low_cpu_mem_usage=True,
+            local_files_only=has_local,
+        )
+        for component_name in ("transformer", "text_encoder"):
+            if not getattr(pipe.components[component_name], "is_loaded_in_8bit", False):
+                raise RuntimeError(f"Qwen {component_name} did not load in INT8.")
 
-        # Prefer direct device_map="cuda" on >36 GB GPUs to stream weights straight into VRAM
-        if not use_cpu_offload:
-            try:
-                t_dm = time.perf_counter()
-                logger.info("Attempting direct CUDA stream load (device_map='cuda')...")
-                pipe = _from_pretrained_compat(
-                    QwenImage21Pipeline,
-                    model_source,
-                    dtype=dtype,
-                    device_map="cuda",
-                    low_cpu_mem_usage=True,
-                    local_files_only=has_local,
-                )
-                loaded_via_device_map = True
-                logger.info("Direct CUDA stream load succeeded in %.2fs.", time.perf_counter() - t_dm)
-            except Exception as dm_exc:
-                logger.warning("Direct device_map='cuda' unsupported (%s); falling back to staged component load.", dm_exc)
-                pipe = None
-                gc.collect()
-                torch.cuda.empty_cache()
-
-        if pipe is None:
-            pipe = _from_pretrained_compat(
-                QwenImage21Pipeline,
-                model_source,
-                dtype=dtype,
-                low_cpu_mem_usage=True,
-                local_files_only=has_local,
-            )
-
-        if use_cpu_offload:
-            enable_cpu_offload = getattr(pipe, "enable_model_cpu_offload", None)
-            if callable(enable_cpu_offload):
-                enable_cpu_offload()
-                logger.info("Enabled model CPU offload (forced=%s, VRAM=%.1f GiB).", FORCE_CPU_OFFLOAD, total_vram_gb)
-            elif FORCE_CPU_OFFLOAD:
-                raise RuntimeError("QWEN_FORCE_CPU_OFFLOAD is enabled, but this pipeline does not support model CPU offload.")
-            else:
-                pipe.to("cuda")
-        elif not loaded_via_device_map:
-            logger.info("High VRAM GPU detected (%.1f GB). Moving components to CUDA...", total_vram_gb)
-            for comp_name, comp in pipe.components.items():
-                if isinstance(comp, torch.nn.Module):
-                    tc = time.perf_counter()
-                    for p in (*comp.parameters(), *comp.buffers()):
-                        if p.device.type == "cpu" and not p.is_contiguous():
-                            p.data = p.data.contiguous()
-                    comp.to("cuda")
-                    torch.cuda.synchronize()
-                    gc.collect()
-                    logger.info("Moved '%s' to CUDA in %.2fs.", comp_name, time.perf_counter() - tc)
-            logger.info("Model 100%% resident in CUDA VRAM.")
+        if FORCE_CPU_OFFLOAD:
+            pipe.enable_model_cpu_offload()
+            logger.info("Enabled model CPU offload (forced=True, VRAM=%.1f GiB).", total_vram_gb)
 
         # Tensor Core TF32 acceleration & cuDNN auto-tuner
         torch.backends.cuda.matmul.allow_tf32 = True
@@ -369,6 +330,8 @@ def run_inference_sync(
     if preserve_reference and ("image" not in call_params or "output_resolution" not in call_params):
         raise RuntimeError("The installed Qwen pipeline does not support detailed image conditioning.")
 
+    peak_vram_allocated_gib = None
+    peak_vram_reserved_gib = None
     with _pipe_lock, torch.inference_mode():
         cuda_available = torch.cuda.is_available()
         if cuda_available:
@@ -378,6 +341,7 @@ def run_inference_sync(
             if is_multi or free_vram < total_vram * 0.15:
                 gc.collect()
                 torch.cuda.empty_cache()
+            torch.cuda.reset_peak_memory_stats(0)
 
         if is_multi:
             _set_low_vram_mode(pipe, enabled=True, slice_attention=False)
@@ -442,6 +406,16 @@ def run_inference_sync(
             del result
             logger.info("Qwen pipe execution finished in %.2fs", time.perf_counter() - t_pipe)
         finally:
+            if cuda_available:
+                peak_vram_allocated_gib = round(torch.cuda.max_memory_allocated(0) / (1024 ** 3), 2)
+                peak_vram_reserved_gib = round(torch.cuda.max_memory_reserved(0) / (1024 ** 3), 2)
+                logger.info(
+                    "CUDA memory for %s inference: peak allocated=%.2f GiB, peak reserved=%.2f GiB, OOM retry=%s.",
+                    MODEL_PRECISION,
+                    peak_vram_allocated_gib,
+                    peak_vram_reserved_gib,
+                    retry_after_oom,
+                )
             if is_multi or retry_after_oom:
                 _set_low_vram_mode(pipe, enabled=False, slice_attention=False)
             if (is_multi or retry_after_oom) and cuda_available:
@@ -459,17 +433,20 @@ def run_inference_sync(
 
     headers = {
         "X-Model-Name": MODEL_ID,
+        "X-Model-Precision": MODEL_PRECISION,
         "X-Worker-Version": WORKER_VERSION,
         "X-Pipeline-Class": type(pipe).__name__,
         "X-Conditioning-Applied": str("image" in pipe_kwargs and pipe_image is not None).lower(),
         "X-Reference-Detail-Preserved": str(preserve_reference).lower(),
         "X-GPU-Name": str(gpu_info["gpu_name"]),
         "X-VRAM-GB": str(gpu_info["vram_total_gb"]),
+        "X-CUDA-OOM-Retry": str(retry_after_oom).lower(),
         "X-Inference-Time-Sec": str(elapsed),
         "X-Seed": str(used_seed),
     }
     metadata = {
         "model": MODEL_ID,
+        "precision": MODEL_PRECISION,
         "worker_version": WORKER_VERSION,
         "pipeline_class": type(pipe).__name__,
         "conditioning_supported": "image" in call_params,
@@ -478,7 +455,13 @@ def run_inference_sync(
         "conditioning_mode": "image_and_prompt" if ("image" in call_params) else "text_to_image_only",
         "gpu_name": gpu_info["gpu_name"],
         "vram_total_gb": gpu_info["vram_total_gb"],
+        "peak_vram_allocated_gib": peak_vram_allocated_gib,
+        "peak_vram_reserved_gib": peak_vram_reserved_gib,
+        "cuda_oom_retry": retry_after_oom,
         "inference_time_sec": str(elapsed),
         "seed": str(used_seed),
     }
+    if peak_vram_allocated_gib is not None:
+        headers["X-Peak-VRAM-Allocated-GiB"] = str(peak_vram_allocated_gib)
+        headers["X-Peak-VRAM-Reserved-GiB"] = str(peak_vram_reserved_gib)
     return buf.getvalue(), headers, metadata
