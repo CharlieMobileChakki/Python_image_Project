@@ -36,7 +36,7 @@ custom-prompt and direct catalogue requests, and requires OPENAI_API_KEY.
 - `GET /api/outputs/{filename}` — Retrieve generated studio PNG
 - `GET /health` — Backend and remote GPU cluster health telemetry
 
-Cloth Studio requests 1024×1024 from Qwen with a lossless reference and resamples the result to a 2048×2048 PNG. Photos already isolated on a catalog background keep the direct processing path and are fitted onto the same canvas. The older `QWEN_APPAREL_SIZE` setting no longer controls these endpoints.
+Cloth Studio requests native 2048×2048 when the garment analysis identifies embroidery. Other generated garments render at 1024×1024 and are resampled to a 2048×2048 PNG. Both use a lossless reference. Photos already isolated on a catalog background keep the direct processing path and are fitted onto the same canvas. The older `QWEN_APPAREL_SIZE` setting no longer controls these endpoints.
 
 Try-On pairs the uploaded garments first. A selected look missing a top or bottom gets a plain black base layer in that slot. A complete dress or salwar suit already covers both slots. Generated base layers appear in `garment_details` with `is_complementary: true` and `index: null`.
 

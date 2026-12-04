@@ -218,6 +218,37 @@ class TestProviderAgnosticQwenClient(unittest.TestCase):
 
 
 class TestGpuWorkerAndStudioPipeline(unittest.TestCase):
+    def test_direct_cloth_route_uses_native_2k_for_embroidery_only(self):
+        from app.api import direct_cloth
+
+        source = Image.new("RGB", (256, 384), "navy")
+        route = types.SimpleNamespace(route=direct_cloth.ProcessingRoute.ROUTE_C_HUMAN_WORN)
+        plans = [
+            {"prompt": "Studio dress", "pattern_and_embroidery": {"has_embroidery": False}},
+            {"prompt": "Studio dress", "pattern_and_embroidery": {"has_embroidery": True}},
+        ]
+        with patch("app.core.image_processing.content_validation.validate_image_subject"), patch.object(
+            direct_cloth, "classify_image_processing_route", return_value=route
+        ), patch.object(
+            direct_cloth, "analyze_garment_and_build_prompts", side_effect=[[plan] for plan in plans]
+        ), patch(
+            "app.core.pipeline.studio_pipeline.get_optimal_item_reference_crop", return_value=source
+        ), patch(
+            "app.core.image_processing.validate_product_output", return_value={}
+        ), patch.object(
+            direct_cloth, "generate_garment_via_gpu",
+            side_effect=lambda **kwargs: (Image.new("RGB", (kwargs["width"], kwargs["height"]), "teal"), {}),
+        ) as generate:
+            for native_size in (1024, 2048):
+                with self.subTest(native_size=native_size):
+                    png, _ = direct_cloth._run_qwen_pipeline_sync(source, "dress", None, 8, 1.0, 42)
+                    self.assertEqual(generate.call_args.kwargs["width"], native_size)
+                    self.assertEqual(generate.call_args.kwargs["height"], native_size)
+                    self.assertIs(generate.call_args.kwargs["reference_image"], source)
+                    with Image.open(io.BytesIO(png)) as result:
+                        self.assertEqual(result.size, (2048, 2048))
+                        self.assertEqual(result.getpixel((1024, 1024)), (0, 128, 128))
+
     def test_worker_loads_both_qwen_components_in_int8(self):
         class DiffusersInt8:
             def __init__(self, *, load_in_8bit):

@@ -21,7 +21,7 @@ from app.core.image_processing.smart_router import (
     classify_image_processing_route,
     process_isolated_catalogue_route,
 )
-from app.core.pipeline.pipeline_config import CLOTH_CANVAS_SIZE, CLOTH_GENERATION_SIZE, CLOTH_RESOLUTION
+from app.core.pipeline.pipeline_config import CLOTH_CANVAS_SIZE, CLOTH_RESOLUTION
 
 logger = logging.getLogger(__name__)
 reconstruction_router = APIRouter(tags=["Qwen Studio Generation"])
@@ -87,7 +87,7 @@ def _run_qwen_pipeline_sync(
         return buf.getvalue(), meta
 
     from app.core.image_processing import validate_product_output
-    from app.core.pipeline.studio_pipeline import get_optimal_item_reference_crop, prepare_cloth_canvas
+    from app.core.pipeline.studio_pipeline import cloth_generation_size, get_optimal_item_reference_crop, prepare_cloth_canvas
 
     plans = analyze_garment_and_build_prompts(
         image_rgb=original_pil,
@@ -102,6 +102,7 @@ def _run_qwen_pipeline_sync(
         total_items=len(plans),
     )
 
+    generation_size = cloth_generation_size(primary)
     generated_raw, gpu_meta = generate_garment_via_gpu(
         reference_image=ref_crop,
         prompt=primary["prompt"],
@@ -109,13 +110,13 @@ def _run_qwen_pipeline_sync(
         steps=steps,
         guidance_scale=guidance_scale,
         seed=seed,
-        width=CLOTH_GENERATION_SIZE[0],
-        height=CLOTH_GENERATION_SIZE[1],
+        width=generation_size[0],
+        height=generation_size[1],
         preserve_reference=True,
         vae_tiling=True,
     )
 
-    direct_img = prepare_cloth_canvas(generated_raw)
+    direct_img = prepare_cloth_canvas(generated_raw, generation_size)
 
     val_res = validate_product_output(ref_crop, direct_img, expected_count=1, plan=primary)
 

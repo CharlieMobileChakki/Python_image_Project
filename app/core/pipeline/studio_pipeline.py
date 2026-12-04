@@ -442,13 +442,14 @@ def _process_single_planned_garment(
             "\n<image1> is the whole outfit. <image2> is a close reference of the same separate dupatta. "
             "Include its full drape visibly beside the other confirmed garments in this single image."
         )
+    generation_size = (1024, 1024) if is_jewelry else cloth_generation_size(plan)
     generation_options = dict(
         reference_image=reference_image,
         negative_prompt=negative_prompt_val,
         steps=gpu_steps,
         guidance_scale=gpu_guidance,
-        width=1024 if is_jewelry else CLOTH_GENERATION_SIZE[0],
-        height=1024 if is_jewelry else CLOTH_GENERATION_SIZE[1],
+        width=generation_size[0],
+        height=generation_size[1],
     )
     if not is_jewelry:
         generation_options["preserve_reference"] = True
@@ -476,7 +477,7 @@ def _process_single_planned_garment(
         stand = _JEWELRY_STAND_MAP.get(cat_key, "beige_velvet_brass_neck_bust")
         val_res = validate_product_output(item_ref_image, final_output, expected_count=expected_cnt, plan=plan)
     else:
-        final_output = prepare_cloth_canvas(generated_raw)
+        final_output = prepare_cloth_canvas(generated_raw, generation_size)
         out_filename = f"{job_id}_{g_id}.png"
         OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
         final_output.save(OUTPUT_DIR / out_filename, format="PNG", compress_level=1)
@@ -582,11 +583,22 @@ def _process_single_planned_garment(
     return item_payload, gpu_ms, postprocess_ms
 
 
-def prepare_cloth_canvas(image: Image.Image) -> Image.Image:
-    if image.size != CLOTH_GENERATION_SIZE:
-        width, height = CLOTH_GENERATION_SIZE
+def cloth_generation_size(plan: dict[str, Any]) -> tuple[int, int]:
+    """Use native 2K when the garment analysis identifies embroidery."""
+    pattern = plan.get("pattern_and_embroidery")
+    if plan.get("has_embroidery") or (
+        isinstance(pattern, dict) and pattern.get("has_embroidery")
+    ):
+        return CLOTH_CANVAS_SIZE
+    return CLOTH_GENERATION_SIZE
+
+
+def prepare_cloth_canvas(image: Image.Image, requested_size: tuple[int, int] = CLOTH_GENERATION_SIZE) -> Image.Image:
+    if image.size != requested_size:
+        width, height = requested_size
         raise RuntimeError(f"Qwen did not return the requested {width}x{height} cloth image. Check the GPU worker deployment.")
-    return image.convert("RGB").resize(CLOTH_CANVAS_SIZE, Image.Resampling.LANCZOS)
+    result = image.convert("RGB")
+    return result if result.size == CLOTH_CANVAS_SIZE else result.resize(CLOTH_CANVAS_SIZE, Image.Resampling.LANCZOS)
 
 
 def execute_studio_generation(
@@ -599,7 +611,7 @@ def execute_studio_generation(
     item_count_override: int | None = None,
     route_label: str | None = None,
 ) -> dict[str, Any]:
-    """Generate apparel at 1024x1024 and export a 2048x2048 RGB PNG."""
+    """Generate apparel at the resolution selected for the garment and export a 2048x2048 RGB PNG."""
     if t_start is None:
         t_start = time.perf_counter()
 
