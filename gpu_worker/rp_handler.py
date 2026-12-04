@@ -114,6 +114,7 @@ def handler(job: dict[str, Any]) -> dict[str, Any]:
             height=height,
             negative_prompt=negative_prompt,
             preserve_reference=preserve_reference,
+            vae_tiling=job_input.get("vae_tiling") is True,
         )
         return {
             "image_base64": base64.b64encode(png_bytes).decode("ascii"),

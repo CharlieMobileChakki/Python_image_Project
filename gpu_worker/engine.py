@@ -32,7 +32,7 @@ logger = logging.getLogger("qwen21-gpu-worker")
 
 MODEL_ID = os.getenv("QWEN_MODEL_ID", "Qwen/Qwen-Image-2.1-Turbo").strip()
 MODEL_PRECISION = "int8_bitsandbytes"
-WORKER_VERSION = os.getenv("ARANGTIK_WORKER_VERSION", "4.2.0-qwen21-int8").strip()
+WORKER_VERSION = os.getenv("ARANGTIK_WORKER_VERSION", "4.2.1-qwen21-int8").strip()
 API_KEY = os.getenv("QWEN_API_KEY", "").strip()
 PRELOAD_MODEL = os.getenv("PRELOAD_MODEL", "false").strip().lower() in ("1", "true", "yes")
 AUTO_WARMUP_QWEN = os.getenv("AUTO_WARMUP_QWEN", "true").strip().lower() in ("1", "true", "yes")
@@ -293,6 +293,7 @@ def run_inference_sync(
     height: Optional[int] = None,
     negative_prompt: Optional[str] = None,
     preserve_reference: bool = False,
+    vae_tiling: bool = False,
 ) -> tuple[bytes, dict[str, str], dict[str, Any]]:
     """Run direct Qwen-Image-2.1-Turbo single or multi-image generation and encode RGB PNG bytes."""
     pipe = load_qwen21_pipeline()
@@ -330,6 +331,10 @@ def run_inference_sync(
     if preserve_reference and ("image" not in call_params or "output_resolution" not in call_params):
         raise RuntimeError("The installed Qwen pipeline does not support detailed image conditioning.")
 
+    vae = getattr(pipe, "vae", None)
+    tile_first_attempt = vae_tiling and not is_multi and callable(getattr(vae, "enable_tiling", None)) and callable(
+        getattr(vae, "disable_tiling", None)
+    )
     peak_vram_allocated_gib = None
     peak_vram_reserved_gib = None
     with _pipe_lock, torch.inference_mode():
@@ -370,6 +375,10 @@ def run_inference_sync(
         t_pipe = time.perf_counter()
         retry_after_oom = False
         try:
+            if tile_first_attempt:
+                vae.enable_tiling()
+                logger.info("VAE tiling enabled before first Qwen attempt (%dx%d).", target_w, target_h)
+
             try:
                 result = pipe(**pipe_kwargs)
             except Exception as oom_exc:
@@ -418,6 +427,8 @@ def run_inference_sync(
                 )
             if is_multi or retry_after_oom:
                 _set_low_vram_mode(pipe, enabled=False, slice_attention=False)
+            elif tile_first_attempt:
+                vae.disable_tiling()
             if (is_multi or retry_after_oom) and cuda_available:
                 gc.collect()
                 torch.cuda.empty_cache()

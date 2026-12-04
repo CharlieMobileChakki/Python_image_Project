@@ -112,6 +112,7 @@ def _run_qwen_pipeline_sync(
         width=CLOTH_CANVAS_SIZE[0],
         height=CLOTH_CANVAS_SIZE[1],
         preserve_reference=True,
+        vae_tiling=True,
     )
 
     direct_img = require_native_cloth_canvas(generated_raw)

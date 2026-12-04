@@ -78,7 +78,9 @@ class TestProviderAgnosticQwenClient(unittest.TestCase):
             clear=False,
         ), patch("app.core.ai_generation.qwen_client.httpx.Client", return_value=mock_client):
             ref = Image.new("RGB", (256, 256), (255, 255, 255))
-            img, meta = qwen_client.generate_garment_via_gpu(ref, "studio kurta prompt", width=1024, height=1024)
+            img, meta = qwen_client.generate_garment_via_gpu(
+                ref, "studio kurta prompt", width=2048, height=2048, vae_tiling=True
+            )
 
         self.assertEqual(img.size, (128, 128))
         self.assertEqual(img.mode, "RGB")
@@ -88,8 +90,9 @@ class TestProviderAgnosticQwenClient(unittest.TestCase):
         sent_input = mock_client.__enter__.return_value.post.call_args.kwargs["json"]["input"]
         self.assertNotIn("transparent", sent_input)
         self.assertNotIn("pre_clean", sent_input)
-        self.assertEqual(sent_input["width"], 1024)
-        self.assertEqual(sent_input["height"], 1024)
+        self.assertEqual(sent_input["width"], 2048)
+        self.assertEqual(sent_input["height"], 2048)
+        self.assertIs(sent_input["vae_tiling"], True)
 
     def test_tryon_sends_primary_in_lossless_png_with_secondary_jpeg(self):
         from app.core.ai_generation import qwen_client
@@ -107,6 +110,7 @@ class TestProviderAgnosticQwenClient(unittest.TestCase):
             qwen_client.generate_garment_via_gpu([face, garment], "Try-on", preserve_reference=True)
 
         payload = send.call_args.args[1]
+        self.assertNotIn("vae_tiling", payload)
         raw_face, raw_garment = (base64.b64decode(raw) for raw in payload["images_base64"])
         with Image.open(io.BytesIO(raw_face)) as primary, Image.open(io.BytesIO(raw_garment)) as secondary:
             self.assertEqual((primary.format, primary.size), ("PNG", face.size))
@@ -328,10 +332,12 @@ class TestGpuWorkerAndStudioPipeline(unittest.TestCase):
                     "width": 2048,
                     "height": 2048,
                     "preserve_reference": True,
+                    "vae_tiling": True,
                 }})
             self.assertIn("image_base64", result)
             self.assertEqual(infer.call_args.kwargs["ref_img"].size, (1536, 1100))
             self.assertTrue(infer.call_args.kwargs["preserve_reference"])
+            self.assertTrue(infer.call_args.kwargs["vae_tiling"])
 
             garment = base64.b64encode(_make_png_bytes(size=(800, 600))).decode("ascii")
             with patch.object(rp_handler, "run_inference_sync", return_value=(out_bytes, {}, fake_meta)) as infer:
@@ -374,6 +380,47 @@ class TestGpuWorkerAndStudioPipeline(unittest.TestCase):
         self.assertNotIn("/generate-garment", api_paths)
         self.assertNotIn("/jewelry-studio", api_paths)
         self.assertIn("/qwen-image", recon_paths)
+
+    def test_cloth_first_attempt_tiles_vae_without_changing_inference_inputs(self):
+        fake_torch = types.ModuleType("torch")
+        fake_torch.cuda = types.SimpleNamespace(is_available=lambda: False)
+        fake_torch.Generator = MagicMock()
+        fake_torch.inference_mode = nullcontext
+
+        class FakePipeline:
+            def __init__(self):
+                self.tiled = False
+                self.vae = types.SimpleNamespace(
+                    enable_tiling=lambda: setattr(self, "tiled", True),
+                    disable_tiling=lambda: setattr(self, "tiled", False),
+                )
+                self.calls = []
+
+            def __call__(
+                self, *, image, width, height, output_resolution, use_kv_cache, num_inference_steps,
+                true_cfg_scale, negative_prompt, **kwargs
+            ):
+                self.calls.append((
+                    self.tiled, image, width, height, output_resolution, use_kv_cache,
+                    num_inference_steps, true_cfg_scale, negative_prompt,
+                ))
+                return types.SimpleNamespace(images=[Image.new("RGB", (width, height))])
+
+        reference = Image.new("RGB", (1536, 1536))
+        pipe = FakePipeline()
+        with patch.dict(sys.modules, {"torch": fake_torch}):
+            from gpu_worker import engine
+
+        with patch.object(engine, "torch", fake_torch), patch.object(engine, "load_qwen21_pipeline", return_value=pipe):
+            _, _, metadata = engine.run_inference_sync(
+                reference, "Studio dress", steps=8, guidance_scale=1.5, seed=42, width=2048, height=2048,
+                negative_prompt="person", preserve_reference=True, vae_tiling=True,
+            )
+
+        self.assertEqual(pipe.calls, [(True, reference, 2048, 2048, 1536, True, 8, 1.5, "person")])
+        self.assertFalse(pipe.tiled)
+        self.assertFalse(metadata["cuda_oom_retry"])
+        fake_torch.Generator.return_value.manual_seed.assert_called_once_with(42)
 
     def test_jewelry_oom_retry_releases_failed_attempt_and_keeps_reference(self):
         worker_dir = str(Path(__file__).resolve().parent.parent / "gpu_worker")
@@ -514,6 +561,7 @@ class TestGpuWorkerAndStudioPipeline(unittest.TestCase):
         self.assertEqual(mock_gpu.call_args.kwargs["width"], 2048)
         self.assertEqual(mock_gpu.call_args.kwargs["height"], 2048)
         self.assertTrue(mock_gpu.call_args.kwargs["preserve_reference"])
+        self.assertTrue(mock_gpu.call_args.kwargs["vae_tiling"])
         self.assertEqual(res["garments"][0]["resolution"], "2048x2048")
 
         out_path = studio_pipeline.OUTPUT_DIR / res["garments"][0]["image"]

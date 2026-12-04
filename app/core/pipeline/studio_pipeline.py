@@ -452,6 +452,7 @@ def _process_single_planned_garment(
     )
     if not is_jewelry:
         generation_options["preserve_reference"] = True
+        generation_options["vae_tiling"] = True
     generated_raw, gpu_meta = generate_garment_via_gpu(prompt=qwen_prompt, **generation_options)
     wearer_retry = False
     if is_complete_outfit and detect_human_presence(generated_raw):

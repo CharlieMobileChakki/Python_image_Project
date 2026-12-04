@@ -494,6 +494,7 @@ def generate_garment_via_gpu(
     width: int | None = None,
     height: int | None = None,
     preserve_reference: bool = False,
+    vae_tiling: bool = False,
     **kwargs: Any,
 ) -> tuple[Image.Image, dict[str, Any]]:
     """Generate studio PNG via configured GPU backend (single or multi-image RunPod/HTTP cluster)."""
@@ -542,6 +543,8 @@ def generate_garment_via_gpu(
                 }
                 if preserve_reference:
                     payload["preserve_reference"] = True
+                if vae_tiling:
+                    payload["vae_tiling"] = True
                 if negative_prompt:
                     payload["negative_prompt"] = str(negative_prompt)
                 if is_multi:
@@ -587,6 +590,8 @@ def generate_garment_via_gpu(
             }
             if preserve_reference:
                 form_data["preserve_reference"] = "true"
+            if vae_tiling:
+                form_data["vae_tiling"] = "true"
             if negative_prompt:
                 form_data["negative_prompt"] = str(negative_prompt)
             if seed is not None:

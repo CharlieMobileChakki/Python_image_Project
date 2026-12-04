@@ -105,6 +105,7 @@ def _background_job_runner(
     height: Optional[int] = None,
     negative_prompt: Optional[str] = None,
     preserve_reference: bool = False,
+    vae_tiling: bool = False,
 ) -> None:
     with _jobs_lock:
         if job_id in _jobs:
@@ -121,6 +122,7 @@ def _background_job_runner(
             height=height,
             negative_prompt=negative_prompt,
             preserve_reference=preserve_reference,
+            vae_tiling=vae_tiling,
         )
         with _jobs_lock:
             if job_id in _jobs:
@@ -170,6 +172,7 @@ async def submit_job(
     width: Optional[int] = Form(None),
     height: Optional[int] = Form(None),
     preserve_reference: bool = Form(False),
+    vae_tiling: bool = Form(False),
     x_api_key: Optional[str] = Header(default=None),
 ):
     """Submit an async Qwen-Image-2.1-Turbo generation job."""
@@ -191,6 +194,7 @@ async def submit_job(
     thread = threading.Thread(
         target=_background_job_runner,
         args=(job_id, ref_img, prompt, steps, guidance_scale, seed, width, height, negative_prompt, preserve_reference),
+        kwargs={"vae_tiling": vae_tiling},
         daemon=True,
     )
     thread.start()
@@ -242,6 +246,7 @@ async def generate_garment(
     width: Optional[int] = Form(None),
     height: Optional[int] = Form(None),
     preserve_reference: bool = Form(False),
+    vae_tiling: bool = Form(False),
     x_api_key: Optional[str] = Header(default=None),
 ):
     """Run synchronous Qwen-Image-2.1-Turbo generation in worker thread so /health stays responsive."""
@@ -261,6 +266,7 @@ async def generate_garment(
             height=height,
             negative_prompt=negative_prompt,
             preserve_reference=preserve_reference,
+            vae_tiling=vae_tiling,
         )
     except Exception as exc:
         logger.exception("Qwen-Image-2.1-Turbo inference error: %s", exc)
