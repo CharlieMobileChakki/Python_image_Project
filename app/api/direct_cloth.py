@@ -87,7 +87,7 @@ def _run_qwen_pipeline_sync(
 
     from app.core.image_processing import validate_product_output
     from app.core.pipeline.studio_pipeline import (
-        build_seedream_cloth_prompt, cloth_generation_size, get_optimal_item_reference_crop, prepare_cloth_canvas,
+        build_seedream_cloth_prompt, get_optimal_item_reference_crop, prepare_cloth_canvas,
     )
 
     plans = analyze_garment_and_build_prompts(
@@ -103,15 +103,15 @@ def _run_qwen_pipeline_sync(
         total_items=len(plans),
     )
 
-    generation_size = cloth_generation_size(primary)
     generated_raw, gpu_meta = generate_image_via_flux1(
         reference_image=ref_crop,
         prompt=build_seedream_cloth_prompt(primary),
-        width=generation_size[0],
-        height=generation_size[1],
+        width=CLOTH_CANVAS_SIZE[0],
+        height=CLOTH_CANVAS_SIZE[1],
+        require_native_size=True,
     )
 
-    direct_img = prepare_cloth_canvas(generated_raw, generation_size)
+    direct_img = prepare_cloth_canvas(generated_raw)
 
     val_res = validate_product_output(ref_crop, direct_img, expected_count=1, plan=primary)
 

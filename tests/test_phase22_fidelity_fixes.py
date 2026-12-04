@@ -441,7 +441,7 @@ def test_outfit_retries_wearer_removal_before_saving(tmp_path, retry_has_wearer)
     from app.core.pipeline import studio_pipeline as pipeline
 
     source = Image.new("RGB", (300, 600), "navy")
-    catalog = Image.new("RGB", (1024, 1024), "white")
+    catalog = Image.new("RGB", (2048, 2048), "white")
     plan = {
         "category": "salwar_suit",
         "recognized_label": "Salwar Suit",
@@ -470,8 +470,8 @@ def test_outfit_retries_wearer_removal_before_saving(tmp_path, retry_has_wearer)
 def test_cloth_rejects_worker_output_with_unexpected_resolution():
     from app.core.pipeline.studio_pipeline import prepare_cloth_canvas
 
-    with pytest.raises(RuntimeError, match="requested 1024x1024 cloth image"):
-        prepare_cloth_canvas(Image.new("RGB", (512, 512), "white"))
+    with pytest.raises(RuntimeError, match="requested 2048x2048 cloth image"):
+        prepare_cloth_canvas(Image.new("RGB", (1024, 1024), "white"))
 
 
 def test_single_outfit_anarkali_with_dupatta_consolidates_without_collapse():

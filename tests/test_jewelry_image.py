@@ -20,7 +20,8 @@ def png(image: Image.Image) -> bytes:
     return buffer.getvalue()
 
 
-def test_flux1_retry_keeps_generation_key_and_download_omits_auth(monkeypatch):
+@pytest.mark.parametrize("require_native_size", [False, True])
+def test_flux1_retry_keeps_generation_key_and_download_omits_auth(monkeypatch, require_native_size):
     from app.core.ai_generation import flux1_client
 
     reference = Image.new("RGB", (64, 96), (110, 100, 90))
@@ -50,9 +51,17 @@ def test_flux1_retry_keeps_generation_key_and_download_omits_auth(monkeypatch):
     monkeypatch.setenv("FLUX1_API_KEY", "test-key")
     monkeypatch.setattr(flux1_client.httpx, "Client", lambda **_: client)
     monkeypatch.setattr(flux1_client.time, "sleep", lambda _: None)
-    image, metadata = flux1_client.generate_image_via_flux1(
+    options = dict(
         reference_image=reference, prompt="Edit <image1>.", width=64, height=96, negative_prompt="extra engraving"
     )
+    if require_native_size:
+        with pytest.raises(RuntimeError, match="returned 96x144 instead of 64x96"):
+            flux1_client.generate_image_via_flux1(**options, require_native_size=True)
+    else:
+        image, metadata = flux1_client.generate_image_via_flux1(**options)
+        assert image.size == (64, 96)
+        assert image.tobytes() == reference.tobytes()
+        assert metadata["credits"] == 3
 
     assert len(submissions) == 2
     assert submissions[0] == submissions[1]
@@ -61,9 +70,6 @@ def test_flux1_retry_keeps_generation_key_and_download_omits_auth(monkeypatch):
     assert "reference image 1" in payload["prompt"]
     assert "extra engraving" in payload["prompt"]
     assert base64.b64decode(payload["images"][0].split(",", 1)[1]) == body
-    assert image.size == (64, 96)
-    assert image.tobytes() == reference.tobytes()
-    assert metadata["credits"] == 3
 
 
 def test_jewelry_endpoint_prepares_one_prompt_and_generates_with_flux1(monkeypatch, tmp_path):

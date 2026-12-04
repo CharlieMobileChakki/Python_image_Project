@@ -7,7 +7,7 @@ This guide explains how to deploy `gpu_worker/` cleanly onto **RunPod Serverless
 
 ## 1. Architecture Overview
 
-- **`gpu_worker/engine.py`**: Shared inference core for `Qwen/Qwen-Image-2.1-Turbo`. Diffusers uses bitsandbytes to quantize the denoiser and Qwen3-VL encoder when loading the official cached checkpoint. The VAE and other unquantized layers use the worker's usual BF16 or FP16 dtype. Cloth requests use `2048×2048` inference for detected embroidery and `1024×1024` otherwise. Both export a `2048×2048` canvas. The jewelry studio uses native `2048×2048` generation.
+- **`gpu_worker/engine.py`**: Standalone worker for `Qwen/Qwen-Image-2.1-Turbo`. Diffusers uses bitsandbytes to quantize the denoiser and Qwen3-VL encoder when loading the official cached checkpoint. The app now uses Seedream via Flux1.ai for studio generation, including native `2048×2048` cloth output.
 - **`gpu_worker/rp_handler.py`**: RunPod Serverless Queue worker (`runpod.serverless.start`). Handles `generate` and `health` jobs safely without cold-start connection drops (also supports `WORKER_MODE=http` fallback to Uvicorn).
 - **`gpu_worker/server.py`**: FastAPI HTTP server (`/generate`, `/jobs`, `/health`) sharing `engine.py` for dedicated HTTP Pods/nodes.
 - **`app/core/ai_generation/qwen_client.py`**: Backend client that auto-detects **RunPod Serverless** (`https://api.runpod.ai/v2/<ENDPOINT_ID>`) vs **HTTP GPU Server(s)** purely from `.env` with zero code changes.

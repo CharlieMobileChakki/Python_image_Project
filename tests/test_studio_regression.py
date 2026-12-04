@@ -399,7 +399,7 @@ class TestStudioGarmentFidelityRegression(unittest.TestCase):
     def test_studio_pipeline_captures_trace_and_preserves_contract(self, mock_gpu):
         """_process_single_planned_garment captures Qwen input trace and maintains 2048x2048 API schema."""
         mock_gpu.return_value = (
-            Image.new("RGB", (1024, 1024), (255, 255, 255)),
+            Image.new("RGB", (2048, 2048), (255, 255, 255)),
             {"gpu_name": "NVIDIA A40", "model": "qwen_gpu"},
         )
 

@@ -218,7 +218,7 @@ class TestProviderAgnosticQwenClient(unittest.TestCase):
 
 
 class TestGpuWorkerAndStudioPipeline(unittest.TestCase):
-    def test_direct_cloth_route_uses_native_2k_for_embroidery_only(self):
+    def test_direct_cloth_route_uses_native_2k_for_plain_and_embroidered_garments(self):
         from app.api import direct_cloth
 
         source = Image.new("RGB", (256, 384), "navy")
@@ -239,11 +239,12 @@ class TestGpuWorkerAndStudioPipeline(unittest.TestCase):
             direct_cloth, "generate_image_via_flux1",
             side_effect=lambda **kwargs: (Image.new("RGB", (kwargs["width"], kwargs["height"]), "teal"), {}),
         ) as generate:
-            for native_size in (1024, 2048):
-                with self.subTest(native_size=native_size):
+            for has_embroidery in (False, True):
+                with self.subTest(has_embroidery=has_embroidery):
                     png, _ = direct_cloth._run_qwen_pipeline_sync(source, "dress", None, 8, 1.0, 42)
-                    self.assertEqual(generate.call_args.kwargs["width"], native_size)
-                    self.assertEqual(generate.call_args.kwargs["height"], native_size)
+                    self.assertEqual(generate.call_args.kwargs["width"], 2048)
+                    self.assertEqual(generate.call_args.kwargs["height"], 2048)
+                    self.assertTrue(generate.call_args.kwargs["require_native_size"])
                     self.assertIs(generate.call_args.kwargs["reference_image"], source)
                     with Image.open(io.BytesIO(png)) as result:
                         self.assertEqual(result.size, (2048, 2048))
@@ -583,8 +584,8 @@ class TestGpuWorkerAndStudioPipeline(unittest.TestCase):
             "box_2d": None,
             "item_count": 1,
         }]
-        fake_generated = Image.new("RGB", (1024, 1024), (255, 255, 255))
-        fake_generated.paste((17, 42, 71), (500, 500, 524, 524))
+        fake_generated = Image.new("RGB", (2048, 2048), (255, 255, 255))
+        fake_generated.putpixel((1025, 1025), (17, 42, 71))
 
         with patch.object(studio_pipeline, "analyze_garment_and_build_prompts", return_value=fake_plan), patch.object(
             studio_pipeline,
@@ -600,10 +601,11 @@ class TestGpuWorkerAndStudioPipeline(unittest.TestCase):
         self.assertEqual(res["total_garments"], 1)
         self.assertEqual(res["mode"], "studio_generation")
         self.assertNotIn("background_removal_status", res["garments"][0])
-        self.assertEqual(mock_gpu.call_args.kwargs["width"], 1024)
-        self.assertEqual(mock_gpu.call_args.kwargs["height"], 1024)
+        self.assertEqual(mock_gpu.call_args.kwargs["width"], 2048)
+        self.assertEqual(mock_gpu.call_args.kwargs["height"], 2048)
+        self.assertTrue(mock_gpu.call_args.kwargs["require_native_size"])
         self.assertEqual(res["garments"][0]["resolution"], "2048x2048")
-        self.assertEqual(res["garments"][0]["trace"]["generation_dimensions"], [1024, 1024])
+        self.assertEqual(res["garments"][0]["trace"]["generation_dimensions"], [2048, 2048])
 
         out_path = studio_pipeline.OUTPUT_DIR / res["garments"][0]["image"]
         try:

@@ -44,6 +44,7 @@ def generate_image_via_flux1(
     width: int = 2048,
     height: int = 2048,
     negative_prompt: str | None = None,
+    require_native_size: bool = False,
 ) -> tuple[Image.Image, dict]:
     """Submit one edit with the closest supported aspect ratio and requested output canvas."""
     key = os.getenv("FLUX1_API_KEY", "").strip()
@@ -155,6 +156,10 @@ def generate_image_via_flux1(
         raise RuntimeError("Flux1.ai request or image download could not be read.") from exc
 
     if result.size != (width, height):
+        if require_native_size:
+            raise RuntimeError(
+                f"Flux1.ai returned {result.width}x{result.height} instead of {width}x{height} for job {job_id}."
+            )
         result = ImageOps.fit(result, (width, height), Image.Resampling.LANCZOS)
     return result, {
         "model": FLUX1_MODEL_LABEL,
