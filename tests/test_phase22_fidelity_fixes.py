@@ -436,8 +436,8 @@ def test_outfit_reference_keeps_full_source_when_a_piece_has_no_usable_box():
     assert _prepare_outfit_reference(source, boxes, too_large).tobytes() == source.tobytes()
 
 
-@pytest.mark.parametrize("retry_has_wearer", [False, True])
-def test_outfit_retries_wearer_removal_before_saving(tmp_path, retry_has_wearer):
+@pytest.mark.parametrize("has_wearer", [False, True])
+def test_outfit_submits_once_even_if_a_wearer_remains(tmp_path, has_wearer):
     from app.core.pipeline import studio_pipeline as pipeline
 
     source = Image.new("RGB", (300, 600), "navy")
@@ -451,20 +451,20 @@ def test_outfit_retries_wearer_removal_before_saving(tmp_path, retry_has_wearer)
     }
     with (
         patch.object(pipeline, "OUTPUT_DIR", tmp_path),
-        patch.object(pipeline, "generate_image_via_flux1", side_effect=[(source, {}), (catalog, {})]) as gpu,
-        patch.object(pipeline, "detect_human_presence", side_effect=[True, retry_has_wearer]),
+        patch.object(pipeline, "generate_image_via_flux1", return_value=(catalog, {})) as gpu,
+        patch.object(pipeline, "detect_human_presence", return_value=has_wearer),
     ):
-        if retry_has_wearer:
+        if has_wearer:
             with pytest.raises(RuntimeError, match="could not remove the wearer"):
                 pipeline._process_single_planned_garment(0, plan, 1, source, "outfit", False, None)
             assert not list(tmp_path.iterdir())
         else:
             result, _, _ = pipeline._process_single_planned_garment(0, plan, 1, source, "outfit", False, None)
-            assert result["trace"]["wearer_removal_retry"] is True
+            assert result["trace"]["wearer_removal_retry"] is False
             assert (tmp_path / result["image"]).read_bytes().startswith(b"\x89PNG")
 
-    assert gpu.call_count == 2
-    assert gpu.call_args.kwargs["prompt"].startswith("Product-only ghost mannequin photography.")
+    gpu.assert_called_once()
+    assert "empty garment openings" in gpu.call_args.kwargs["prompt"]
 
 
 def test_cloth_rejects_worker_output_with_unexpected_resolution():
@@ -472,6 +472,30 @@ def test_cloth_rejects_worker_output_with_unexpected_resolution():
 
     with pytest.raises(RuntimeError, match="requested 2048x2048 cloth image"):
         prepare_cloth_canvas(Image.new("RGB", (1024, 1024), "white"))
+
+
+def test_two_separate_clothing_outputs_submit_exactly_two_generations(tmp_path):
+    from app.core.pipeline import studio_pipeline as pipeline
+
+    source = Image.new("RGB", (256, 320), "navy")
+    rendered = Image.new("RGB", (2048, 2048), "white")
+    plans = [
+        {"category": "upper_clothes", "recognized_label": label, "garment_description": label, "prompt": label}
+        for label in ("Blue shirt", "Green blouse")
+    ]
+    with (
+        patch.object(pipeline, "OUTPUT_DIR", tmp_path),
+        patch.object(pipeline, "analyze_garment_and_build_prompts", return_value=plans),
+        patch.object(pipeline, "validate_product_output", return_value={"verified": True}),
+        patch.object(pipeline, "generate_image_via_flux1", return_value=(rendered, {"credits": 3})) as generate,
+    ):
+        result = pipeline.execute_studio_generation(source, "two-items", target_garment="upper_clothes")
+
+    assert generate.call_count == result["total_garments"] == 2
+    assert {photo.name for photo in tmp_path.iterdir()} == {
+        "two-items_garment_001.png", "two-items_garment_002.png",
+    }
+    assert all(call.kwargs["require_native_size"] for call in generate.call_args_list)
 
 
 def test_single_outfit_anarkali_with_dupatta_consolidates_without_collapse():

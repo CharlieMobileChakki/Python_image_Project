@@ -434,17 +434,9 @@ def _process_single_planned_garment(
         require_native_size=not is_jewelry,
     )
     generated_raw, gpu_meta = generate_image_via_flux1(prompt=studio_prompt, **generation_options)
-    wearer_retry = False
     if is_complete_outfit and detect_human_presence(generated_raw):
-        wearer_retry = True
-        logger.info("Seedream left a wearer in outfit %s. Retrying the catalog reconstruction.", job_id)
-        studio_prompt = (
-            "Product-only ghost mannequin photography. Show the empty garment on pure white, with open cuffs and neckline.\n"
-            + studio_prompt
-        )
-        generated_raw, gpu_meta = generate_image_via_flux1(prompt=studio_prompt, **generation_options)
-        if detect_human_presence(generated_raw):
-            raise RuntimeError("Cloth Studio could not remove the wearer from the outfit. No catalog image was saved.")
+        logger.info("Rejecting outfit %s because the generated image still shows a wearer.", job_id)
+        raise RuntimeError("Cloth Studio could not remove the wearer from the outfit. No catalog image was saved.")
     gpu_ms = round((time.perf_counter() - t_gpu_start) * 1000, 2)
 
     t_post_start = time.perf_counter()
@@ -548,7 +540,7 @@ def _process_single_planned_garment(
             "conditioning_mode": gpu_meta.get("conditioning_mode"),
             "vision_input_sha256": _sha256_pil_rgb(image_rgb),
             "reference_crop_sha256": _sha256_pil_rgb(item_ref_image),
-            "wearer_removal_retry": wearer_retry,
+            "wearer_removal_retry": False,
             "output_image_sha256": _sha256_bytes((OUTPUT_DIR / out_filename).read_bytes()) if (OUTPUT_DIR / out_filename).exists() else None,
             "negative_constraints": negative_prompt_val,
             "prompt": studio_prompt,

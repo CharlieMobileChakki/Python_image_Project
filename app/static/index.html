@@ -81,7 +81,7 @@
         </div>
 
         <div class="setting-item">
-          <label for="itemCountOverride">Quantity:</label>
+          <label for="itemCountOverride" title="Number of pieces in the product. A generated image costs 3 credits.">Quantity:</label>
           <select id="itemCountOverride" class="studio-select" style="min-width: 95px;">
             <option value="auto" selected>Auto</option>
             <option value="1">1 Piece</option>
@@ -752,22 +752,33 @@
       e.target.value = '';
     }
 
-    function addFilesToQueue(files) {
+    async function addFilesToQueue(files) {
       const allowed = ['image/jpeg', 'image/png', 'image/webp'];
       let added = 0;
 
-      files.forEach(file => {
-        if (!allowed.includes(file.type)) return;
+      for (const file of files) {
+        if (!allowed.includes(file.type)) continue;
+        let fingerprint = `${file.name}:${file.size}:${file.lastModified}`;
+        if (globalThis.crypto?.subtle) {
+          try {
+            const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+            fingerprint = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+          } catch {
+            // Fall back to file metadata if the browser cannot read the bytes here.
+          }
+        }
+        if (fileQueue.some(item => item.fingerprint === fingerprint)) continue;
         fileQueue.push({
           id: Math.random().toString(36).substring(2, 9),
           file: file,
+          fingerprint,
           objectUrl: URL.createObjectURL(file),
           status: 'pending',
           result: null,
           errorMsg: null,
         });
         added++;
-      });
+      }
 
       if (added > 0 && selectedIndex === -1) {
         selectedIndex = fileQueue.length - added;

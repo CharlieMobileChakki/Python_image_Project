@@ -46,6 +46,7 @@ from __future__ import annotations
 import io
 import os
 import unittest
+from unittest.mock import patch
 from PIL import Image, ImageDraw
 import numpy as np
 
@@ -523,7 +524,8 @@ class TestProductionVerificationSuite(unittest.TestCase):
         self.assertEqual(g["width"], 2048)
         self.assertEqual(g["height"], 2048)
 
-    def test_production_qwen_endpoint_route_a_direct(self):
+    @patch("app.core.image_processing.content_validation.validate_image_subject")
+    def test_production_qwen_endpoint_route_a_direct(self, validate_subject):
         """Endpoint Test: _run_qwen_pipeline_sync bypasses diffusion for Route A isolated items."""
         canvas = _draw_trouser_canvas(fit="straight")
         png_bytes, meta = _run_qwen_pipeline_sync(
@@ -535,6 +537,7 @@ class TestProductionVerificationSuite(unittest.TestCase):
             seed=42,
         )
 
+        validate_subject.assert_called_once()
         self.assertGreater(len(png_bytes), 1000)
         with Image.open(io.BytesIO(png_bytes)) as saved:
             self.assertEqual(saved.size, (2048, 2048))

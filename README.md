@@ -38,6 +38,8 @@ custom-prompt and direct catalogue requests, and requires OPENAI_API_KEY.
 
 Cloth Studio requests native 2048×2048 from Seedream for every generated garment, using a lossless reference. Photos already isolated on a catalog background use the direct processing path and are fitted onto the same 2048×2048 canvas.
 
+Seedream 5.0 Flash charges 3 credits per generated image. Two separate generated outputs require two jobs and cost 6 credits. Several pieces rendered together as one outfit require one job. Cloth Studio does not automatically buy a second image when the first output fails a quality check. Network retries reuse the original generation key.
+
 Try-On pairs the uploaded garments first. A selected look missing a top or bottom gets a plain black base layer in that slot. A complete dress or salwar suit already covers both slots. Generated base layers appear in `garment_details` with `is_complementary: true` and `index: null`.
 
 ## Hosted generation

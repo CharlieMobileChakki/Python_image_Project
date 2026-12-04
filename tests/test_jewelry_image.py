@@ -28,6 +28,7 @@ def test_flux1_retry_keeps_generation_key_and_download_omits_auth(monkeypatch, r
     body = png(reference)
     provider_png = png(reference.resize((96, 144)))
     submissions = []
+    downloads = []
 
     def handle(request):
         if request.method == "POST":
@@ -45,6 +46,9 @@ def test_flux1_retry_keeps_generation_key_and_download_omits_auth(monkeypatch, r
             }, request=request)
         assert request.url.host == "r2.flux1.ai"
         assert "Authorization" not in request.headers
+        downloads.append(request.url)
+        if len(downloads) == 1:
+            return httpx.Response(503, request=request)
         return httpx.Response(200, content=provider_png, request=request)
 
     client = httpx.Client(transport=httpx.MockTransport(handle))
@@ -65,6 +69,8 @@ def test_flux1_retry_keeps_generation_key_and_download_omits_auth(monkeypatch, r
 
     assert len(submissions) == 2
     assert submissions[0] == submissions[1]
+    assert len(downloads) == 2
+    assert downloads[0] == downloads[1]
     payload = json.loads(submissions[0][1])
     assert (payload["model"], payload["aspect_ratio"], payload["resolution"]) == ("seedream-5-0-flash", "2:3", "1K")
     assert "reference image 1" in payload["prompt"]

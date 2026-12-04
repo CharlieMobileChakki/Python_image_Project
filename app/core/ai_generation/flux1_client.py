@@ -136,7 +136,17 @@ def generate_image_via_flux1(
             url = httpx.URL(results[0]["url"])
             if url.scheme != "https" or url.host != "r2.flux1.ai" or url.port not in (None, 443) or url.userinfo:
                 raise RuntimeError(f"Flux1.ai returned an unexpected image URL ({job_id}).")
-            response = client.get(url)
+            # Retry the same completed image download without submitting a new paid generation.
+            for attempt in range(2):
+                try:
+                    response = client.get(url)
+                except httpx.TransportError:
+                    if attempt:
+                        raise
+                else:
+                    if response.status_code not in _TRANSIENT or attempt:
+                        break
+                time.sleep(2.5)
             response.raise_for_status()
             with Image.open(io.BytesIO(response.content)) as image:
                 result = image.convert("RGB")
