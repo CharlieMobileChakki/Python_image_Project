@@ -395,7 +395,7 @@ class TestStudioGarmentFidelityRegression(unittest.TestCase):
         self.assertNotIn("uniform solid deep dark raw indigo denim wash with zero artificial thigh fading", pants_plan["prompt"])
         self.assertNotIn("STRAIGHT PARALLEL LEGS: Both trouser legs MUST hang completely straight down vertically", pants_plan["prompt"])
 
-    @patch("app.core.pipeline.studio_pipeline.generate_garment_via_gpu")
+    @patch("app.core.pipeline.studio_pipeline.generate_image_via_flux1")
     def test_studio_pipeline_captures_trace_and_preserves_contract(self, mock_gpu):
         """_process_single_planned_garment captures Qwen input trace and maintains 2048x2048 API schema."""
         mock_gpu.return_value = (
@@ -445,7 +445,8 @@ class TestStudioGarmentFidelityRegression(unittest.TestCase):
         self.assertEqual(trace["trouser_fit"], "roomy wide-leg")
         self.assertEqual(trace["wash_and_finish"], "vintage faded wash")
         self.assertIn("loops", trace["distinctive_details"])
-        self.assertEqual(trace["prompt"], "Test prompt for carpenter jeans")
+        self.assertIn("Vintage Wide-Leg Carpenter Jeans", trace["prompt"])
+        self.assertIn("pure white studio background", trace["prompt"])
 
     def test_ethnic_anarkali_kurta_no_blazer(self):
         """Anarkali suit / kurta must NOT route to tailored suit blazer or hollow aperture."""

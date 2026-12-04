@@ -4,14 +4,12 @@ Orchestrates:
 1. Intelligent bust-up portrait cropping via YuNet neural face detection.
 2. Forensic facial and outfit analysis via ChatGPT Vision (with deterministic fallback).
 3. 2D vector art prompt synthesis with pastel circular halo badge and minimalist doodles.
-4. Conditioned image generation via remote Qwen-Image-2.1-Turbo GPU worker.
+4. Conditioned image generation through Seedream via Flux1.ai.
 5. High-definition native PNG persistence and response serialization.
 """
 from __future__ import annotations
 
 import logging
-import os
-from pathlib import Path
 import time
 from typing import Any
 import uuid
@@ -23,7 +21,7 @@ from app.core.avatar.avatar_stylist import (
     analyze_avatar_identity,
     build_avatar_stylized_prompt,
 )
-from app.core.ai_generation import generate_garment_via_gpu, is_gpu_worker_configured
+from app.core.ai_generation.flux1_client import FLUX1_MODEL_LABEL, generate_image_via_flux1
 from app.core.image_processing import image_to_base64_data_uri, load_image_bytes
 from app.core.pipeline.pipeline_config import OUTPUT_DIR
 from app.schemas.avatar_schemas import AvatarIdentityFeatures
@@ -81,26 +79,18 @@ def process_avatar_pipeline(
         len(prompt),
     )
 
-    # 5. Call GPU worker (Qwen-Image-2.1-Turbo)
     size = 2048 if quality.strip().lower() in ("high", "ultra") else 1536
-    steps = int(os.getenv("QWEN_AVATAR_STEPS", "8"))
 
     try:
-        generated_img, diagnostics = generate_garment_via_gpu(
+        generated_img, diagnostics = generate_image_via_flux1(
             reference_image=cropped_ref,
             prompt=prompt,
-            steps=steps,
-            guidance_scale=1.0,
             width=size,
             height=size,
-            preserve_reference=True,
         )
     except Exception as exc:
-        logger.error("GPU worker synthesis failed for avatar | job_id=%s error=%s", job_id, exc)
-        raise RuntimeError(f"Avatar synthesis failed on GPU worker: {exc}") from exc
-
-    if generated_img.size != (size, size):
-        raise RuntimeError(f"Qwen did not return the requested {size}x{size} avatar.")
+        logger.error("Avatar synthesis failed | job_id=%s error=%s", job_id, exc)
+        raise RuntimeError(f"Avatar synthesis failed: {exc}") from exc
 
     # 6. Save generated PNG to outputs directory
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -147,7 +137,7 @@ def process_avatar_pipeline(
         "processing_time_sec": elapsed_sec,
         "execution_time_ms": elapsed_ms,
         "prompt_used": prompt,
-        "engine": diagnostics.get("engine", "Qwen/Qwen-Image-2.1-Turbo"),
+        "engine": diagnostics.get("engine") or diagnostics.get("model", FLUX1_MODEL_LABEL),
         "gpu_name": diagnostics.get("gpu_name"),
         "diagnostics": diagnostics,
     }

@@ -3,10 +3,10 @@
 Provides:
 - Browser Studio UI (served at / and /ui).
 - Production APIs:
-  - POST /api/generate-cloth (Clothing-only ChatGPT Vision + Remote GPU Qwen-Image-2.1-Turbo -> 2048x2048 Studio PNG)
+  - POST /api/generate-cloth (ChatGPT Vision + Seedream -> 2048x2048 studio PNG)
   - POST /api/generate-jewelry (Jewelry-only batch generator -> one 2048x2048 display-stand PNG per photo)
-  - POST /api/virtual-tryon (ChatGPT Vision Outfit Stylist + Multi-Image Qwen 2.1 Avatar Try-On)
-  - POST /api/qwen-image (Direct single-image Clothing Qwen 2.1 PNG endpoint)
+  - POST /api/virtual-tryon (ChatGPT Vision and Seedream)
+  - POST /api/qwen-image (Legacy path for direct garment PNG generation)
   - POST /api/forward-downstream (Forward generated PNGs to external API)
   - GET /api/outputs/{filename} (Direct studio PNG retrieval)
 """
@@ -27,14 +27,13 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
-from starlette.concurrency import run_in_threadpool
 
 from app.api.avatar import avatar_router
 from app.api.direct_cloth import reconstruction_router
 from app.api.studio_routes import router as api_router
 from app.api.test_lab import test_lab_router
 from app.api.virtual_tryon import virtual_tryon_router
-from app.core.ai_generation import check_gpu_worker_health
+from app.core.ai_generation.flux1_client import FLUX1_MODEL_LABEL, FLUX1_PARALLEL_JOBS, is_flux1_configured
 from app.core.pipeline.pipeline_config import OUTPUT_DIR
 from app.schemas import HealthResponse
 
@@ -62,14 +61,14 @@ _configure_app_logging()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Startup banner for lightweight API orchestrator (delegates inference to remote GPU)."""
-    print("Arangtik Garment AI ready (Direct 2048x2048 Studio Pipeline -> ChatGPT Vision + Remote GPU Qwen 2.1).")
+    print("Arangtik Garment AI ready (ChatGPT Vision + Seedream via Flux1.ai).")
     yield
 
 
 app = FastAPI(
     title="Arangtik Garment AI",
     version="4.1.0",
-    description="Direct 2048x2048 AI Studio Generator via ChatGPT Vision and Qwen-Image-2.1-Turbo.",
+    description="AI Studio Generator via ChatGPT Vision and Seedream 5.0 Flash.",
     lifespan=lifespan,
 )
 
@@ -141,39 +140,35 @@ async def test_lab_ui():
 @app.get("/health", response_model=HealthResponse)
 @app.get("/api/health", response_model=HealthResponse)
 async def health_check() -> HealthResponse:
-    """Unified system health check and Remote GPU Worker readiness status."""
-    gpu_health = await run_in_threadpool(check_gpu_worker_health)
+    """Report whether the app has credentials for hosted image generation."""
     openai_ready = bool(os.getenv("OPENAI_API_KEY", "").strip())
-
-    remote_gpu_online = bool(gpu_health.get("online", False))
-    gpu_name = gpu_health.get("gpu_name", "Remote GPU Offline") if remote_gpu_online else "Not Connected"
-    workers_total = int(gpu_health.get("workers_total") or (1 if remote_gpu_online else 0))
-    batch_concurrency = max(1, min(workers_total, 10)) if remote_gpu_online else 1
-    backend_type = gpu_health.get("backend", "unconfigured")
+    flux1_ready = is_flux1_configured()
+    batch_concurrency = FLUX1_PARALLEL_JOBS if flux1_ready else 1
 
     return HealthResponse(
         status="ok",
         service="arangtik-garment-ai",
-        flow="Direct 2048x2048 Studio Pipeline (ChatGPT Vision + Remote GPU Qwen 2.1)",
+        flow="Studio Pipeline (ChatGPT Vision + Seedream via Flux1.ai)",
         version="4.1.0",
-        model="Qwen/Qwen-Image-2.1-Turbo",
+        model=FLUX1_MODEL_LABEL,
         docs_url="/docs",
         ui_url="/ui",
         models_loaded={
             "openai_vision_configured": openai_ready,
-            "qwen_gpu_worker_online": remote_gpu_online,
+            "qwen_gpu_worker_online": False,
+            "flux1_configured": flux1_ready,
         },
         hardware={
             "cpu_cores": os.cpu_count() or 1,
-            "device": backend_type if remote_gpu_online else "cpu",
-            "backend": backend_type,
-            "gpu_worker_url": gpu_health.get("url", ""),
-            "cuda_available": remote_gpu_online,
-            "gpu_name": gpu_name,
-            "vram_gb": gpu_health.get("vram_total_gb", 48.0 if remote_gpu_online else 0.0),
-            "workers_live": int(gpu_health.get("workers_live") or 0),
-            "workers_total": workers_total,
+            "device": "hosted",
+            "backend": "flux1",
+            "gpu_worker_url": "",
+            "cuda_available": False,
+            "gpu_name": "Flux1.ai",
+            "vram_gb": 0.0,
+            "workers_live": 0,
+            "workers_total": 0,
             "batch_concurrency": batch_concurrency,
-            "runpod_health": gpu_health.get("runpod_health"),
+            "runpod_health": None,
         },
     )

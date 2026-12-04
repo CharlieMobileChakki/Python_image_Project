@@ -23,7 +23,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
-from app.core.ai_generation import get_worker_capacity
+from app.core.ai_generation.flux1_client import FLUX1_MODEL_LABEL, FLUX1_PARALLEL_JOBS
 from app.core.pipeline.pipeline_config import CLOTH_RESOLUTION, OUTPUT_DIR
 from app.core.pipeline.studio_pipeline import process_garment_pipeline
 from app.core.test_lab.diagnosis import diagnose_failure
@@ -31,8 +31,8 @@ from app.core.test_lab.diagnosis import diagnose_failure
 logger = logging.getLogger(__name__)
 
 BACKEND_VERSION = "4.1.0"
-WORKER_VERSION = os.getenv("ARANGTIK_WORKER_VERSION", "4.1.0-qwen21").strip()
-DEFAULT_MODEL_CHECKPOINT = os.getenv("QWEN_MODEL_NAME", "Qwen/Qwen-Image-2.1-Turbo")
+WORKER_VERSION = "flux1"
+DEFAULT_MODEL_CHECKPOINT = FLUX1_MODEL_LABEL
 DATASET_VERSION = "2.2-p0-clean"
 GPU_COST_PER_SECOND_USD = float(os.getenv("TEST_LAB_GPU_COST_PER_SEC", "0.00031"))
 
@@ -49,7 +49,7 @@ LEGACY_RESULTS_PATH = LEGACY_CASES_DIR / "verification_results.json"
 
 _PIPELINE_HASH_FILES = (
     "app/core/ai_generation/prompt_generator.py",
-    "app/core/ai_generation/qwen_client.py",
+    "app/core/ai_generation/flux1_client.py",
     "app/core/image_processing/smart_router.py",
     "app/core/image_processing/studio_composer.py",
     "app/core/image_processing/geometry_profiler.py",
@@ -825,11 +825,7 @@ class TestLabManager:
     def _resolve_concurrency(self, requested: int | str) -> int:
         if isinstance(requested, int) and requested >= 1:
             return min(4, requested)
-        try:
-            cap = int(get_worker_capacity())
-        except Exception:
-            cap = 1
-        return max(1, min(4, cap))
+        return FLUX1_PARALLEL_JOBS
 
     def start_run(
         self,

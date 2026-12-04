@@ -1272,6 +1272,7 @@ def build_qwen_tryon_prompt(
     pose_variant: int = 0,
     pose_direction: str | None = None,
     eyewear_on_face: bool | None = None,
+    compact: bool = False,
 ) -> tuple[str, int]:
     """Build crisp, identity-anchored `<image1>`, `<image2>`, ... multi-image Qwen-2.1 prompt."""
     outerwear_entries = []
@@ -1589,4 +1590,25 @@ def build_qwen_tryon_prompt(
         + "POSE: " + dynamic_pose_desc + " "
     )
     final_scope = " Keep the selected reference inventory and any specified black base layers exact. Leave all other wardrobe slots empty."
+    if compact:
+        garment_details = " ".join(
+            f"From <image{index}> keep original colors ({garment.get('colors', '')}), "
+            f"fabric ({garment.get('fabric_texture') or garment.get('fabric_type') or 'as pictured'}), "
+            "embroidery, closures and visible logos in their original positions."
+            for index, garment in enumerate(selected_garments, 2)
+        )
+        styling = (
+            f"Additional lighting, backdrop or pose only: {custom_prompt.strip()[:500]}. "
+            if custom_prompt and (_has_bag_reference(selected_accessories) or not _BAG_TERMS.search(custom_prompt))
+            else ""
+        )
+        return (
+            priority
+            + "Keep the face, skin tone, hair, eyewear and body proportions of <image1> unchanged. "
+            + (f"Identity details: {forensic_face_details[:500]}. " if forensic_face_details else "")
+            + layering_directive + " " + garment_details + " "
+            + "Use a clean seamless studio background and natural grounded shadows. "
+            + photo_direction + " " + styling + final_scope,
+            next_tag_idx - 1,
+        )
     return priority + " ".join(sections) + final_scope, next_tag_idx - 1

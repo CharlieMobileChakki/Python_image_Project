@@ -1,4 +1,4 @@
-"""FastAPI router for Direct Qwen-Image-2.1-Turbo Garment Generation."""
+"""FastAPI router for direct garment image generation."""
 from __future__ import annotations
 
 import io
@@ -12,10 +12,9 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.ai_generation import (
     analyze_garment_and_build_prompts,
-    generate_garment_via_gpu,
-    is_gpu_worker_configured,
     is_jewelry_domain,
 )
+from app.core.ai_generation.flux1_client import FLUX1_MODEL_LABEL, generate_image_via_flux1, is_flux1_configured
 from app.core.image_processing.smart_router import (
     ProcessingRoute,
     classify_image_processing_route,
@@ -24,7 +23,7 @@ from app.core.image_processing.smart_router import (
 from app.core.pipeline.pipeline_config import CLOTH_CANVAS_SIZE, CLOTH_RESOLUTION
 
 logger = logging.getLogger(__name__)
-reconstruction_router = APIRouter(tags=["Qwen Studio Generation"])
+reconstruction_router = APIRouter(tags=["Studio Generation"])
 
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 
@@ -56,7 +55,7 @@ def _run_qwen_pipeline_sync(
     guidance_scale: float,
     seed: Optional[int],
 ) -> tuple[bytes, dict]:
-    """Generate apparel with Qwen and export a 2048x2048 white-background PNG."""
+    """Generate apparel and export a 2048x2048 white-background PNG."""
     from app.core.image_processing.content_validation import validate_image_subject
 
     if is_jewelry_domain(target_garment):
@@ -87,7 +86,9 @@ def _run_qwen_pipeline_sync(
         return buf.getvalue(), meta
 
     from app.core.image_processing import validate_product_output
-    from app.core.pipeline.studio_pipeline import cloth_generation_size, get_optimal_item_reference_crop, prepare_cloth_canvas
+    from app.core.pipeline.studio_pipeline import (
+        build_seedream_cloth_prompt, cloth_generation_size, get_optimal_item_reference_crop, prepare_cloth_canvas,
+    )
 
     plans = analyze_garment_and_build_prompts(
         image_rgb=original_pil,
@@ -103,17 +104,11 @@ def _run_qwen_pipeline_sync(
     )
 
     generation_size = cloth_generation_size(primary)
-    generated_raw, gpu_meta = generate_garment_via_gpu(
+    generated_raw, gpu_meta = generate_image_via_flux1(
         reference_image=ref_crop,
-        prompt=primary["prompt"],
-        negative_prompt=primary.get("negative_constraints"),
-        steps=steps,
-        guidance_scale=guidance_scale,
-        seed=seed,
+        prompt=build_seedream_cloth_prompt(primary),
         width=generation_size[0],
         height=generation_size[1],
-        preserve_reference=True,
-        vae_tiling=True,
     )
 
     direct_img = prepare_cloth_canvas(generated_raw, generation_size)
@@ -123,8 +118,8 @@ def _run_qwen_pipeline_sync(
     buf = io.BytesIO()
     direct_img.save(buf, format="PNG", compress_level=1)
     meta = {
-        "model": gpu_meta.get("model", "Qwen/Qwen-Image-2.1-Turbo"),
-        "gpu_name": gpu_meta.get("gpu_name", "Remote GPU"),
+        "model": gpu_meta.get("model", FLUX1_MODEL_LABEL),
+        "gpu_name": gpu_meta.get("gpu_name", "Flux1.ai"),
         "inference_time_sec": str(gpu_meta.get("inference_time_sec", "0")),
         "seed": str(gpu_meta.get("seed", "")),
         "prompt_source": primary.get("prompt_source", "default"),
@@ -138,7 +133,7 @@ def _run_qwen_pipeline_sync(
 
 @reconstruction_router.post(
     "/qwen-image",
-    summary="Direct ChatGPT Vision + Remote GPU Qwen-Image-2.1-Turbo Garment Generation",
+    summary="Direct ChatGPT Vision and Seedream garment generation",
     response_class=Response,
     responses={200: {"content": {"image/png": {}}}},
 )
@@ -146,14 +141,13 @@ async def qwen_image_endpoint(
     original_image: UploadFile = File(..., description="Original reference photograph."),
     target_garment: str = Form("all", description="Target garment filter: 'all', 'upper_clothes', 'pants', 'dress', 'skirt', 'saree', 'lehenga'."),
     prompt: Optional[str] = Form(None, description="Optional custom prompt override (auto-generated via ChatGPT Vision if omitted)."),
-    steps: int = Form(8, description="Denoising inference steps on GPU."),
-    guidance_scale: float = Form(1.0, description="Guidance scale."),
-    seed: Optional[int] = Form(None, description="Optional random seed."),
+    steps: int = Form(8, description="Legacy generation parameter retained for API compatibility."),
+    guidance_scale: float = Form(1.0, description="Legacy generation parameter retained for API compatibility."),
+    seed: Optional[int] = Form(None, description="Legacy generation parameter retained for API compatibility."),
 ):
     """Generate a 2048x2048 studio white-background garment PNG from a photo."""
-    configured, info = is_gpu_worker_configured()
-    if not configured:
-        raise HTTPException(status_code=503, detail=info)
+    if not is_flux1_configured():
+        raise HTTPException(status_code=503, detail="Image generation requires FLUX1_API_KEY on the app server.")
 
     raw_bytes = await _read_upload(original_image)
     original_pil = _decode_pil_rgb(raw_bytes, original_image.filename or "original_image")
@@ -173,8 +167,8 @@ async def qwen_image_endpoint(
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
-        logger.exception("Flow B Qwen generation failed: %s", exc)
-        raise HTTPException(status_code=500, detail=f"Qwen garment generation failed: {exc}") from exc
+        logger.exception("Direct garment generation failed: %s", exc)
+        raise HTTPException(status_code=500, detail=f"Garment generation failed: {exc}") from exc
     finally:
         await original_image.close()
 

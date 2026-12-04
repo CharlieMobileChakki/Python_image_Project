@@ -417,7 +417,6 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
 
         def fake_gpu(reference_image, prompt, width=None, height=None, seed=None, **kwargs):
             captured_calls.append((reference_image, prompt, width, height))
-            self.assertTrue(kwargs["preserve_reference"])
             return Image.new("RGB", (width or 768, height or 1024), (230, 232, 238)), {
                 "model": "Qwen/Qwen-Image-2.1-Turbo",
                 "gpu_name": "NVIDIA A40",
@@ -426,9 +425,9 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir, patch.object(
             virtual_tryon, "OUTPUT_DIR", Path(tmpdir)
         ), patch.object(
-            virtual_tryon, "is_gpu_worker_configured", return_value=(True, "https://api.runpod.ai/v2/ep_ok")
+            virtual_tryon, "is_flux1_configured", return_value=True
         ), patch.object(
-            virtual_tryon, "generate_garment_via_gpu", side_effect=fake_gpu
+            virtual_tryon, "generate_image_via_flux1", side_effect=fake_gpu
         ), patch.dict(
             os.environ, {"OPENAI_API_KEY": ""}, clear=False
         ):

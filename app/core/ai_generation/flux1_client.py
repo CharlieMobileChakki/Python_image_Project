@@ -1,20 +1,26 @@
-"""Hosted Seedream image editing for Jewellery Studio."""
+"""Hosted Seedream image editing for the studio pipelines."""
 from __future__ import annotations
 
 import base64
 import io
+import logging
+import math
 import os
 import re
 import time
 from uuid import uuid4
 
 import httpx
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 _GENERATIONS_URL = "https://flux1.ai/api/v1/generations"
 _MODEL_ID = "seedream-5-0-flash"
+FLUX1_MODEL_LABEL = "Seedream 5.0 Flash (Flux1.ai)"
+FLUX1_PARALLEL_JOBS = 2
+_ASPECT_RATIOS = ("1:1", "4:3", "3:4", "16:9", "9:16", "3:2", "2:3", "2:1", "1:2", "21:9")
 _TRANSIENT = {429, 500, 502, 503, 504}
 _TERMINAL = {"succeeded", "failed", "rejected"}
+logger = logging.getLogger(__name__)
 
 
 def generate_jewelry_via_flux1(
@@ -23,20 +29,44 @@ def generate_jewelry_via_flux1(
     prompt: str,
     negative_prompt: str | None = None,
 ) -> tuple[Image.Image, dict]:
-    """Submit one square 2K edit, wait for it, and download the image."""
+    """Generate a square 2K studio image."""
+    return generate_image_via_flux1(reference_image=reference_image, prompt=prompt, negative_prompt=negative_prompt)
+
+
+def is_flux1_configured() -> bool:
+    return bool(os.getenv("FLUX1_API_KEY", "").strip())
+
+
+def generate_image_via_flux1(
+    *,
+    reference_image: Image.Image | list[Image.Image],
+    prompt: str,
+    width: int = 2048,
+    height: int = 2048,
+    negative_prompt: str | None = None,
+) -> tuple[Image.Image, dict]:
+    """Submit one edit with the closest supported aspect ratio and requested output canvas."""
     key = os.getenv("FLUX1_API_KEY", "").strip()
     if not key:
-        raise RuntimeError("Jewelry Studio requires FLUX1_API_KEY on the app server.")
+        raise RuntimeError("Image generation requires FLUX1_API_KEY on the app server.")
+    if min(width, height) <= 0:
+        raise ValueError("Image dimensions must be positive.")
 
     references = [reference_image] if isinstance(reference_image, Image.Image) else reference_image
     if not 1 <= len(references) <= 10:
-        raise ValueError("Flux1.ai needs one to ten jewelry reference photos.")
+        raise ValueError("Flux1.ai needs one to ten reference photos.")
 
     instructions = re.sub(r"<image(\d+)>", r"reference image \1", prompt).strip()
-    if negative_prompt:
-        instructions += f"\nAvoid these changes or objects: {negative_prompt}."
-    if not instructions.strip() or len(instructions) > 5000:
-        raise ValueError("The Flux1.ai jewelry prompt must contain 1 to 5000 characters.")
+    if not instructions:
+        raise ValueError("The Flux1.ai prompt must not be empty.")
+    exclusions = f"\nAvoid these changes or objects: {negative_prompt[:1000]}." if negative_prompt else ""
+    available = 5000 - len(exclusions)
+    if len(instructions) > available:
+        # Keep both the leading reference instructions and the final output constraints.
+        head = available * 3 // 4
+        tail = available - head - 1
+        instructions = instructions[:head].rstrip() + "\n" + instructions[-tail:].lstrip()
+    instructions += exclusions
 
     images = []
     for photo in references:
@@ -46,12 +76,18 @@ def generate_jewelry_via_flux1(
         reference.save(buffer, format="PNG")
         images.append(f"data:image/png;base64,{base64.b64encode(buffer.getvalue()).decode('ascii')}")
 
+    def aspect_distance(value: str) -> float:
+        w, h = map(int, value.split(":"))
+        return abs(math.log((width / height) / (w / h)))
+
+    long_edge = max(width, height)
+    resolution = "1K" if long_edge <= 1024 else "1.5K" if long_edge <= 1536 else "2K"
     body = {
         "model": _MODEL_ID,
         "prompt": instructions,
         "images": images,
-        "aspect_ratio": "1:1",
-        "resolution": "2K",
+        "aspect_ratio": min(_ASPECT_RATIOS, key=aspect_distance),
+        "resolution": resolution,
     }
     auth = {"Authorization": f"Bearer {key}"}
     submit_headers = {**auth, "Idempotency-Key": uuid4().hex}
@@ -88,28 +124,40 @@ def generate_jewelry_via_flux1(
 
             status = job.get("status")
             if status not in _TERMINAL:
-                raise RuntimeError(f"Flux1.ai jewelry generation timed out ({job_id}).")
+                raise RuntimeError(f"Flux1.ai image generation timed out ({job_id}).")
             if status != "succeeded":
                 error = (job.get("error") or {}).get("code", "provider_error")
-                raise RuntimeError(f"Flux1.ai jewelry generation {status} ({error}, {job_id}).")
+                raise RuntimeError(f"Flux1.ai image generation {status} ({error}, {job_id}).")
 
             results = (job.get("output") or {}).get("images") or []
             if not results or not isinstance(results[0].get("url"), str):
-                raise RuntimeError(f"Flux1.ai returned no jewelry image ({job_id}).")
+                raise RuntimeError(f"Flux1.ai returned no output image ({job_id}).")
             url = httpx.URL(results[0]["url"])
             if url.scheme != "https" or url.host != "r2.flux1.ai" or url.port not in (None, 443) or url.userinfo:
-                raise RuntimeError(f"Flux1.ai returned an unexpected jewelry image URL ({job_id}).")
+                raise RuntimeError(f"Flux1.ai returned an unexpected image URL ({job_id}).")
             response = client.get(url)
             response.raise_for_status()
             with Image.open(io.BytesIO(response.content)) as image:
                 result = image.convert("RGB")
     except httpx.HTTPStatusError as exc:
-        raise RuntimeError(f"Flux1.ai jewelry request returned HTTP {exc.response.status_code}.") from exc
+        try:
+            details = exc.response.json()
+        except ValueError:
+            details = {}
+        if isinstance(details, dict):
+            error = details.get("error")
+            code = error.get("code") if isinstance(error, dict) else error
+            issues = details.get("issues") or (error.get("issues") if isinstance(error, dict) else None)
+            logger.warning("Flux1.ai request failed | status=%s code=%s issues=%s",
+                           exc.response.status_code, code, issues)
+        raise RuntimeError(f"Flux1.ai request returned HTTP {exc.response.status_code}.") from exc
     except (httpx.RequestError, ValueError, UnidentifiedImageError) as exc:
-        raise RuntimeError("Flux1.ai jewelry request or image download could not be read.") from exc
+        raise RuntimeError("Flux1.ai request or image download could not be read.") from exc
 
+    if result.size != (width, height):
+        result = ImageOps.fit(result, (width, height), Image.Resampling.LANCZOS)
     return result, {
-        "model": "Seedream 5.0 Flash (Flux1.ai)",
+        "model": FLUX1_MODEL_LABEL,
         "job_id": job_id,
         "conditioning_applied": True,
         "credits": job.get("credits"),

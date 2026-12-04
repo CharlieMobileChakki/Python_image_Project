@@ -232,7 +232,7 @@ class TestAvatarStudio(unittest.TestCase):
         self.assertEqual(dumped["resolution"], "1024x1024")
 
     @patch("app.core.avatar.avatar_pipeline.analyze_avatar_identity")
-    @patch("app.core.avatar.avatar_pipeline.generate_garment_via_gpu")
+    @patch("app.core.avatar.avatar_pipeline.generate_image_via_flux1")
     def test_full_avatar_pipeline_execution(self, mock_gpu, mock_analyze):
         """Verify avatar generation uses a native 2K, lossless-reference render."""
         mock_analyze.return_value = {
@@ -267,7 +267,6 @@ class TestAvatarStudio(unittest.TestCase):
         self.assertIsNotNone(result["avatar_base64"])
         self.assertTrue(result["avatar_base64"].startswith("data:image/png;base64,"))
         self.assertEqual(result["resolution"], "2048x2048")
-        self.assertTrue(mock_gpu.call_args.kwargs["preserve_reference"])
         self.assertEqual(mock_gpu.call_args.kwargs["width"], 2048)
         self.assertEqual(result["halo_color"], "soft_blue")
         self.assertEqual(result["doodle_accent"], "crown")

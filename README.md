@@ -1,19 +1,19 @@
 # Arangtik Garment AI — Direct 2048×2048 Studio Generator
 
-Lightweight FastAPI orchestrator and web UI that pairs **ChatGPT Vision** with a remote **Qwen/Qwen-Image-2.1-Turbo** GPU worker (RunPod Serverless or HTTP GPU servers) for apparel catalog photos. The jewelry endpoint uses OpenAI Vision for prompt preparation and Qwen for generation, returning native **`2048×2048` PNGs** with matching sets kept together.
+FastAPI and web UI that use **ChatGPT Vision** for photo analysis and **Seedream 5.0 Flash via Flux1.ai** for clothes, jewelry, try-on, and avatars.
 
 ## Stack
 
 - **API & Web UI:** Python 3.12 + FastAPI + Uvicorn + HTTPX + OpenCV/Pillow
 - **Prompt Generation:** OpenAI Vision (`gpt-4o-mini` / `gpt-4o`)
-- **GPU Synthesis:** `Qwen/Qwen-Image-2.1-Turbo` (`bfloat16`) via RunPod Serverless Queue or FastAPI HTTP worker (`gpu_worker/`)
+- **Image Synthesis:** Seedream 5.0 Flash (`seedream-5-0-flash`) via the hosted Flux1.ai API
 
 ## Quick Setup (Windows / Linux)
 
 ```bash
 pip install -r requirements.txt
 cp .env.example .env
-# Set OPENAI_API_KEY, QWEN_REMOTE_URL, RUNPOD_API_KEY in .env
+# Set OPENAI_API_KEY and FLUX1_API_KEY in .env on the app server.
 uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
@@ -34,13 +34,13 @@ custom-prompt and direct catalogue requests, and requires OPENAI_API_KEY.
 - `POST /api/qwen-image` — Direct single-image **Cloth-only** PNG response endpoint
 - `POST /api/forward-downstream` — Forward generated job PNGs in a single multipart request to an external API
 - `GET /api/outputs/{filename}` — Retrieve generated studio PNG
-- `GET /health` — Backend and remote GPU cluster health telemetry
+- `GET /health` — Backend health and Flux1.ai configuration status
 
-Cloth Studio requests native 2048×2048 when the garment analysis identifies embroidery. Other generated garments render at 1024×1024 and are resampled to a 2048×2048 PNG. Both use a lossless reference. Photos already isolated on a catalog background keep the direct processing path and are fitted onto the same canvas. The older `QWEN_APPAREL_SIZE` setting no longer controls these endpoints.
+Cloth Studio requests 2K when the garment analysis identifies embroidery. Other generated garments render at 1K and are resampled to a 2048×2048 PNG. Both use a lossless reference. Photos already isolated on a catalog background keep the direct processing path and are fitted onto the same canvas.
 
 Try-On pairs the uploaded garments first. A selected look missing a top or bottom gets a plain black base layer in that slot. A complete dress or salwar suit already covers both slots. Generated base layers appear in `garment_details` with `is_complementary: true` and `index: null`.
 
-## GPU Worker Deployment
+## Hosted generation
 
 Try-On plans each look's pose with an additional OpenAI request using the existing
 Vision-derived garment and accessory descriptions. Explicit pose preferences guide
@@ -49,15 +49,6 @@ direction, source and optional rationale. Missing configuration, invalid respons
 or planner failures use the existing deterministic pose fallback. This adds request
 latency and API cost per look; identity and garment fidelity still require visual QA.
 
-Virtual Try-On defaults to native 1024x1344 generation with a face-reference canvas
-of up to 896x896 pixels. The worker preserves the first reference at up to 896 pixels
-even with multiple garment references. Restart the API and redeploy the GPU worker
-to apply both changes. Existing TRYON_OUTPUT_WIDTH/TRYON_OUTPUT_HEIGHT environment
-settings override the default. Use standard quality for a lower-memory preview.
-Higher resolution increases GPU memory use and latency; validate on the deployed GPU.
-These settings preserve available detail, but cannot recover missing source detail or
-guarantee identity similarity at arbitrary zoom levels.
-
-See [docs/runpod_deployment.md](docs/runpod_deployment.md) for RunPod Serverless GitHub deployment and HTTP GPU worker setup.
+Try-On sends the portrait first, followed by the selected garments and accessories. Seedream generates at the closest supported aspect ratio and up to 2K. The backend fits the result to the requested canvas so the existing output dimensions still apply. Seed, step count and guidance fields remain accepted on legacy routes for compatibility. The Seedream API accepts reference photos and prompt text rather than these inference controls.
 
 See [docs/nodejs_integration.md](docs/nodejs_integration.md) for the Jewelry Studio API contract and a Node.js integration example.

@@ -348,8 +348,7 @@ class TestProductionWebUIApiIntegration:
 
         with (
             patch("app.core.pipeline.studio_pipeline.analyze_garment_and_build_prompts", return_value=mock_plans),
-            patch("app.core.pipeline.studio_pipeline.generate_garment_via_gpu", side_effect=fake_gpu) as gpu,
-            patch("app.core.pipeline.studio_pipeline.get_worker_capacity", return_value=2),
+            patch("app.core.pipeline.studio_pipeline.generate_image_via_flux1", side_effect=fake_gpu) as gpu,
         ):
             raw_res = process_garment_pipeline(image_bytes=img_bytes, target_garment="all")
 
@@ -362,17 +361,12 @@ class TestProductionWebUIApiIntegration:
         assert full_reference.getpixel((20, 450)) == (255, 255, 255)  # Outside the garment boxes
         assert full_reference.getpixel((210, 150)) == scene_photo.getpixel((251, 176))
         assert full_reference.getpixel((60, 400)) == scene_photo.getpixel((101, 426))  # Drape
-        assert call["prompt"].startswith("Reconstruct the clothing as a single invisible ghost mannequin")
-        assert "Remove the reference wearer completely" in call["prompt"]
+        assert call["prompt"].startswith("Create one front-facing apparel catalog photograph")
         assert "empty garment openings" in call["prompt"]
-        assert "raised arm" in call["negative_prompt"]
-        assert "hair" in call["negative_prompt"]
-        assert "Required visible outfit piece: retain the uploaded dupatta" in call["prompt"]
-        assert call["preserve_reference"] is True
-        assert "single invisible ghost mannequin" in call["prompt"]
+        assert "one assembled outfit" in call["prompt"]
+        assert call["negative_prompt"] is None
         assert "pink floral embroidery" in call["prompt"]
         assert "Straight-cut white cotton pants" in call["prompt"]
-        assert "embroidered trouser or skirt hems" in call["prompt"]
         assert "Ivory dupatta with a pink embroidered border" in call["prompt"]
 
         # Validate exact FastAPI response_model=ProcessGarmentResponse serialization
@@ -457,7 +451,7 @@ def test_outfit_retries_wearer_removal_before_saving(tmp_path, retry_has_wearer)
     }
     with (
         patch.object(pipeline, "OUTPUT_DIR", tmp_path),
-        patch.object(pipeline, "generate_garment_via_gpu", side_effect=[(source, {}), (catalog, {})]) as gpu,
+        patch.object(pipeline, "generate_image_via_flux1", side_effect=[(source, {}), (catalog, {})]) as gpu,
         patch.object(pipeline, "detect_human_presence", side_effect=[True, retry_has_wearer]),
     ):
         if retry_has_wearer:
@@ -470,7 +464,7 @@ def test_outfit_retries_wearer_removal_before_saving(tmp_path, retry_has_wearer)
             assert (tmp_path / result["image"]).read_bytes().startswith(b"\x89PNG")
 
     assert gpu.call_count == 2
-    assert gpu.call_args.kwargs["guidance_scale"] > gpu.call_args_list[0].kwargs["guidance_scale"]
+    assert gpu.call_args.kwargs["prompt"].startswith("Product-only ghost mannequin photography.")
 
 
 def test_cloth_rejects_worker_output_with_unexpected_resolution():

@@ -24,7 +24,7 @@
     </div>
 
     <div class="header-actions">
-      <div id="gpuPill" class="gpu-pill" onclick="updateGpuUrl()" style="cursor: pointer;" title="Click to update GPU Worker URL">
+      <div id="gpuPill" class="gpu-pill" title="Hosted image provider configuration">
         <span id="gpuDot" class="pulse-dot amber"></span>
         <span id="gpuText">Checking GPU Status...</span>
       </div>
@@ -57,11 +57,11 @@
         <div class="banner-icon">⚡</div>
         <div class="banner-details">
           <h3>Direct 3D Cloth Studio (API &amp; Web UI)</h3>
-          <p>Clothing-Only Pipeline (POST /api/generate-cloth): ChatGPT Vision ➔ Remote GPU Qwen-Image-2.1-Turbo ➔ 2048×2048 White-BG PNG</p>
+          <p>Clothing-Only Pipeline (POST /api/generate-cloth): ChatGPT Vision ➔ Seedream 5.0 Flash ➔ 2048×2048 White-BG PNG</p>
         </div>
       </div>
       <div class="banner-tags">
-        <span id="bannerGpuPill" class="mode-pill flow-b">Connecting GPU...</span>
+        <span id="bannerGpuPill" class="mode-pill flow-b">Checking Flux1.ai...</span>
         <span class="mode-pill flow-a">2048×2048 Cloth PNG</span>
       </div>
     </div>
@@ -213,7 +213,7 @@
               </div>
               <div class="tracker-item" id="trackerStep2">
                 <span id="trackerDot2">○</span>
-                <span>2. Studio Generation (Qwen-2.1 GPU ➔ 2048×2048 PNG)</span>
+                <span>2. Studio Generation (Seedream 5.0 Flash ➔ 2048×2048 PNG)</span>
               </div>
             </div>
             <span id="elapsedTimer" style="display: inline-block; margin-top: 12px; font-size: 11px; font-family: monospace; color: var(--accent-primary);">Time: 0.0s</span>
@@ -377,7 +377,7 @@
             <div id="jewelryProgressContainer" class="progress-card" style="display: none;">
               <div class="pulse-spinner"></div>
               <h4 style="font-size: 14px; font-weight: 700; color: var(--text-primary);">Generating 2048×2048 Luxury Jewelry Studio...</h4>
-              <p id="jewelryProgressSubtitle" style="font-size: 12px; color: var(--text-secondary); margin-top: 4px;">Preparing the jewelry prompt and generating a 2K studio image with Qwen</p>
+              <p id="jewelryProgressSubtitle" style="font-size: 12px; color: var(--text-secondary); margin-top: 4px;">Preparing the jewelry prompt and generating a 2K studio image with Seedream</p>
               <span id="jewelryElapsedTimer" style="display: inline-block; margin-top: 12px; font-size: 11px; font-family: monospace; color: var(--accent-primary);">Time: 0.0s</span>
             </div>
           </div>
@@ -702,7 +702,7 @@
             <div id="avatarProgressContainer" class="progress-card" style="display: none;">
               <div class="pulse-spinner"></div>
               <h4 id="avatarProgressTitle" style="font-size: 14px; font-weight: 700; color: var(--text-primary);">Rendering Avatar...</h4>
-              <p id="avatarProgressSubtitle" style="font-size: 12px; color: var(--text-secondary); margin-top: 4px;">Extracting facial identity, hair texture &amp; rendering pastel halo card via Qwen-2.1-Turbo</p>
+              <p id="avatarProgressSubtitle" style="font-size: 12px; color: var(--text-secondary); margin-top: 4px;">Extracting facial identity, hair texture &amp; rendering pastel halo card via Seedream</p>
               <span id="avatarElapsedTimer" style="display: inline-block; margin-top: 12px; font-size: 11px; font-family: monospace; color: var(--accent-primary);">Time: 0.0s</span>
             </div>
           </div>
@@ -720,92 +720,30 @@
     let timerInterval = null;
     let statusPollInterval = null;
     let batchConcurrency = 1;
-    let currentGpuUrl = '';
-
-    function formatRunpodStateText(rpHealth) {
-      if (!rpHealth) return '';
-      const w = rpHealth.workers || {};
-      const j = rpHealth.jobs || {};
-      const q = Number(j.inQueue || 0);
-      if (Number(w.running || 0) > 0) return `⚡ GPU Running Qwen-2.1 (Generating 2048×2048 PNG...)`;
-      if (Number(w.initializing || 0) > 0) return `⏳ Cold Start: Booting RunPod GPU worker (Queue: ${q})...`;
-      if (Number(w.throttled || 0) > 0) return `⚠️ RunPod GPU Throttled — waiting for free 48GB GPU (Queue: ${q})`;
-      if (q > 0) return `🕒 Waiting in RunPod queue (${q} pending)...`;
-      if (Number(w.idle || 0) > 0 || Number(w.ready || 0) > 0) return `⚡ Warm RunPod GPU ready (~9.5s generation)`;
-      return '';
+    function imageProviderStatus(health) {
+      return health.models_loaded?.flux1_configured ? 'Seedream image generation' : 'Flux1.ai key missing on server';
     }
 
     async function checkHardware() {
-      const gpuDot = document.getElementById('gpuDot');
-      const gpuText = document.getElementById('gpuText');
+      const providerDot = document.getElementById('gpuDot');
+      const providerText = document.getElementById('gpuText');
       try {
-        const res = await fetch('/health');
-        if (!res.ok) throw new Error('Health check failed');
-        const data = await res.json();
-        const gpuOnline = data.models_loaded && data.models_loaded.qwen_gpu_worker_online;
-        const hw = data.hardware || {};
-        currentGpuUrl = hw.gpu_worker_url || '';
-        const workersTotal = Math.max(1, Number(hw.workers_total || 1));
-        batchConcurrency = Math.max(1, Math.min(10, Number(hw.batch_concurrency || 1)));
-        const rp = hw.runpod_health || null;
-        const rpWorkers = (rp && rp.workers) || {};
-
-        const gpuName = hw.gpu_name || 'RunPod Serverless GPU';
-        const vramText = hw.vram_gb ? `${hw.vram_gb}GB VRAM` : '48GB VRAM';
-        const scaleTag = workersTotal > 1 ? ` • ${workersTotal}x Auto-Scale` : '';
-
-        if (gpuOnline) {
-          const isThrottled = Number(rpWorkers.throttled || 0) > 0 && Number(hw.workers_live || 0) === 0;
-          const isInit = Number(rpWorkers.initializing || 0) > 0 && Number(rpWorkers.running || 0) === 0;
-          gpuDot.className = isThrottled ? 'pulse-dot amber' : 'pulse-dot';
-          const stateLabel = isThrottled ? 'Throttled - Busy' : (isInit ? 'Initializing' : 'Connected');
-          gpuText.textContent = `${gpuName} • ${vramText}${scaleTag} (${stateLabel})`;
-          const bannerPill = document.getElementById('bannerGpuPill');
-          if (bannerPill) bannerPill.textContent = workersTotal > 1 ? `${gpuName} (${workersTotal}x Parallel)` : `${gpuName} Active`;
-          document.getElementById('gpuPill').title = `Connected to ${currentGpuUrl} (Click to change)`;
-        } else {
-          batchConcurrency = 1;
-          gpuDot.className = 'pulse-dot amber';
-          gpuText.textContent = 'GPU Offline • Click to Connect';
-          const bannerPill = document.getElementById('bannerGpuPill');
-          if (bannerPill) bannerPill.textContent = 'GPU Offline';
-          document.getElementById('gpuPill').title = `GPU Offline (${currentGpuUrl || 'not configured'}). Click to set RunPod or HTTP GPU URL.`;
-        }
-      } catch (err) {
-        gpuDot.className = 'pulse-dot amber';
-        gpuText.textContent = 'Server Online (Checking GPU)';
+        const response = await fetch('/health');
+        if (!response.ok) throw new Error('Health check failed');
+        const health = await response.json();
+        const configured = health.models_loaded?.flux1_configured;
+        const label = configured ? 'Seedream 5.0 Flash ? Flux1.ai' : 'Flux1.ai key missing on server';
+        batchConcurrency = Math.max(1, Math.min(10, Number(health.hardware?.batch_concurrency || 1)));
+        providerDot.className = configured ? 'pulse-dot' : 'pulse-dot amber';
+        providerText.textContent = label;
+        const banner = document.getElementById('bannerGpuPill');
+        if (banner) banner.textContent = label;
+      } catch {
+        providerDot.className = 'pulse-dot amber';
+        providerText.textContent = 'Provider status unavailable';
       }
     }
     window.addEventListener('DOMContentLoaded', checkHardware);
-
-    async function updateGpuUrl() {
-      const newUrl = prompt(
-        'Enter GPU Endpoint URL (RunPod Serverless or HTTP Server):\n(Example: https://api.runpod.ai/v2/<ENDPOINT_ID>  or  http://<GPU_IP>:8001)',
-        currentGpuUrl || 'https://api.runpod.ai/v2/'
-      );
-      if (!newUrl || !newUrl.trim() || newUrl.trim() === 'https://') return;
-
-      const gpuText = document.getElementById('gpuText');
-      const gpuDot = document.getElementById('gpuDot');
-      gpuText.textContent = 'Connecting to GPU Endpoint...';
-      gpuDot.className = 'pulse-dot amber';
-
-      try {
-        const formData = new FormData();
-        formData.append('url', newUrl.trim());
-        const res = await fetch('/api/set-gpu-url', { method: 'POST', body: formData });
-        const data = await res.json();
-        if (data.online) {
-          alert('GPU Endpoint Connected Successfully!\nGPU: ' + (data.gpu_health.gpu_name || 'Remote GPU'));
-        } else {
-          alert('GPU URL saved, but health check returned offline:\n' + (data.gpu_health.detail || 'Verify endpoint URL and API key in .env.'));
-        }
-        checkHardware();
-      } catch (err) {
-        alert('Failed to update GPU URL: ' + err.message);
-        checkHardware();
-      }
-    }
 
     function handleFileSelect(e) {
       const files = Array.from(e.target.files);
@@ -1029,7 +967,7 @@
           const res = await fetch('/health');
           if (!res.ok) return;
           const data = await res.json();
-          const msg = formatRunpodStateText(data.hardware && data.hardware.runpod_health);
+          const msg = imageProviderStatus(data);
           if (msg && subtitleEl && dot2.textContent === '⟳') {
             subtitleEl.textContent = msg;
           }
@@ -1137,7 +1075,7 @@
         selectQueueIndex(pendingIndices[0]);
         startScanning();
         const subtitleEl = document.getElementById('progressSubtitle');
-        if (subtitleEl) subtitleEl.textContent = `Running ${pendingIndices.length} images in parallel (${maxParallel}x GPU workers)...`;
+        if (subtitleEl) subtitleEl.textContent = `Running ${pendingIndices.length} images in parallel (${maxParallel} at a time)...`;
 
         let lastRenderedResult = null;
         let lastError = null;
@@ -1335,7 +1273,7 @@
         ${deltaBadge}
         ${qualityScore}
         <div class="telemetry-badge">Canvas: <strong>${activeGarment.resolution || '2048×2048'} PNG</strong></div>
-        <div class="telemetry-badge">Engine: <strong>${escapeHtml(activeGarment.engine || 'NVIDIA GPU Turbo')}</strong></div>
+        <div class="telemetry-badge">Engine: <strong>${escapeHtml(activeGarment.engine || 'Seedream 5.0 Flash')}</strong></div>
         <div class="telemetry-badge" ${timeTitle}>Time: <strong>${elapsedSec}s</strong></div>
       `;
 
@@ -1991,7 +1929,7 @@
           const r = await fetch('/health');
           if (!r.ok) return;
           const d = await r.json();
-          const st = formatRunpodStateText(d.hardware && d.hardware.runpod_health);
+          const st = imageProviderStatus(d);
           if (st) document.getElementById('tryonProgressSubtitle').textContent = st;
         } catch (e) {}
       }, 2500);
@@ -2279,7 +2217,7 @@
           <span class="telemetry-item">Halo: <strong>${data.halo_color || 'soft_blue'}</strong></span>
           <span class="telemetry-item">Doodle: <strong>${data.doodle_accent || 'crown'}</strong></span>
           <span class="telemetry-item">Time: <strong>${data.processing_time_sec || ((performance.now() - tStart) / 1000).toFixed(1)}s</strong></span>
-          <span class="telemetry-item">Engine: <strong>${data.gpu_name || data.engine || 'Qwen-2.1-Turbo'}</strong></span>
+          <span class="telemetry-item">Engine: <strong>${data.gpu_name || data.engine || 'Seedream 5.0 Flash'}</strong></span>
         `;
 
         // Render Identity Breakdown Card

@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse, Response
 from starlette.concurrency import run_in_threadpool
 
 from app.core.ai_generation.prompt_generator import analyze_jewelry_and_build_prompts, analyze_jewelry_views, is_jewelry_domain
+from app.core.ai_generation.flux1_client import FLUX1_PARALLEL_JOBS
 from app.core.image_processing import load_image_bytes
 from app.core.pipeline import OUTPUT_DIR, process_garment_pipeline
 from app.core.pipeline.pipeline_config import CLOTH_RESOLUTION
@@ -40,8 +41,7 @@ def _resolve_concurrency_limit() -> int:
             return max(1, int(raw))
         except ValueError:
             pass
-    from app.core.ai_generation import get_worker_capacity
-    return max(4, get_worker_capacity() * 2)
+    return FLUX1_PARALLEL_JOBS
 
 
 def get_semaphore() -> asyncio.Semaphore:
@@ -485,56 +485,10 @@ async def forward_downstream_endpoint(
         raise HTTPException(status_code=502, detail=f"Downstream forward failed: {exc}") from exc
 
 
-@router.post("/set-gpu-url")
+@router.post("/set-gpu-url", deprecated=True)
 async def set_gpu_url_endpoint(
-    url: str = Form(..., description="Remote GPU endpoint URL (RunPod https://api.runpod.ai/v2/<ID> or HTTP URL(s))"),
-    api_key: str | None = Form(None, description="Optional updated API key (RunPod or X-API-Key)"),
+    url: str = Form(..., description="Legacy remote GPU endpoint URL"),
+    api_key: str | None = Form(None, description="Legacy remote GPU key"),
 ) -> Any:
-    """Dynamically update remote GPU endpoint URL(s) in-memory and in .env without restart."""
-    from app.core.ai_generation import check_gpu_worker_health
-
-    raw_urls = [u.strip().rstrip("/") for u in url.split(",") if u.strip()]
-    if not raw_urls or any(not (u.startswith("http://") or u.startswith("https://")) for u in raw_urls):
-        raise HTTPException(status_code=400, detail="Invalid URL. Each endpoint must start with http:// or https://")
-
-    cleaned_url = ",".join(raw_urls)
-    os.environ["QWEN_REMOTE_URL"] = cleaned_url
-    if api_key is not None and api_key.strip():
-        cleaned_key = api_key.strip()
-        if "api.runpod.ai" in cleaned_url.lower():
-            os.environ["RUNPOD_API_KEY"] = cleaned_key
-        else:
-            os.environ["QWEN_API_KEY"] = cleaned_key
-
-    env_file = Path(".env")
-    updates: dict[str, str] = {"QWEN_REMOTE_URL": f'"{cleaned_url}"'}
-    if api_key is not None and api_key.strip():
-        key_var = "RUNPOD_API_KEY" if "api.runpod.ai" in cleaned_url.lower() else "QWEN_API_KEY"
-        updates[key_var] = f'"{api_key.strip()}"'
-
-    if env_file.exists():
-        try:
-            lines = env_file.read_text(encoding="utf-8").splitlines()
-            seen: set[str] = set()
-            new_lines = []
-            for line in lines:
-                matched_key = next((k for k in updates if line.startswith(f"{k}=")), None)
-                if matched_key:
-                    new_lines.append(f"{matched_key}={updates[matched_key]}")
-                    seen.add(matched_key)
-                else:
-                    new_lines.append(line)
-            for k, v in updates.items():
-                if k not in seen:
-                    new_lines.append(f"{k}={v}")
-            env_file.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
-        except Exception:
-            pass
-
-    health = await run_in_threadpool(check_gpu_worker_health)
-    return {
-        "status": "ok",
-        "configured_url": cleaned_url,
-        "online": health.get("online", False),
-        "gpu_health": health,
-    }
+    """Keep the legacy route discoverable while the app uses hosted generation."""
+    raise HTTPException(status_code=410, detail="Image generation uses Flux1.ai. Configure FLUX1_API_KEY on the app server.")

@@ -1,7 +1,7 @@
 """End-to-end Virtual Try-On & AI Outfit Stylist pipeline orchestration.
 
 Combines ChatGPT Vision garment/accessory pattern analysis & combination curation
-with multi-image Qwen-Image-2.1-Turbo synthesis on the remote GPU worker.
+with Seedream multi-image synthesis via Flux1.ai.
 """
 from __future__ import annotations
 
@@ -16,11 +16,7 @@ from PIL import Image, ImageFilter
 
 logger = logging.getLogger(__name__)
 
-from app.core.ai_generation import (
-    generate_garment_via_gpu,
-    get_worker_capacity,
-    is_gpu_worker_configured,
-)
+from app.core.ai_generation.flux1_client import FLUX1_MODEL_LABEL, FLUX1_PARALLEL_JOBS, generate_image_via_flux1, is_flux1_configured
 from app.core.ai_generation.tryon_stylist import (
     analyze_wardrobe_and_plan_tryon,
     build_qwen_tryon_prompt,
@@ -33,13 +29,10 @@ import os
 
 TRYON_OUTPUT_WIDTH = int(os.getenv("TRYON_OUTPUT_WIDTH", "1536"))
 TRYON_OUTPUT_HEIGHT = int(os.getenv("TRYON_OUTPUT_HEIGHT", "2048"))
-TRYON_DEFAULT_STEPS = int(os.getenv("TRYON_INFERENCE_STEPS", "14"))
-TRYON_DEFAULT_GUIDANCE = float(os.getenv("TRYON_GUIDANCE_SCALE", "1.4"))
-
 QUALITY_PRESETS: dict[str, dict[str, Any]] = {
-    "standard": {"width": 832, "height": 1152, "steps": 12, "guidance_scale": 1.3},
-    "high": {"width": 1536, "height": 2048, "steps": 14, "guidance_scale": 1.5},
-    "ultra": {"width": 1696, "height": 2528, "steps": 18, "guidance_scale": 1.8},
+    "standard": {"width": 832, "height": 1152},
+    "high": {"width": 1536, "height": 2048},
+    "ultra": {"width": 1696, "height": 2528},
 }
 
 
@@ -290,23 +283,18 @@ def process_virtual_tryon_pipeline(
     t_start = time.perf_counter()
     job_id = uuid.uuid4().hex[:12]
 
-    gpu_ok, gpu_msg = is_gpu_worker_configured()
-    if not gpu_ok:
-        raise RuntimeError(gpu_msg)
+    if not is_flux1_configured():
+        raise RuntimeError("Image generation requires FLUX1_API_KEY on the app server.")
 
-    # Resolve output resolution, diffusion steps, and guidance based on quality preset
+    # Keep the existing output dimensions for each quality preset.
     q_key = (quality_preset or "auto").strip().lower()
     if q_key in QUALITY_PRESETS:
         spec = QUALITY_PRESETS[q_key]
         out_w = spec["width"]
         out_h = spec["height"]
-        tryon_steps = spec["steps"]
-        tryon_guidance = spec["guidance_scale"]
     else:
         out_w = TRYON_OUTPUT_WIDTH
         out_h = TRYON_OUTPUT_HEIGHT
-        tryon_steps = TRYON_DEFAULT_STEPS
-        tryon_guidance = TRYON_DEFAULT_GUIDANCE
 
     avatar_rgb = load_image_bytes(avatar_bytes, normalize_color=True)
     garments = _decode_group_entries(garment_entries)
@@ -354,6 +342,7 @@ def process_virtual_tryon_pipeline(
             pose_preference=pose_preference,
             pose_variant=combo_idx,
             pose_direction=pose_plan["direction"],
+            compact=True,
         )
         condition_images: list[Image.Image] = (
             [identity_avatar_img]
@@ -361,16 +350,11 @@ def process_virtual_tryon_pipeline(
             + [accessories[i]["image"] for i in a_indices]
         )[:total_refs]
 
-        combo_seed = (seed + combo_idx) if seed is not None else None
-        out_img, gpu_meta = generate_garment_via_gpu(
+        out_img, gpu_meta = generate_image_via_flux1(
             reference_image=condition_images,
             prompt=prompt_text,
-            steps=tryon_steps,
-            guidance_scale=tryon_guidance,
-            seed=combo_seed,
             width=out_w,
             height=out_h,
-            preserve_reference=True,
         )
         out_img = clean_studio_backdrop(out_img)
 
@@ -443,14 +427,14 @@ def process_virtual_tryon_pipeline(
             ],
             "avatar_description": plan["avatar_summary"],
             "prompt_used": prompt_text,
-            "engine": gpu_meta.get("model", "Qwen/Qwen-Image-2.1-Turbo"),
-            "gpu_name": gpu_meta.get("gpu_name", "Remote GPU"),
+            "engine": gpu_meta.get("model", FLUX1_MODEL_LABEL),
+            "gpu_name": gpu_meta.get("gpu_name", "Flux1.ai"),
             "photography_style": photography_style,
             "pose_preference": pose_preference,
             "pose_plan": pose_plan,
         }
 
-    workers = max(1, min(len(combos), get_worker_capacity()))
+    workers = max(1, min(len(combos), FLUX1_PARALLEL_JOBS))
     if len(combos) > 1 and workers > 1:
         with ThreadPoolExecutor(max_workers=workers) as pool:
             futures = [pool.submit(_synthesize_combo, idx, c) for idx, c in enumerate(combos)]

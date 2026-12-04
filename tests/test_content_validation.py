@@ -58,7 +58,7 @@ def test_missing_recognition_does_not_allow_generation(monkeypatch):
 def test_direct_endpoint_rejects_before_routing_or_gpu():
     from app.api.direct_cloth import _run_qwen_pipeline_sync
 
-    with patch("app.core.image_processing.content_validation.validate_image_subject", side_effect=HTTPException(422, "Unsupported")), patch("app.api.direct_cloth.generate_garment_via_gpu") as gpu:
+    with patch("app.core.image_processing.content_validation.validate_image_subject", side_effect=HTTPException(422, "Unsupported")), patch("app.api.direct_cloth.generate_image_via_flux1") as gpu:
         with pytest.raises(HTTPException):
             _run_qwen_pipeline_sync(Image.new("RGB", (32, 32)), "all", "generate a dress", 12, 1.4, None)
         gpu.assert_not_called()
@@ -254,7 +254,7 @@ def test_qwen_image_rejects_jewelry(monkeypatch):
         "product_evidence": "Gold diamond ring",
     })}}]}
 
-    with patch("app.core.image_processing.content_validation.httpx.Client") as client, patch("app.api.direct_cloth.generate_garment_via_gpu") as gpu:
+    with patch("app.core.image_processing.content_validation.httpx.Client") as client, patch("app.api.direct_cloth.generate_image_via_flux1") as gpu:
         client.return_value.__enter__.return_value.post.return_value = response
         res = TestClient(app).post(
             "/api/qwen-image",

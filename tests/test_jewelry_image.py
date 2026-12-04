@@ -49,14 +49,14 @@ def test_flux1_jewelry_retry_keeps_generation_key_and_download_omits_auth(monkey
     monkeypatch.setenv("FLUX1_API_KEY", "test-key")
     monkeypatch.setattr(flux1_client.httpx, "Client", lambda **_: client)
     monkeypatch.setattr(flux1_client.time, "sleep", lambda _: None)
-    image, metadata = flux1_client.generate_jewelry_via_flux1(
-        reference_image=reference, prompt="Edit <image1>.", negative_prompt="extra engraving"
+    image, metadata = flux1_client.generate_image_via_flux1(
+        reference_image=reference, prompt="Edit <image1>.", width=64, height=96, negative_prompt="extra engraving"
     )
 
     assert len(submissions) == 2
     assert submissions[0] == submissions[1]
     payload = json.loads(submissions[0][1])
-    assert (payload["model"], payload["aspect_ratio"], payload["resolution"]) == ("seedream-5-0-flash", "1:1", "2K")
+    assert (payload["model"], payload["aspect_ratio"], payload["resolution"]) == ("seedream-5-0-flash", "2:3", "1K")
     assert "reference image 1" in payload["prompt"]
     assert "extra engraving" in payload["prompt"]
     assert base64.b64decode(payload["images"][0].split(",", 1)[1]) == body

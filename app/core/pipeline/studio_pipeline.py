@@ -16,11 +16,9 @@ from PIL import Image, ImageDraw, ImageFilter
 from app.core.ai_generation import (
     analyze_garment_and_build_prompts,
     analyze_jewelry_and_build_prompts,
-    generate_garment_via_gpu,
-    get_worker_capacity,
     is_jewelry_domain,
 )
-from app.core.ai_generation.flux1_client import generate_jewelry_via_flux1
+from app.core.ai_generation.flux1_client import FLUX1_MODEL_LABEL, FLUX1_PARALLEL_JOBS, generate_image_via_flux1, generate_jewelry_via_flux1
 from app.core.image_processing import (
     calibrate_product_colors,
     image_to_base64_data_uri,
@@ -292,6 +290,12 @@ def _build_outfit_generation_plan(
         "category": outfit.outfit_category,
         "recognized_label": outfit.display_name,
         "prompt": "\n".join(sections),
+        "garment_description": " ".join(
+            f"{piece.title}: {item.get('garment_description') or piece.title}."
+            for piece, item in zip(outfit.components, garments)
+        ),
+        "dupatta_description": (drape or {}).get("garment_description") or described_drape,
+        "studio_styling": custom_prompt,
         "prompt_source": garments[0].get("prompt_source"),
         "gender_category": outfit.gender_category,
         "is_part_of_ensemble": True,
@@ -374,9 +378,9 @@ def _process_single_planned_garment(
     """Generate a single planned apparel or jewelry item directly on remote GPU."""
     cat_key = plan["category"]
     cat_label = plan["recognized_label"]
-    qwen_prompt = plan["prompt"]
     g_id = f"garment_{idx + 1:03d}"
     is_jewelry = is_jewelry_domain(cat_key)
+    studio_prompt = plan["prompt"] if is_jewelry else build_seedream_cloth_prompt(plan)
     expected_cnt = item_count_override or plan.get("item_count", 1)
     is_complete_outfit = bool(plan.get("outfit_component_count"))
 
@@ -399,7 +403,7 @@ def _process_single_planned_garment(
         cat_label,
         plan.get("box_2d"),
         item_ref_image.size,
-        len(qwen_prompt),
+        len(studio_prompt),
         plan.get("collar_style"),
         plan.get("closure_state"),
         plan.get("trouser_fit"),
@@ -407,28 +411,6 @@ def _process_single_planned_garment(
         plan.get("distinctive_details"),
         plan.get("asymmetric_features"),
     )
-
-    cat_str_item = str(cat_key or "").strip().lower()
-    has_embroidery = (
-        bool(plan.get("has_embroidery"))
-        or bool(plan.get("embroidery_details"))
-        or bool(plan.get("pattern_and_embroidery"))
-        or any(k in qwen_prompt.lower() for k in ("embroid", "border", "motif", "zari", "threadwork", "booti"))
-        or any(k in cat_str_item for k in ("kurta", "kurti", "tunic", "anarkali", "suit", "dress"))
-    )
-
-    if is_jewelry:
-        gpu_steps = 26
-        gpu_guidance = 2.5
-    elif is_complete_outfit:
-        gpu_steps = 20
-        gpu_guidance = 2.5
-    elif has_embroidery:
-        gpu_steps = 16
-        gpu_guidance = 1.6
-    else:
-        gpu_steps = 10
-        gpu_guidance = 1.2
 
     negative_prompt_val = plan.get("negative_constraints")
 
@@ -439,34 +421,27 @@ def _process_single_planned_garment(
             image_rgb, [plan["dupatta_box_2d"]], plan.get("wearer_exclusion_boxes"),
         )
         reference_image = [item_ref_image, drape_reference]
-        qwen_prompt += (
+        studio_prompt += (
             "\n<image1> is the whole outfit. <image2> is a close reference of the same separate dupatta. "
             "Include its full drape visibly beside the other confirmed garments in this single image."
         )
     generation_size = (1024, 1024) if is_jewelry else cloth_generation_size(plan)
     generation_options = dict(
         reference_image=reference_image,
-        negative_prompt=negative_prompt_val,
-        steps=gpu_steps,
-        guidance_scale=gpu_guidance,
+        negative_prompt=negative_prompt_val if is_jewelry else None,
         width=generation_size[0],
         height=generation_size[1],
     )
-    if not is_jewelry:
-        generation_options["preserve_reference"] = True
-        generation_options["vae_tiling"] = True
-    generated_raw, gpu_meta = generate_garment_via_gpu(prompt=qwen_prompt, **generation_options)
+    generated_raw, gpu_meta = generate_image_via_flux1(prompt=studio_prompt, **generation_options)
     wearer_retry = False
     if is_complete_outfit and detect_human_presence(generated_raw):
         wearer_retry = True
-        logger.info("Qwen left a wearer in outfit %s. Retrying the catalog reconstruction.", job_id)
-        qwen_prompt = (
-            "Product-only ghost mannequin photography. Reconstruct the outfit as empty clothing with a hollow "
-            "neckline and cuffs, on pure white. The image contains zero people and zero visible body parts.\n"
-            + qwen_prompt
+        logger.info("Seedream left a wearer in outfit %s. Retrying the catalog reconstruction.", job_id)
+        studio_prompt = (
+            "Product-only ghost mannequin photography. Show the empty garment on pure white, with open cuffs and neckline.\n"
+            + studio_prompt
         )
-        generation_options["guidance_scale"] = 3.5
-        generated_raw, gpu_meta = generate_garment_via_gpu(prompt=qwen_prompt, **generation_options)
+        generated_raw, gpu_meta = generate_image_via_flux1(prompt=studio_prompt, **generation_options)
         if detect_human_presence(generated_raw):
             raise RuntimeError("Cloth Studio could not remove the wearer from the outfit. No catalog image was saved.")
     gpu_ms = round((time.perf_counter() - t_gpu_start) * 1000, 2)
@@ -499,11 +474,8 @@ def _process_single_planned_garment(
 
     val_conf = val_res.get("mask_quality", None if is_complete_outfit else 0.98)
     b64_data = image_to_base64_data_uri(final_output) if include_base64 else None
-    tax_node = resolve_fashion_taxonomy(cat_key, label=cat_label, description=qwen_prompt)
-    engine_name = f"{gpu_meta.get('gpu_name', 'NVIDIA GPU')} Turbo"
-    precision = gpu_meta.get("precision")
-    if precision:
-        engine_name += f" ({'INT8' if precision == 'int8_bitsandbytes' else precision})"
+    tax_node = resolve_fashion_taxonomy(cat_key, label=cat_label, description=studio_prompt)
+    engine_name = gpu_meta.get("model", FLUX1_MODEL_LABEL)
 
     item_payload = {
         "garment_id": g_id,
@@ -567,7 +539,7 @@ def _process_single_planned_garment(
             "prompt_source": plan.get("prompt_source"),
             "vision_reasoning": plan.get("vision_reasoning"),
             "vision_plan": {k: v for k, v in plan.items() if k not in ("prompt", "negative_constraints")},
-            "model_version": gpu_meta.get("model", "Qwen/Qwen-Image-2.1-Turbo"),
+            "model_version": engine_name,
             "worker_version": gpu_meta.get("worker_version"),
             "pipeline_class": gpu_meta.get("pipeline_class"),
             "conditioning_supported": gpu_meta.get("conditioning_supported"),
@@ -578,10 +550,32 @@ def _process_single_planned_garment(
             "wearer_removal_retry": wearer_retry,
             "output_image_sha256": _sha256_bytes((OUTPUT_DIR / out_filename).read_bytes()) if (OUTPUT_DIR / out_filename).exists() else None,
             "negative_constraints": negative_prompt_val,
-            "prompt": qwen_prompt,
+            "prompt": studio_prompt,
         },
     }
     return item_payload, gpu_ms, postprocess_ms
+
+
+def build_seedream_cloth_prompt(plan: dict[str, Any]) -> str:
+    """Describe the catalog product directly from the garment analysis."""
+    subject = plan.get("garment_description") or plan.get("recognized_label") or plan.get("category") or "garment"
+    lines = [
+        "Create one front-facing apparel catalog photograph using the reference clothing as the product.",
+        f"Product: {subject}.",
+        "Show the complete garment by itself in a ghost mannequin presentation, with empty garment openings "
+        "and generous margins on a seamless pure white studio background. Match original colors, silhouette, "
+        "construction, fabric texture, embroidery, borders, buttons, closures and visible graphics. "
+        "Use soft studio lighting and keep the entire hem in frame.",
+    ]
+    for field in ("neckline", "collar_style", "sleeve_length", "closure_state", "trouser_fit",
+                  "pattern_and_embroidery", "distinctive_details", "dupatta_description"):
+        if detail := plan.get(field):
+            lines.append(f"{field.replace('_', ' ')}: {str(detail)[:400]}.")
+    if plan.get("outfit_component_count"):
+        lines.append("Keep each original piece visible in one assembled outfit, with all borders in their original places.")
+    if styling := plan.get("studio_styling"):
+        lines.append(f"Additional presentation instructions: {styling}")
+    return "\n".join(lines)
 
 
 def cloth_generation_size(plan: dict[str, Any]) -> tuple[int, int]:
@@ -597,7 +591,7 @@ def cloth_generation_size(plan: dict[str, Any]) -> tuple[int, int]:
 def prepare_cloth_canvas(image: Image.Image, requested_size: tuple[int, int] = CLOTH_GENERATION_SIZE) -> Image.Image:
     if image.size != requested_size:
         width, height = requested_size
-        raise RuntimeError(f"Qwen did not return the requested {width}x{height} cloth image. Check the GPU worker deployment.")
+        raise RuntimeError(f"The image provider did not return the requested {width}x{height} cloth image.")
     result = image.convert("RGB")
     return result if result.size == CLOTH_CANVAS_SIZE else result.resize(CLOTH_CANVAS_SIZE, Image.Resampling.LANCZOS)
 
@@ -638,7 +632,7 @@ def execute_studio_generation(
     active_route = route_label or (
         ProcessingRoute.ROUTE_D_MULTI_PIECE_OUTFIT.value if total_planned > 1 else ProcessingRoute.ROUTE_C_HUMAN_WORN.value
     )
-    worker_capacity = get_worker_capacity()
+    worker_capacity = FLUX1_PARALLEL_JOBS
 
     if total_planned > 1 and worker_capacity > 1:
         max_parallel = min(total_planned, worker_capacity, 4)

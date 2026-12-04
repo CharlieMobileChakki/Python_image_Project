@@ -202,7 +202,7 @@ class TestProviderAgnosticQwenClient(unittest.TestCase):
         self.assertEqual(img.size, (64, 64))
         self.assertEqual(img.mode, "RGB")
 
-    def test_concurrency_auto_scales_with_runpod_max_workers(self):
+    def test_flux1_auto_concurrency_is_independent_of_runpod(self):
         from app.api import studio_routes
 
         with patch.dict(
@@ -214,7 +214,7 @@ class TestProviderAgnosticQwenClient(unittest.TestCase):
             },
             clear=False,
         ):
-            self.assertEqual(studio_routes._resolve_concurrency_limit(), 16)
+            self.assertEqual(studio_routes._resolve_concurrency_limit(), 2)
 
 
 class TestGpuWorkerAndStudioPipeline(unittest.TestCase):
@@ -236,7 +236,7 @@ class TestGpuWorkerAndStudioPipeline(unittest.TestCase):
         ), patch(
             "app.core.image_processing.validate_product_output", return_value={}
         ), patch.object(
-            direct_cloth, "generate_garment_via_gpu",
+            direct_cloth, "generate_image_via_flux1",
             side_effect=lambda **kwargs: (Image.new("RGB", (kwargs["width"], kwargs["height"]), "teal"), {}),
         ) as generate:
             for native_size in (1024, 2048):
@@ -588,7 +588,7 @@ class TestGpuWorkerAndStudioPipeline(unittest.TestCase):
 
         with patch.object(studio_pipeline, "analyze_garment_and_build_prompts", return_value=fake_plan), patch.object(
             studio_pipeline,
-            "generate_garment_via_gpu",
+            "generate_image_via_flux1",
             return_value=(fake_generated, {"model": "Qwen/Qwen-Image-2.1-Turbo", "gpu_name": "RTX A6000"}),
         ) as mock_gpu:
             res = studio_pipeline.process_garment_pipeline(
@@ -602,8 +602,6 @@ class TestGpuWorkerAndStudioPipeline(unittest.TestCase):
         self.assertNotIn("background_removal_status", res["garments"][0])
         self.assertEqual(mock_gpu.call_args.kwargs["width"], 1024)
         self.assertEqual(mock_gpu.call_args.kwargs["height"], 1024)
-        self.assertTrue(mock_gpu.call_args.kwargs["preserve_reference"])
-        self.assertTrue(mock_gpu.call_args.kwargs["vae_tiling"])
         self.assertEqual(res["garments"][0]["resolution"], "2048x2048")
         self.assertEqual(res["garments"][0]["trace"]["generation_dimensions"], [1024, 1024])
 
