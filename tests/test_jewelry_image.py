@@ -5,6 +5,7 @@ from io import BytesIO
 import json
 from unittest.mock import Mock, patch
 
+import httpx
 from fastapi.testclient import TestClient
 import pytest
 from PIL import Image
@@ -19,13 +20,57 @@ def png(image: Image.Image) -> bytes:
     return buffer.getvalue()
 
 
-def test_jewelry_endpoint_prepares_one_prompt_and_generates_with_qwen(monkeypatch, tmp_path):
+def test_flux1_jewelry_retry_keeps_generation_key_and_download_omits_auth(monkeypatch):
+    from app.core.ai_generation import flux1_client
+
+    reference = Image.new("RGB", (64, 96), (110, 100, 90))
+    body = png(reference)
+    submissions = []
+
+    def handle(request):
+        if request.method == "POST":
+            submissions.append((request.headers["Idempotency-Key"], request.content))
+            assert request.headers["Authorization"] == "Bearer test-key"
+            if len(submissions) == 1:
+                return httpx.Response(503, request=request)
+            return httpx.Response(202, json={"id": "gen_test", "status": "queued"}, request=request)
+        if request.url.host == "flux1.ai":
+            assert request.headers["Authorization"] == "Bearer test-key"
+            return httpx.Response(200, json={
+                "status": "succeeded",
+                "credits": 3,
+                "output": {"images": [{"url": "https://r2.flux1.ai/ring.png"}]},
+            }, request=request)
+        assert request.url.host == "r2.flux1.ai"
+        assert "Authorization" not in request.headers
+        return httpx.Response(200, content=body, request=request)
+
+    client = httpx.Client(transport=httpx.MockTransport(handle))
+    monkeypatch.setenv("FLUX1_API_KEY", "test-key")
+    monkeypatch.setattr(flux1_client.httpx, "Client", lambda **_: client)
+    monkeypatch.setattr(flux1_client.time, "sleep", lambda _: None)
+    image, metadata = flux1_client.generate_jewelry_via_flux1(
+        reference_image=reference, prompt="Edit <image1>.", negative_prompt="extra engraving"
+    )
+
+    assert len(submissions) == 2
+    assert submissions[0] == submissions[1]
+    payload = json.loads(submissions[0][1])
+    assert (payload["model"], payload["aspect_ratio"], payload["resolution"]) == ("seedream-5-0-flash", "1:1", "2K")
+    assert "reference image 1" in payload["prompt"]
+    assert "extra engraving" in payload["prompt"]
+    assert base64.b64decode(payload["images"][0].split(",", 1)[1]) == body
+    assert image.tobytes() == reference.tobytes()
+    assert metadata["credits"] == 3
+
+
+def test_jewelry_endpoint_prepares_one_prompt_and_generates_with_flux1(monkeypatch, tmp_path):
     from app.main import app
 
     reference = Image.new("RGB", (1300, 1000), (171, 117, 68))
     output = Image.new("RGB", (2048, 2048), (240, 238, 233))
     generation = Mock(return_value=(output, {
-        "model": "Qwen/Qwen-Image-2.1-Turbo",
+        "model": "Seedream 5.0 Flash (Flux1.ai)",
         "conditioning_applied": True,
     }))
     inventory = {
@@ -45,8 +90,7 @@ def test_jewelry_endpoint_prepares_one_prompt_and_generates_with_qwen(monkeypatc
         },
     }
     monkeypatch.setenv("OPENAI_API_KEY", "test")
-    monkeypatch.delenv("QWEN_JEWELRY_STEPS", raising=False)
-    monkeypatch.setattr(studio_pipeline, "generate_garment_via_gpu", generation)
+    monkeypatch.setattr(studio_pipeline, "generate_jewelry_via_flux1", generation)
     monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
     with patch("app.core.image_processing.content_validation.httpx.Client") as vision:
         post = vision.return_value.__enter__.return_value.post
@@ -70,16 +114,12 @@ def test_jewelry_endpoint_prepares_one_prompt_and_generates_with_qwen(monkeypatc
     assert "Mount the confirmed earrings upright above the necklace on the same bust" in params["prompt"]
     assert "No flat lay, overhead view" in params["prompt"]
     assert "Keep the jewelry flat on the tabletop" not in params["prompt"]
-    assert (params["width"], params["height"]) == (2048, 2048)
-    assert params["steps"] == 8
-    assert params["guidance_scale"] > 1.0
     assert "tilted display plaque" in params["negative_prompt"]
-    assert params["preserve_reference"] is True
     item, = response.json()["garments"]
     assert item["category"] == "jewelry_set"
     assert item["stand_type"] == "upright_neck_bust"
     assert item["detected_item_count"] == 3
-    assert item["engine"] == "Qwen/Qwen-Image-2.1-Turbo"
+    assert item["engine"] == "Seedream 5.0 Flash (Flux1.ai)"
     output_path, = tmp_path.iterdir()
     with Image.open(output_path) as saved:
         assert saved.size == output.size
@@ -101,8 +141,8 @@ def test_source_angles_keep_each_upload_separate_and_preserve_its_view(monkeypat
         }
         for angle in original_angles
     ]
-    generate = Mock(return_value=(Image.new("RGB", (2048, 2048)), {"model": "Qwen/Qwen-Image-2.1-Turbo"}))
-    monkeypatch.setattr(studio_pipeline, "generate_garment_via_gpu", generate)
+    generate = Mock(return_value=(Image.new("RGB", (2048, 2048)), {"model": "Seedream 5.0 Flash (Flux1.ai)"}))
+    monkeypatch.setattr(studio_pipeline, "generate_jewelry_via_flux1", generate)
     with patch("app.core.image_processing.content_validation.httpx.Client") as vision:
         post = vision.return_value.__enter__.return_value.post
         post.return_value.json.side_effect = [
@@ -186,10 +226,10 @@ def test_same_product_views_generate_one_hero_and_keep_all_original_angles(monke
     }
     vision = Mock(return_value=inventory)
     generate = Mock(return_value=(Image.new("RGB", (2048, 2048)), {
-        "model": "Qwen/Qwen-Image-2.1-Turbo", "conditioning_applied": True,
+        "model": "Seedream 5.0 Flash (Flux1.ai)", "conditioning_applied": True,
     }))
     monkeypatch.setattr(prompt_generator, "_jewelry_vision", vision)
-    monkeypatch.setattr(studio_pipeline, "generate_garment_via_gpu", generate)
+    monkeypatch.setattr(studio_pipeline, "generate_jewelry_via_flux1", generate)
     monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
     monkeypatch.setattr("app.api.studio_routes.OUTPUT_DIR", tmp_path)
     client = TestClient(app)
@@ -208,7 +248,6 @@ def test_same_product_views_generate_one_hero_and_keep_all_original_angles(monke
     assert "<image2> (Side engraving)" in params["prompt"]
     assert [photo.getpixel((0, 0)) for photo in params["reference_image"]] == [colors[-1], *colors[:-1]]
     assert params["reference_image"][0].width < originals[0].width
-    assert (params["width"], params["height"]) == (2048, 2048)
     item, = response.json()["garments"]
     assert item["detected_item_count"] == 1
     assert item["views_analyzed"] == 5
@@ -238,7 +277,7 @@ def test_same_product_mode_rejects_unconfirmed_groups_before_generation(monkeypa
         "views": [{"jewelry": True}, {"jewelry": second_is_jewelry}],
     }))
     generate = Mock()
-    monkeypatch.setattr(studio_pipeline, "generate_garment_via_gpu", generate)
+    monkeypatch.setattr(studio_pipeline, "generate_jewelry_via_flux1", generate)
     photo = png(Image.new("RGB", (64, 64)))
     response = TestClient(app).post(
         "/api/generate-jewelry", data={"upload_mode": "same_product_views"},
@@ -388,10 +427,10 @@ def test_jewelry_worker_receives_lossless_detail_reference(monkeypatch, runpod):
         assert sent.tobytes() == reference.tobytes()
 
 
-def test_jewelry_rejects_non_native_gpu_image(monkeypatch, tmp_path):
+def test_jewelry_rejects_non_native_provider_image(monkeypatch, tmp_path):
     source = Image.new("RGB", (64, 64), "white")
     monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
-    monkeypatch.setattr(studio_pipeline, "generate_garment_via_gpu", lambda **_: (source, {}))
+    monkeypatch.setattr(studio_pipeline, "generate_jewelry_via_flux1", lambda **_: (source, {}))
     with pytest.raises(RuntimeError, match="native 2048x2048"):
         studio_pipeline.execute_jewelry_studio_pipeline(
             source, "test-job", jewelry_plan={"category": "ring", "prompt": "Stage the ring."}

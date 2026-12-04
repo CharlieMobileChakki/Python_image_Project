@@ -20,6 +20,7 @@ from app.core.ai_generation import (
     get_worker_capacity,
     is_jewelry_domain,
 )
+from app.core.ai_generation.flux1_client import generate_jewelry_via_flux1
 from app.core.image_processing import (
     calibrate_product_colors,
     image_to_base64_data_uri,
@@ -758,7 +759,7 @@ def execute_jewelry_studio_pipeline(
     jewelry_plan: dict[str, Any] | None = None,
     angle_images: list[Image.Image] | None = None,
 ) -> dict[str, Any]:
-    """Generate one high-resolution Qwen studio image of a jewelry product."""
+    """Generate one high-resolution Seedream studio image of a jewelry product."""
     if t_start is None:
         t_start = time.perf_counter()
 
@@ -807,21 +808,14 @@ def execute_jewelry_studio_pipeline(
             "diagonal flat lay, overhead view, tilted display plaque, off-center necklace, exposed clasp at front, "
             "floating jewelry, jewelry lying beside the display, added pieces"
         )
-    generated, gpu_meta = generate_garment_via_gpu(
+    generated, gpu_meta = generate_jewelry_via_flux1(
         reference_image=references,
         prompt=prompt,
-        width=canvas_size[0],
-        height=canvas_size[1],
-        steps=int(os.getenv("QWEN_JEWELRY_STEPS", "8")),
-        guidance_scale=3.0 if preserve_source_angle else 2.5 if negative_prompt else 1.0,
-        preserve_reference=True,
         negative_prompt=negative_prompt,
     )
     gpu_time_ms = round((time.perf_counter() - t_gpu_start) * 1000, 2)
     if generated.size != canvas_size:
-        raise RuntimeError("Qwen did not return a native 2048x2048 jewelry image. Check the GPU worker deployment.")
-    if gpu_meta.get("conditioning_applied") is False:
-        raise RuntimeError("Qwen GPU worker did not apply the jewelry reference image.")
+        raise RuntimeError("Flux1.ai did not return a native 2048x2048 jewelry image.")
 
     out_filename = f"{job_id}_jewelry_{cat}.png"
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -892,6 +886,7 @@ def execute_jewelry_studio_pipeline(
             "views_analyzed": views_analyzed,
             "prompt_time_ms": prompt_time_ms,
             "gpu_generation_time_ms": gpu_time_ms,
+            "flux1_credits": gpu_meta.get("credits"),
         },
     }
 

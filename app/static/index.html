@@ -1795,6 +1795,7 @@
         <div class="telemetry-badge">Type: <strong>${escapeHtml(active.recognized_label || active.category)}</strong></div>
         ${active.stand_type ? `<div class="telemetry-badge">Stand: <strong>${escapeHtml(active.stand_type)}</strong></div>` : ''}
         <div class="telemetry-badge">Canvas: <strong>${escapeHtml(active.resolution || '2048x2048')} PNG</strong></div>
+        ${active.engine ? `<div class="telemetry-badge">Engine: <strong>${escapeHtml(active.engine)}</strong></div>` : ''}
         <div class="telemetry-badge">Time: <strong>${elapsedSec}s</strong></div>
       `;
       const gallery = document.getElementById('jewelryAngleGallery');
