@@ -20,11 +20,12 @@ def png(image: Image.Image) -> bytes:
     return buffer.getvalue()
 
 
-def test_flux1_jewelry_retry_keeps_generation_key_and_download_omits_auth(monkeypatch):
+def test_flux1_retry_keeps_generation_key_and_download_omits_auth(monkeypatch):
     from app.core.ai_generation import flux1_client
 
     reference = Image.new("RGB", (64, 96), (110, 100, 90))
     body = png(reference)
+    provider_png = png(reference.resize((96, 144)))
     submissions = []
 
     def handle(request):
@@ -43,7 +44,7 @@ def test_flux1_jewelry_retry_keeps_generation_key_and_download_omits_auth(monkey
             }, request=request)
         assert request.url.host == "r2.flux1.ai"
         assert "Authorization" not in request.headers
-        return httpx.Response(200, content=body, request=request)
+        return httpx.Response(200, content=provider_png, request=request)
 
     client = httpx.Client(transport=httpx.MockTransport(handle))
     monkeypatch.setenv("FLUX1_API_KEY", "test-key")
@@ -60,6 +61,7 @@ def test_flux1_jewelry_retry_keeps_generation_key_and_download_omits_auth(monkey
     assert "reference image 1" in payload["prompt"]
     assert "extra engraving" in payload["prompt"]
     assert base64.b64decode(payload["images"][0].split(",", 1)[1]) == body
+    assert image.size == (64, 96)
     assert image.tobytes() == reference.tobytes()
     assert metadata["credits"] == 3
 

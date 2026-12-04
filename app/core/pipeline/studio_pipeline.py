@@ -397,7 +397,7 @@ def _process_single_planned_garment(
         )
 
     logger.info(
-        "[TRACE QWEN INPUT] Item %d: category=%s, label=%s, box_2d=%s, crop_size=%s, prompt_len=%d, collar=%s, closure=%s, fit=%s, wash=%s, details=%s, asym=%s",
+        "[TRACE SEEDREAM INPUT] Item %d: category=%s, label=%s, box_2d=%s, crop_size=%s, prompt_len=%d, collar=%s, closure=%s, fit=%s, wash=%s, details=%s, asym=%s",
         idx + 1,
         cat_key,
         cat_label,
@@ -567,8 +567,8 @@ def build_seedream_cloth_prompt(plan: dict[str, Any]) -> str:
         "construction, fabric texture, embroidery, borders, buttons, closures and visible graphics. "
         "Use soft studio lighting and keep the entire hem in frame.",
     ]
-    for field in ("neckline", "collar_style", "sleeve_length", "closure_state", "trouser_fit",
-                  "pattern_and_embroidery", "distinctive_details", "dupatta_description"):
+    for field in ("neckline", "collar_style", "sleeve_length", "closure_state", "trouser_fit", "wash_and_finish",
+                  "pattern_and_embroidery", "distinctive_details", "asymmetric_features", "dupatta_description"):
         if detail := plan.get(field):
             lines.append(f"{field.replace('_', ' ')}: {str(detail)[:400]}.")
     if plan.get("outfit_component_count"):

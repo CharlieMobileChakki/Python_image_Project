@@ -445,7 +445,7 @@ class TestStudioGarmentFidelityRegression(unittest.TestCase):
         self.assertEqual(trace["trouser_fit"], "roomy wide-leg")
         self.assertEqual(trace["wash_and_finish"], "vintage faded wash")
         self.assertIn("loops", trace["distinctive_details"])
-        self.assertIn("Vintage Wide-Leg Carpenter Jeans", trace["prompt"])
+        self.assertIn(plan["garment_description"], trace["prompt"])
         self.assertIn("pure white studio background", trace["prompt"])
 
     def test_ethnic_anarkali_kurta_no_blazer(self):
