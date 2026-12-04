@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 from io import BytesIO
 import json
+from random import Random
 from unittest.mock import Mock, patch
 
 import httpx
@@ -76,6 +77,53 @@ def test_flux1_retry_keeps_generation_key_and_download_omits_auth(monkeypatch, r
     assert "reference image 1" in payload["prompt"]
     assert "extra engraving" in payload["prompt"]
     assert base64.b64decode(payload["images"][0].split(",", 1)[1]) == body
+
+
+@pytest.mark.parametrize("reject_size", [False, True])
+def test_flux1_bounds_combined_tryon_upload_before_submitting(monkeypatch, reject_size):
+    from app.core.ai_generation import flux1_client
+
+    random = Random(42)
+    sizes = [(1536, 1536), (1024, 1536)]
+    references = [Image.frombytes("RGB", (w, h), random.randbytes(w * h * 3)) for w, h in sizes]
+    assert sum(len(base64.b64encode(png(photo))) for photo in references) > 4_000_000
+    output = png(Image.new("RGB", (2048, 2048)))
+    submissions = []
+
+    def handle(request):
+        if request.method == "POST":
+            submissions.append(request)
+            assert request.headers["Content-Type"] == "application/json"
+            assert len(request.content) <= 4_000_000
+            payload = json.loads(request.content)
+            assert payload["resolution"] == "2K"
+            assert len(payload["images"]) == len(references)
+            for uri, (w, h) in zip(payload["images"], sizes):
+                prefix, encoded = uri.split(",", 1)
+                assert prefix == "data:image/jpeg;base64"
+                with Image.open(BytesIO(base64.b64decode(encoded))) as reference:
+                    assert abs(reference.width - reference.height * w / h) <= 1
+            if reject_size:
+                return httpx.Response(413, text="Payload Too Large")
+            return httpx.Response(202, json={
+                "id": "gen_try_on",
+                "status": "succeeded",
+                "output": {"images": [{"url": "https://r2.flux1.ai/look.png"}]},
+            })
+        assert request.url.host == "r2.flux1.ai"
+        return httpx.Response(200, content=output)
+
+    client = httpx.Client(transport=httpx.MockTransport(handle))
+    monkeypatch.setenv("FLUX1_API_KEY", "test-key")
+    monkeypatch.setattr(flux1_client.httpx, "Client", lambda **_: client)
+    options = dict(reference_image=references, prompt="Fit reference image 2 onto the person in reference image 1.")
+    if reject_size:
+        with pytest.raises(RuntimeError, match="combined reference photo size.*HTTP 413"):
+            flux1_client.generate_image_via_flux1(**options)
+    else:
+        image, _ = flux1_client.generate_image_via_flux1(**options, require_native_size=True)
+        assert image.size == (2048, 2048)
+    assert len(submissions) == 1
 
 
 def test_jewelry_endpoint_prepares_one_prompt_and_generates_with_flux1(monkeypatch, tmp_path):

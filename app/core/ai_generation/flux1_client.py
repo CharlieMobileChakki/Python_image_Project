@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import io
+import json
 import logging
 import math
 import os
@@ -20,6 +21,8 @@ FLUX1_PARALLEL_JOBS = 2
 _ASPECT_RATIOS = ("1:1", "4:3", "3:4", "16:9", "9:16", "3:2", "2:3", "2:1", "1:2", "21:9")
 _TRANSIENT = {429, 500, 502, 503, 504}
 _TERMINAL = {"succeeded", "failed", "rejected"}
+# Keep the complete JSON below a conservative proxy budget, including base64 overhead.
+_MAX_SUBMIT_BYTES = 4_000_000
 logger = logging.getLogger(__name__)
 
 
@@ -69,14 +72,6 @@ def generate_image_via_flux1(
         instructions = instructions[:head].rstrip() + "\n" + instructions[-tail:].lstrip()
     instructions += exclusions
 
-    images = []
-    for photo in references:
-        reference = photo.convert("RGB")
-        reference.thumbnail((1536, 1536), Image.Resampling.LANCZOS)
-        buffer = io.BytesIO()
-        reference.save(buffer, format="PNG")
-        images.append(f"data:image/png;base64,{base64.b64encode(buffer.getvalue()).decode('ascii')}")
-
     def aspect_distance(value: str) -> float:
         w, h = map(int, value.split(":"))
         return abs(math.log((width / height) / (w / h)))
@@ -86,19 +81,19 @@ def generate_image_via_flux1(
     body = {
         "model": _MODEL_ID,
         "prompt": instructions,
-        "images": images,
         "aspect_ratio": min(_ASPECT_RATIOS, key=aspect_distance),
         "resolution": resolution,
     }
+    request_body = _encode_generation_body(body, references)
     auth = {"Authorization": f"Bearer {key}"}
-    submit_headers = {**auth, "Idempotency-Key": uuid4().hex}
+    submit_headers = {**auth, "Content-Type": "application/json", "Idempotency-Key": uuid4().hex}
     deadline = time.monotonic() + 75
     try:
         with httpx.Client(timeout=15.0) as client:
             # The same key and request body make a network retry safe for credits.
             for attempt in range(2):
                 try:
-                    response = client.post(_GENERATIONS_URL, headers=submit_headers, json=body)
+                    response = client.post(_GENERATIONS_URL, headers=submit_headers, content=request_body)
                 except httpx.TransportError:
                     if attempt:
                         raise
@@ -106,6 +101,9 @@ def generate_image_via_flux1(
                     if response.status_code not in _TRANSIENT or attempt:
                         break
                 time.sleep(2.5)
+            if response.status_code == 413:
+                logger.warning("Flux1.ai rejected submission size | bytes=%s references=%s", len(request_body), len(references))
+                raise RuntimeError("Flux1.ai rejected the combined reference photo size (HTTP 413). Try smaller reference photos.")
             response.raise_for_status()
             job = response.json()
             job_id = job.get("id")
@@ -177,3 +175,30 @@ def generate_image_via_flux1(
         "conditioning_applied": True,
         "credits": job.get("credits"),
     }
+
+
+def _encode_generation_body(body: dict, references: list[Image.Image]) -> bytes:
+    """Preserve reference order and try high-quality JPEG before reducing dimensions."""
+    for edge, quality in ((1536, None), (1536, 95), (1536, 90), (1280, 90), (1024, 88), (768, 85)):
+        images = []
+        encoded_bytes = 0
+        for photo in references:
+            reference = photo.convert("RGB")
+            reference.thumbnail((edge, edge), Image.Resampling.LANCZOS)
+            with io.BytesIO() as buffer:
+                if quality is None:
+                    reference.save(buffer, format="PNG")
+                    mime = "image/png"
+                else:
+                    reference.save(buffer, format="JPEG", quality=quality, subsampling=0)
+                    mime = "image/jpeg"
+                encoded = f"data:{mime};base64,{base64.b64encode(buffer.getvalue()).decode('ascii')}"
+            encoded_bytes += len(encoded)
+            if encoded_bytes >= _MAX_SUBMIT_BYTES:
+                break
+            images.append(encoded)
+        else:
+            request_body = json.dumps({**body, "images": images}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            if len(request_body) <= _MAX_SUBMIT_BYTES:
+                return request_body
+    raise ValueError("The combined reference photos are too large for Flux1.ai. Use fewer or smaller photos.")
