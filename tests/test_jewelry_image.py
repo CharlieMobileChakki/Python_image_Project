@@ -126,11 +126,12 @@ def test_flux1_bounds_combined_tryon_upload_before_submitting(monkeypatch, rejec
     assert len(submissions) == 1
 
 
-@pytest.mark.parametrize("upload_mode", ["catalog_stand", "source_angles"])
-def test_jewelry_endpoint_generates_each_visible_piece_in_upload_order(monkeypatch, tmp_path, upload_mode):
+@pytest.mark.parametrize(("upload_mode", "batch"), [("catalog_stand", True), ("source_angles", True), ("source_angles", False)])
+def test_jewelry_endpoint_generates_each_visible_piece_in_upload_order(monkeypatch, tmp_path, upload_mode, batch):
     from app.main import app
 
     reference = Image.new("RGB", (1300, 1000), (171, 117, 68))
+    reference.paste((90, 80, 70), (0, 0, 500, 350))
     output = Image.new("RGB", (2048, 2048), (240, 238, 233))
     generation = Mock(return_value=(output, {
         "model": "Seedream 5.0 Flash (Flux1.ai)",
@@ -164,34 +165,40 @@ def test_jewelry_endpoint_generates_each_visible_piece_in_upload_order(monkeypat
     monkeypatch.setenv("OPENAI_API_KEY", "test")
     monkeypatch.setattr(studio_pipeline, "generate_jewelry_via_flux1", generation)
     monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
+    inventories = [inventory, ring] if batch else [inventory]
+    filenames = ["set.png", "ring.png"] if batch else ["set.png"]
     with patch("app.core.image_processing.content_validation.httpx.Client") as vision:
         post = vision.return_value.__enter__.return_value.post
         post.return_value.json.side_effect = [
-            {"choices": [{"message": {"content": json.dumps(result)}}]} for result in (inventory, ring)
+            {"choices": [{"message": {"content": json.dumps(result)}}]} for result in inventories
         ]
         response = TestClient(app).post(
             "/api/generate-jewelry", data={"upload_mode": upload_mode},
-            files=[("files", (name, png(reference), "image/png")) for name in ("set.png", "ring.png")],
+            files=[("files", (name, png(reference), "image/png")) for name in filenames],
         )
 
     assert response.status_code == 200
-    assert post.call_count == 2
+    assert post.call_count == len(inventories)
     assert post.call_args.args[0].endswith("/chat/completions")
-    assert generation.call_count == 4
+    output_count = 4 if batch else 3
+    assert generation.call_count == output_count
     for call in generation.call_args_list[:3]:
         assert call.kwargs["reference_image"].width < reference.width
         assert "Show exactly one jewelry piece" in call.kwargs["prompt"]
         assert "Omit all neighboring ornaments" in call.kwargs["prompt"]
+    assert [call.kwargs["reference_image"].getpixel((0, 0)) for call in generation.call_args_list[:2]] == [
+        (90, 80, 70), (171, 117, 68),
+    ]
     necklace = generation.call_args_list[2].kwargs
     assert "Ivory pearl fringe" in necklace["prompt"]
     assert "earrings" not in necklace["prompt"]
     payload = response.json()
-    assert payload["total_garments"] == 4
+    assert payload["total_garments"] == output_count
     items = payload["garments"]
-    assert [item["category"] for item in items] == ["earrings", "earrings", "necklace", "ring"]
-    assert [item["source_upload_index"] for item in items] == [0, 0, 0, 1]
-    assert len({item["garment_id"] for item in items}) == 4
-    assert len({item["output_png_url"] for item in items}) == 4
+    assert [item["category"] for item in items] == ["earrings", "earrings", "necklace"] + (["ring"] if batch else [])
+    assert [item["source_upload_index"] for item in items] == [0, 0, 0] + ([1] if batch else [])
+    assert len({item["garment_id"] for item in items}) == output_count
+    assert len({item["output_png_url"] for item in items}) == output_count
     assert all(item["detected_item_count"] == 1 for item in items)
     assert items[2]["stand_type"] == "upright_neck_bust"
     assert items[2].get("source_angle") == ("Necklace from the front" if upload_mode == "source_angles" else None)
