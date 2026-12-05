@@ -738,7 +738,7 @@ def execute_jewelry_studio_pipeline(
     references: Image.Image | list[Image.Image] = image_rgb
     hero_index = jewelry_plan.get("hero_reference_index", 0)
     preserve_source_angle = bool(jewelry_plan.get("preserve_source_angle"))
-    isolate_piece = jewelry_plan.get("isolate_piece")
+    isolate_product = jewelry_plan.get("isolate_product")
     negative_prompt = None
     if angle_images:
         conditioned = [
@@ -746,8 +746,8 @@ def execute_jewelry_studio_pipeline(
             for image, box in zip(angle_images, jewelry_plan["angle_boxes"], strict=True)
         ]
         references = [conditioned[hero_index], *conditioned[:hero_index], *conditioned[hero_index + 1:]]
-    if preserve_source_angle or isolate_piece:
-        references = _crop_jewelry_reference(image_rgb, jewelry_plan.get("box_2d"), min_size=1 if isolate_piece else 16)
+    if preserve_source_angle or isolate_product:
+        references = _crop_jewelry_reference(image_rgb, jewelry_plan.get("box_2d"), min_size=1 if isolate_product else 16)
     if preserve_source_angle:
         negative_prompt = (
             "hand, palm, fingers, thumb, fingernails, skin, person, duplicate jewelry, collage, "

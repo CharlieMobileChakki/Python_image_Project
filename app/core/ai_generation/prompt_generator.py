@@ -2925,9 +2925,9 @@ def _build_final_jewelry_prompt(jewelry_data: dict[str, Any], custom_prompt: str
                 sections.append(JEWELRY_STAND_INSTRUCTIONS[kind])
     else:
         sections = [JEWELRY_DISPLAY_RULES, *_jewelry_stand_instructions(kinds)]
-    if jewelry_data.get("isolate_piece"):
-        sections.insert(0, "Generate a catalog photo of only the specified jewelry piece in the reference crop. "
-                        "Omit all neighboring ornaments, even if they match or overlap the target.")
+    if jewelry_data.get("isolate_product"):
+        sections.insert(0, "Show only the specified jewelry product from the reference crop. Keep all of its "
+                        "listed pieces together and omit ornaments that belong to another product.")
     count = jewelry_data.get("item_count")
     if type(count) is int and count > 0:
         quantity = "one jewelry piece" if count == 1 else f"{count} jewelry pieces"
@@ -3098,20 +3098,24 @@ def analyze_jewelry_and_build_prompts(
     *,
     validate_upload: bool = False,
     preserve_source_angle: bool = False,
-    split_pieces: bool = False,
+    group_products: bool = False,
 ) -> dict[str, Any]:
     """Build a reference-grounded studio prompt for a single photo."""
     instruction = SYSTEM_JEWELRY_VISION_PROMPT
-    if split_pieces:
+    if group_products:
         instruction += (
-            "\nIf there is more than one piece, include jewelry_item.pieces, with exactly one entry per physical "
-            "piece, in top-to-bottom and then left-to-right order. Separate both earrings of a pair, individual "
-            "rings, necklaces and visibly distinct bangles in a stack. Count attached ornaments with their parent. "
-            "For each entry return category, recognized_label, jewelry_description (only that piece), tight box_2d "
-            "as [ymin, xmin, ymax, xmax] on a 0 to 1000 scale, and source_angle. Include ring_construction or "
-            "bangle_construction when applicable. Give same-type pieces separate boxes and distinguish them by "
-            "visible design or position. Exclude unclear or occluded pieces you cannot identify. The total "
-            "item_count must equal the number of individually visible pieces."
+            "\nIf more than one physical piece is visible, return jewelry_item.products in reading order, with "
+            "one entry per standalone item, matching pair, or coordinated set. A matching pair of earrings is one "
+            "product with item_count 2. A necklace and two earrings that visibly belong to the same set are one "
+            "product with item_count 3. Identify coordinated sets by distinctive shared design evidence such as "
+            "the same motifs, stone settings, or fringe. Shared metal color, proximity or being worn together "
+            "alone is insufficient. An unrelated necklace and matching earring pair are two products. A matching "
+            "set and an unrelated ring are two products. Count attached ornaments with their parent, and never "
+            "add an unseen companion. Each visible piece belongs to exactly one product. For each product return "
+            "category, recognized_label, item_count, visible_piece_types, piece_descriptor, jewelry_description, "
+            "source_angle and one tight box_2d ([ymin, xmin, ymax, xmax] on a 0 to 1000 scale) enclosing all "
+            "of that product's visible pieces. Include ring_construction or bangle_construction when applicable. "
+            "The sum of product item counts must equal jewelry_item.item_count."
         )
     if preserve_source_angle:
         instruction += (
@@ -3145,7 +3149,7 @@ def analyze_jewelry_and_build_prompts(
         or _jewelry_stand_kinds(inventory or {"jewelry_description": parsed.get("product_evidence")}) == ["other"]
         or (inventory.get("category") == "jewelry_set" and len(_jewelry_stand_kinds(inventory)) < 2)
     ) and not (
-        split_pieces and isinstance(inventory, dict) and inventory.get("pieces")
+        group_products and isinstance(inventory, dict) and inventory.get("products")
     ):
         try:
             inspected = _jewelry_vision(
@@ -3166,32 +3170,38 @@ def analyze_jewelry_and_build_prompts(
         if evidence := parsed.get("product_evidence"):
             plan["jewelry_description"] = evidence
 
-    if split_pieces:
+    if group_products:
         count = plan.get("item_count")
-        pieces = plan.get("pieces")
-        if type(count) is not int or count < 1 or (pieces is not None and (
-            not isinstance(pieces, list) or len(pieces) != count
-        )):
+        if type(count) is not int or count < 1:
             raise ValueError("Could not verify the jewelry piece count. Upload a clearer jewelry photo.")
         if count > 1:
-            if not pieces:
-                raise ValueError("Could not locate each jewelry piece. Upload a clearer photo or close-ups.")
-            piece_plans = []
+            products = plan.get("products")
+            grouping_error = "Could not identify the jewelry products or sets. Upload a clearer photo or close-ups."
+            if not isinstance(products, list) or not products:
+                raise ValueError(grouping_error)
+            product_plans = []
             seen_boxes = set()
-            for piece in pieces:
-                box = reference_box_pixels(image, piece.get("box_2d"), min_size=1) if isinstance(piece, dict) else None
-                if box is None or box in seen_boxes or not piece.get("category") or not piece.get("recognized_label"):
-                    raise ValueError("Could not locate each jewelry piece. Upload a clearer photo or close-ups.")
-                seen_boxes.add(box)
-                piece_plans.append(_finalize_jewelry_plan({
-                    **piece,
-                    "item_count": 1,
-                    "isolate_piece": True,
+            isolate_product = len(products) > 1
+            for product in products:
+                if not isinstance(product, dict) or type(product.get("item_count")) is not int or product["item_count"] < 1:
+                    raise ValueError(grouping_error)
+                if not product.get("category") or not product.get("recognized_label"):
+                    raise ValueError(grouping_error)
+                if isolate_product:
+                    box = reference_box_pixels(image, product.get("box_2d"), min_size=1)
+                    if box is None or box in seen_boxes:
+                        raise ValueError(grouping_error)
+                    seen_boxes.add(box)
+                product_plans.append(_finalize_jewelry_plan({
+                    **product,
+                    "isolate_product": isolate_product,
                     "preserve_source_angle": preserve_source_angle,
-                    "source_angle": str(piece.get("source_angle") or "").strip()[:240] if preserve_source_angle else None,
+                    "source_angle": str(product.get("source_angle") or "").strip()[:240] if preserve_source_angle else None,
                     "prompt_source": "openai_vision",
                 }, custom_prompt))
-            return {"piece_plans": piece_plans}
+            if sum(product["item_count"] for product in product_plans) != count:
+                raise ValueError("Could not verify the jewelry piece count. Upload a clearer jewelry photo.")
+            return {"product_plans": product_plans}
 
     if preserve_source_angle:
         if not plan.get("box_2d") or not plan.get("source_angle"):

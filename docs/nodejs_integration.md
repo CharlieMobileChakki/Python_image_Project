@@ -8,11 +8,11 @@ Local URL `http://127.0.0.1:8000/api/generate-jewelry`. In production, replace t
 
 ## Description
 
-Generates one **2048 × 2048 studio PNG** per clearly visible jewelry piece. A photo showing one necklace and two earrings produces three PNGs. Each uploaded photo contributes its own results, in upload order. The API validates all photos before starting generation.
+Generates one **2048 × 2048 studio PNG** per standalone item, matching pair, or coordinated set. A necklace and its matching earrings produce one PNG together. A necklace and an unrelated earring pair produce two PNGs. Each uploaded photo contributes its own results, in upload order. The API validates all photos before starting generation.
 
 For two to five angles of the same piece or matching set, use `upload_mode=same_product_views`. The API checks that the photos belong to the same product, chooses the hero reference, and sends the angles to Seedream for one catalog PNG. The original views return in an angle gallery with their source resolution and no generative edits.
 
-The default `upload_mode=source_angles` uses each piece's visible side and orientation in its source photo. Seedream selects a display by jewelry type and can lightly level the jewelry on the support. The older `separate_products` value uses the same behavior. Select `catalog_stand` to allow a new camera angle or pose.
+The default `upload_mode=source_angles` uses each product's visible side and orientation in its source photo. Seedream selects a display by jewelry type and can lightly level the jewelry on the support. The older `separate_products` value uses the same behavior. Select `catalog_stand` to allow a new camera angle or pose.
 
 ## Request
 
@@ -27,7 +27,7 @@ Send `multipart/form-data`. Supported formats are JPEG, PNG, and WebP. The defau
 | `response_format` | String | No | `json` | Use `json` for multiple outputs or an angle gallery. `image_direct` returns a single PNG. |
 | `include_base64` | Boolean | No | `false` | Set to `true` to include a PNG data URI in each JSON result. |
 | `custom_prompt` | String | No | — | Styling instructions applied to every photo in the request. |
-| `item_count_override` | Integer | No | — | Optional expected piece count for each photo. If detection returns a different number, the request returns HTTP 422 before generation. Ignored in `same_product_views`. |
+| `item_count_override` | Integer | No | — | Optional expected number of physical pieces per photo. A matching earring pair counts as two pieces and produces one image. A mismatch returns HTTP 422 before generation. Ignored in `same_product_views`. |
 
 The Node.js example uploads one photo and returns the JSON response. Let `fetch` set the multipart content type and boundary.
 
@@ -89,14 +89,14 @@ for (const item of result.garments) {
 | `status`, `success` | Set to `"success"` and `true` when generation completes. |
 | `job_id` | ID of the generation request. |
 | `total_garments` | Number of generated jewelry images. |
-| `garments` | One result per piece per photo, or one hero result in `same_product_views`. |
+| `garments` | One result per standalone jewelry item, matching pair, or coordinated set in each photo, or one hero result in `same_product_views`. |
 | `garments[].garment_id` | ID of the result within the request. |
 | `garments[].category` | Detected jewelry category. A matching set can return `jewelry_set`. |
 | `garments[].title` | Human-readable jewelry label. |
 | `garments[].output_png_url` | Download URL for the generated image. |
 | `garments[].resolution` | Output dimensions in pixels. |
 | `garments[].detected_item_count` | Number of jewelry pieces represented by this output. |
-| `garments[].source_upload_index` | Zero-based index of the source photo for a per-piece output. |
+| `garments[].source_upload_index` | Zero-based index of the source photo for a jewelry product output. |
 | `garments[].output_png_base64` | PNG data URI included when `include_base64=true`. |
 | `garments[].views_analyzed` | Number of uploaded views analyzed for this result. |
 | `garments[].source_angle` | Detected camera angle and visible side for a `source_angles` output, when available. |

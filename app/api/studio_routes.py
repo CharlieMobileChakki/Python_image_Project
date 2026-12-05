@@ -281,7 +281,7 @@ async def jewelry_studio_endpoint(
     response_format: str = Form("json", description="'json' (default) or 'image_direct' for binary PNG stream"),
     item_count_override: int | None = Form(None, ge=1, description="Optional expected piece count per photo"),
 ) -> Any:
-    """Generate one studio image per visible piece, or a hero from grouped views."""
+    """Generate one studio image per standalone item, pair, or set, or a hero from grouped views."""
     started = time.perf_counter()
     uploads = ([file] if file is not None else []) + list(files or [])
     if not uploads:
@@ -345,24 +345,26 @@ async def jewelry_studio_endpoint(
                         custom_prompt=custom_prompt,
                         validate_upload=True,
                         preserve_source_angle=upload_mode != "catalog_stand",
-                        split_pieces=True,
+                        group_products=True,
                     )
-                    piece_plans = plan.get("piece_plans", [plan])
-                    if item_count_override is not None and len(piece_plans) != item_count_override:
-                        raise ValueError(
-                            f"Photo {upload_index + 1}: detected {len(piece_plans)} jewelry pieces, "
-                            f"expected {item_count_override}. Use Auto or upload a clearer photo."
-                        )
-                    plans.append(piece_plans)
+                    product_plans = plan.get("product_plans", [plan])
+                    if item_count_override is not None:
+                        piece_count = sum(product["item_count"] for product in product_plans)
+                        if piece_count != item_count_override:
+                            raise ValueError(
+                                f"Photo {upload_index + 1}: detected {piece_count} jewelry pieces, "
+                                f"expected {item_count_override}. Use Auto or upload a clearer photo."
+                            )
+                    plans.append(product_plans)
                     await upload.seek(0)
 
-            output_count = sum(len(piece_plans) for piece_plans in plans)
+            output_count = sum(len(product_plans) for product_plans in plans)
             if wants_image and output_count > 1:
                 raise HTTPException(status_code=400, detail="Use JSON response format for multiple jewelry outputs.")
             results = []
-            for upload_index, (upload, piece_plans) in enumerate(zip(uploads, plans, strict=True)):
+            for upload_index, (upload, product_plans) in enumerate(zip(uploads, plans, strict=True)):
                 image_bytes = await upload.read()
-                for plan in piece_plans:
+                for plan in product_plans:
                     output_index = len(results) + 1
                     async with get_semaphore():
                         result = await run_in_threadpool(
