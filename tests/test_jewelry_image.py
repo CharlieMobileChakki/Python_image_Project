@@ -264,6 +264,45 @@ def test_jewelry_rejects_unusable_multi_piece_request_before_generation(monkeypa
     generation.assert_not_called()
 
 
+def test_bridal_portrait_recovers_missing_product_groups_and_allows_an_obscured_count(monkeypatch, tmp_path):
+    from app.core.ai_generation import prompt_generator
+    from app.core.image_processing import content_validation
+    from app.main import app
+
+    validate = Mock(return_value={"jewelry_item": {
+        "category": "jewelry_set", "item_count": 8, "visible_piece_types": ["necklace", "bangle"],
+    }})
+    recover = Mock(return_value={"jewelry_item": {"products": [
+        {"category": "necklace", "recognized_label": "Bridal choker", "item_count": 1,
+         "source_position": "high at the collarbone"},
+        {"category": "bangle", "recognized_label": "Bridal bangle stack", "item_count": None,
+         "source_position": "on the image-left wrist"},
+    ]}})
+    generate = Mock(return_value=(Image.new("RGB", (2048, 2048)), {"model": "mock"}))
+    monkeypatch.setattr(content_validation, "validate_image_subject", validate)
+    monkeypatch.setattr(prompt_generator, "_jewelry_vision", recover)
+    monkeypatch.setattr(studio_pipeline, "generate_jewelry_via_flux1", generate)
+    monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
+
+    files = {"file": ("bridal.png", png(Image.new("RGB", (128, 128))), "image/png")}
+    client = TestClient(app)
+    response = client.post("/api/generate-jewelry", files=files)
+    assert response.status_code == 200, response.text
+    assert '"products": [' in validate.call_args.kwargs["prompt_instruction"]
+    assert "jewelry_item.products array" in recover.call_args.args[1]
+    items = response.json()["garments"]
+    assert [item["category"] for item in items] == ["necklace", "bangle"]
+    assert "detected_item_count" not in items[1]
+    assert "image-left wrist" in generate.call_args.kwargs["prompt"]
+    assert "Show exactly" not in generate.call_args.kwargs["prompt"]
+
+    generate.reset_mock()
+    response = client.post("/api/generate-jewelry", files=files, data={"item_count_override": 8})
+    assert response.status_code == 422
+    assert "some jewelry pieces are obscured" in response.json()["detail"]
+    generate.assert_not_called()
+
+
 @pytest.mark.parametrize("upload_mode", [None, "separate_products", "source_angles"])
 def test_source_angles_keep_each_upload_separate_and_preserve_its_view(monkeypatch, tmp_path, upload_mode):
     from app.main import app

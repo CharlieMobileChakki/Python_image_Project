@@ -31,7 +31,7 @@ Send `multipart/form-data`. Supported formats are JPEG, PNG, and WebP. The defau
 | `response_format` | String | No | `json` | Use `json` for multiple outputs or an angle gallery. `image_direct` returns a single PNG. |
 | `include_base64` | Boolean | No | `false` | Set to `true` to include a PNG data URI in each JSON result. |
 | `custom_prompt` | String | No | — | Styling instructions applied to every photo in the request. |
-| `item_count_override` | Integer | No | — | Optional expected number of physical pieces per photo. A matching earring pair counts as two pieces and produces one image. A mismatch returns HTTP 422 before generation. Ignored in `same_product_views`. |
+| `item_count_override` | Integer | No | — | Optional expected number of physical pieces per photo. A matching earring pair counts as two pieces and produces one image. A mismatch or an obscured count returns HTTP 422 before generation. With the default Auto count, identified products with obscured counts can still generate. Ignored in `same_product_views`. |
 
 The Node.js example uploads one photo and returns the JSON response. Let `fetch` set the multipart content type and boundary.
 

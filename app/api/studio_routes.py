@@ -349,7 +349,13 @@ async def jewelry_studio_endpoint(
                     )
                     product_plans = plan.get("product_plans", [plan])
                     if item_count_override is not None:
-                        piece_count = sum(product["item_count"] for product in product_plans)
+                        counts = [product.get("item_count") for product in product_plans]
+                        if None in counts:
+                            raise ValueError(
+                                f"Photo {upload_index + 1}: some jewelry pieces are obscured. "
+                                "Use Auto or upload a photo with all pieces visible."
+                            )
+                        piece_count = sum(counts)
                         if piece_count != item_count_override:
                             raise ValueError(
                                 f"Photo {upload_index + 1}: detected {piece_count} jewelry pieces, "

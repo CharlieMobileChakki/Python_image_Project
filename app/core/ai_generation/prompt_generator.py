@@ -2818,6 +2818,43 @@ gemstone_type (visible accent materials and colors), jewelry_description, ring_c
 and stand_type (short snake_case).
 A category hint is secondary to the photo."""
 
+JEWELRY_PRODUCT_INVENTORY_PROMPT = """
+Inventory only the visible jewelry. Ignore the wearer, garments and sewn decorations. For a worn portrait, inspect
+the hairline, ears, nose, neck, wrists and hands for ornaments such as a maang tikka, nath, earrings, layered
+necklaces, bangle stacks and rings. Omit loose wrist threads and indistinct objects.
+
+For eligible jewelry, add jewelry_item to the response using this structure, also when there is only one product.
+Keep all requested eligibility fields alongside jewelry_item at the top level. Do not replace the products array
+with an aggregate count, a description of the whole photo, or a list of jewelry types.
+{
+  "jewelry_item": {
+    "products": [
+      {
+        "category": "",
+        "recognized_label": "",
+        "item_count": null,
+        "visible_piece_types": [],
+        "piece_descriptor": "",
+        "jewelry_description": "",
+        "source_position": "",
+        "source_angle": "",
+        "box_2d": null
+      }
+    ]
+  }
+}
+Fill the template from the photo and repeat the entry for every identified product. Before returning, check whether
+the forehead ornament, nose ornament, each wrist stack or each visible ring was missed. Within products, create one entry per
+standalone item, matching pair, or coordinated set. A necklace with its matching earrings is one jewelry_set.
+An unrelated necklace and matching earring pair are two products. Look for shared motifs, settings and fringe
+to recognize a set. Proximity and metal color alone are insufficient. Every visible piece belongs to just one
+product. Keep a coordinated stack of bangles together. Use a positive integer item_count when the visible pieces
+can be counted and null when the exact count is obscured. Do not add unseen pieces. Describe rings and rigid
+bangles in ring_construction or bangle_construction when useful. Give tight [ymin, xmin, ymax, xmax] bounds in
+0–1000 coordinates for each product, or null if it cannot be boxed reliably. Always give an observed source_position
+to distinguish nearby products. Category hints are secondary to the photo.
+""".strip()
+
 
 def is_jewelry_domain(text: Any) -> bool:
     """Check whether a given label, category, or query refers to jewelry rather than garments."""
@@ -3130,25 +3167,8 @@ def analyze_jewelry_and_build_prompts(
     group_products: bool = False,
 ) -> dict[str, Any]:
     """Build a reference-grounded studio prompt for a single photo."""
-    instruction = SYSTEM_JEWELRY_VISION_PROMPT
-    if group_products:
-        instruction += (
-            "\nIf more than one physical piece is visible, return jewelry_item.products in reading order, with "
-            "one entry per standalone item, matching pair, or coordinated set. A matching pair of earrings is one "
-            "product with item_count 2. A necklace and two earrings that visibly belong to the same set are one "
-            "product with item_count 3. Identify coordinated sets by distinctive shared design evidence such as "
-            "the same motifs, stone settings, or fringe. Shared metal color, proximity or being worn together "
-            "alone is insufficient. An unrelated necklace and matching earring pair are two products. A matching "
-            "set and an unrelated ring are two products. Count attached ornaments with their parent, and never "
-            "add an unseen companion. Each visible piece belongs to exactly one product. For each product return "
-            "category, recognized_label, item_count, visible_piece_types, piece_descriptor, jewelry_description, "
-            "source_angle and source_position (e.g. upper necklace at the collarbone or ring on the image-right hand). "
-            "Provide one tight box_2d ([ymin, xmin, ymax, xmax] on a 0 to 1000 scale) enclosing that product's "
-            "visible pieces when possible. Use null if overlapping ornaments cannot be boxed separately. For stacks, "
-            "count only clearly distinguishable bands and record the visible arrangement. Include ring_construction "
-            "or bangle_construction when applicable. The sum of product item counts must equal jewelry_item.item_count."
-        )
-    if preserve_source_angle:
+    instruction = JEWELRY_PRODUCT_INVENTORY_PROMPT if group_products else SYSTEM_JEWELRY_VISION_PROMPT
+    if preserve_source_angle and not group_products:
         instruction += (
             "\nFor a same-angle catalog edit, include source_angle in jewelry_item. Describe the visible side, "
             "the camera elevation and the orientation of distinctive features in the frame. Also include box_2d "
@@ -3189,7 +3209,8 @@ def analyze_jewelry_and_build_prompts(
         try:
             inspected = _jewelry_vision(
                 instruction,
-                "Identify the confirmed individual jewelry types and counts for choosing a physical display.",
+                "Return the populated jewelry_item.products array for this image." if group_products
+                else "Identify the confirmed individual jewelry types and counts for choosing a physical display.",
                 image,
             )
             recovered = inspected.get("jewelry_item", inspected)
@@ -3220,9 +3241,12 @@ def analyze_jewelry_and_build_prompts(
             if not products:
                 raise ValueError("No jewelry product was identified in the photo.")
             for product in products:
-                if not isinstance(product, dict) or type(product.get("item_count")) is not int or product["item_count"] < 1:
+                if not isinstance(product, dict):
                     raise ValueError(grouping_error)
                 if not product.get("category") or not product.get("recognized_label"):
+                    raise ValueError(grouping_error)
+                count = product.get("item_count")
+                if count is not None and (type(count) is not int or count < 1):
                     raise ValueError(grouping_error)
                 product_plans.append(_finalize_jewelry_plan({
                     **product,
