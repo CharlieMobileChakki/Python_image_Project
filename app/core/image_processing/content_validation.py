@@ -57,9 +57,20 @@ def validate_image_subject(
     )
     if expected == "jewelry":
         instruction += (
-            " Jewelry may be worn by a person or shown on its own. Classify the photo as jewelry when "
-            "one or more designed ornaments can be clearly identified, even if the pieces do not match or "
-            "the photo also shows a person and clothing. Treat tiny or indistinct ornaments as incidental."
+            " The requested subject is jewelry. Return subject=jewelry whenever a designed ornament is clearly "
+            "identifiable, whether worn or displayed. Base confidence, evidence and exclusion on the requested "
+            "jewelry. Ignore the person, clothing and fabric-bound embroidery even when they dominate the frame. "
+            "For a bridal portrait inspect the hairline, ears, nose, neck, wrists and fingers. An excluded thread "
+            "elsewhere in the photo does not disqualify clearly identifiable jewelry."
+        )
+    elif expected in {"garment", "cloth"}:
+        instruction += (
+            " The requested subject is wearable clothing. Return subject=garment whenever clothing can be clearly "
+            "identified, including clothing worn by a model, even if the jewelry is larger or more prominent. "
+            "Base confidence, evidence and exclusion on the fabric garment. Ignore the person and every separate "
+            "ornament, including bridal sets, bangles, necklaces and rings. Preserve fixed garment embroidery, "
+            "beading, borders and fasteners as garment details. Return requires_extraction as a boolean. Set it "
+            "true if clothing is worn by a person or other objects such as jewelry need to be removed."
         )
     if prompt_instruction:
         instruction += (
@@ -105,6 +116,7 @@ def validate_image_subject(
         accepted = result["face_visible"]
         message = "No clear face detected. Please upload a clear portrait or selfie."
     elif expected in {"garment", "cloth"}:
+        result["requires_extraction"] = result.get("requires_extraction") is True or result["face_visible"]
         accepted = (
             result["subject"] == "garment"
             and not result["excluded_subject"]

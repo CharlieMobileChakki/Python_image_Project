@@ -17,7 +17,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.ai_generation.prompt_generator import analyze_jewelry_and_build_prompts, analyze_jewelry_views, is_jewelry_domain
 from app.core.ai_generation.flux1_client import FLUX1_PARALLEL_JOBS
-from app.core.image_processing import load_image_bytes
+from app.core.image_processing import content_validation, load_image_bytes
 from app.core.pipeline import OUTPUT_DIR, process_garment_pipeline
 from app.core.pipeline.pipeline_config import CLOTH_RESOLUTION
 from app.core.pipeline.studio_pipeline import execute_jewelry_studio_pipeline
@@ -75,11 +75,9 @@ async def _read_image_upload(file: UploadFile) -> bytes:
 
 
 async def validate_and_read_image(file: UploadFile, expected: str = "product") -> bytes:
-    from app.core.image_processing.content_validation import validate_image_subject
-
     image_bytes = await _read_image_upload(file)
 
-    await run_in_threadpool(validate_image_subject, image_bytes, expected)
+    await run_in_threadpool(content_validation.validate_image_subject, image_bytes, expected)
     return image_bytes
 
 
@@ -175,7 +173,8 @@ async def generate_garment_endpoint(
         raise HTTPException(status_code=400, detail="No clothing image provided. Please upload an apparel image.")
 
     try:
-        payload_bytes = await validate_and_read_image(file, expected="garment")
+        payload_bytes = await _read_image_upload(file)
+        recognition = await run_in_threadpool(content_validation.validate_image_subject, payload_bytes, "garment")
     except Exception:
         await file.close()
         raise
@@ -202,6 +201,7 @@ async def generate_garment_endpoint(
                 custom_prompt=custom_prompt,
                 item_count_override=item_count_override,
                 force_jewelry=False,
+                requires_extraction=recognition.get("requires_extraction") is True,
             )
     except ValueError as exc:
         logger.warning("Validation error on %s (%s): %s", request.url.path, client_host, exc)

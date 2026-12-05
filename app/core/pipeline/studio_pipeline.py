@@ -19,6 +19,7 @@ from app.core.ai_generation import (
     is_jewelry_domain,
 )
 from app.core.ai_generation.flux1_client import FLUX1_MODEL_LABEL, FLUX1_PARALLEL_JOBS, generate_image_via_flux1, generate_jewelry_via_flux1
+from app.core.ai_generation.prompt_generator import APPAREL_ONLY_CATEGORIES
 from app.core.image_processing import (
     calibrate_product_colors,
     image_to_base64_data_uri,
@@ -537,6 +538,8 @@ def build_seedream_cloth_prompt(plan: dict[str, Any]) -> str:
         "and generous margins on a seamless pure white studio background. Match original colors, silhouette, "
         "construction, fabric texture, embroidery, borders, buttons, closures and visible graphics. "
         "Use soft studio lighting and keep the entire hem in frame.",
+        "Remove all standalone jewelry and accessories, including those overlapping the fabric. "
+        "Keep sewn embroidery, beadwork, trims and fasteners attached to the garment.",
     ]
     for field in ("neckline", "collar_style", "sleeve_length", "closure_state", "trouser_fit", "wash_and_finish",
                   "pattern_and_embroidery", "distinctive_details", "asymmetric_features", "dupatta_description"):
@@ -855,6 +858,7 @@ def process_garment_pipeline(
     force_jewelry: bool = False,
     job_id: str | None = None,
     jewelry_plan: dict[str, Any] | None = None,
+    requires_extraction: bool = False,
 ) -> dict[str, Any]:
     """Execute the Direct 2048x2048 Studio Generation Pipeline (strictly separated Cloth vs Jewelry)."""
     t_start = time.perf_counter()
@@ -871,13 +875,7 @@ def process_garment_pipeline(
     target_norm = (target_garment or "all").strip().lower()
 
     if force_jewelry:
-        apparel_only_targets = {
-            "upper_clothes", "shirt", "tshirt", "t-shirt", "top", "kurta", "kurti",
-            "pants", "jeans", "trousers", "chinos", "shorts", "skirt", "palazzo",
-            "salwar", "churidar", "sharara", "dress", "gown", "saree", "sari",
-            "lehenga", "blouse", "jacket", "blazer", "coat", "hoodie", "tie", "dupatta",
-        }
-        if target_norm in apparel_only_targets:
+        if target_norm in APPAREL_ONLY_CATEGORIES:
             raise ValueError(
                 f"Clothing category '{target_garment}' is not supported on the Jewelry API. "
                 "Please use POST /api/generate-cloth for clothing."
@@ -908,10 +906,13 @@ def process_garment_pipeline(
 
     primary_image = images_rgb[0]
     route_info = classify_image_processing_route(primary_image, target_garment=target_garment)
+    route = route_info.route
+    if requires_extraction and route == ProcessingRoute.ROUTE_A_ISOLATED_CATALOGUE:
+        route = ProcessingRoute.ROUTE_B_COMPLEX_BACKGROUND
 
     # Route A: Already isolated catalogue garment on clean white background (e.g. flat lay, ghost mannequin).
     # Preserves original pixels 100%! Bypasses generative AI redesign to prevent knee/flare distortion on jeans.
-    if route_info.route == ProcessingRoute.ROUTE_A_ISOLATED_CATALOGUE:
+    if route == ProcessingRoute.ROUTE_A_ISOLATED_CATALOGUE:
         logger.info("[SMART ROUTER] Selected Route A (Already Isolated Catalogue Garment). Preserving original pixels directly.")
         final_output = process_isolated_catalogue_route(primary_image, target_size=CLOTH_CANVAS_SIZE)
         out_filename = f"{job_id}_garment_001.png"
@@ -1021,5 +1022,5 @@ def process_garment_pipeline(
         t_start=t_start,
         custom_prompt=custom_prompt,
         item_count_override=item_count_override,
-        route_label=route_info.route.value,
+        route_label=route.value,
     )

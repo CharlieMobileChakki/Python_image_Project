@@ -95,6 +95,74 @@ def test_studio_api_returns_rejection_without_pipeline(endpoint):
         pipeline.assert_not_called()
 
 
+def test_studio_routes_extract_the_requested_products_from_the_same_worn_photo(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+    from app.core.image_processing.smart_router import ProcessingRoute, RouteClassification
+    from app.core.pipeline import studio_pipeline
+    from app.main import app
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    recognition = {"face_visible": True, "excluded_subject": False, "confidence": 0.98}
+    jewelry = {
+        **recognition, "subject": "jewelry", "product_evidence": "Bridal necklace and earrings plus a ring",
+        "jewelry_item": {"item_count": 7, "products": [
+            {"category": "jewelry_set", "recognized_label": "Bridal necklace and earrings", "item_count": 3,
+             "visible_piece_types": ["necklace", "earrings"], "box_2d": None, "source_position": "ears and neck"},
+            {"category": "ring", "recognized_label": "Floral ring", "item_count": 1,
+             "box_2d": [600, 300, 850, 500], "source_position": "image-left hand"},
+            {"category": "blouse", "recognized_label": "Embroidered blouse", "item_count": 1},
+        ]},
+    }
+    cloth = {**recognition, "subject": "garment", "product_evidence": "Maroon embroidered blouse"}
+    garments = {"garments": [
+        {"category": "maang_tikka", "recognized_label": "Bridal head ornament", "item_count": "unknown"},
+        {"category": "upper_clothes", "recognized_label": "Maroon Blouse",
+         "garment_description": "Maroon blouse with metallic floral embroidery", "box_2d": [400, 100, 950, 900]},
+        {"category": "necklace", "recognized_label": "Bridal Necklace"},
+    ]}
+
+    def vision_response(url, **request):
+        system_prompt = request["json"]["messages"][0]["content"]
+        if "The requested subject is jewelry" in system_prompt:
+            assert "fabric-bound embroidery" in system_prompt
+            result = jewelry
+        elif "The requested subject is wearable clothing" in system_prompt:
+            assert "even if the jewelry is larger or more prominent" in system_prompt
+            result = cloth
+        else:
+            assert system_prompt.startswith("Inventory only fabric garments")
+            result = garments
+        response = MagicMock()
+        response.json.return_value = {"choices": [{"message": {"content": json.dumps(result)}}]}
+        return response
+
+    generated = (Image.new("RGB", (2048, 2048), "white"), {"model": "mock"})
+    monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(studio_pipeline, "classify_image_processing_route", lambda *args, **kwargs: RouteClassification(
+        route=ProcessingRoute.ROUTE_A_ISOLATED_CATALOGUE, confidence=1, reason="simulated routing miss",
+    ))
+    with patch("app.core.image_processing.content_validation.httpx.Client") as vision, patch.object(
+        studio_pipeline, "generate_jewelry_via_flux1", return_value=generated,
+    ) as jewelry_generation, patch.object(
+        studio_pipeline, "generate_image_via_flux1", return_value=generated,
+    ) as cloth_generation:
+        vision.return_value.__enter__.return_value.post.side_effect = vision_response
+        client = TestClient(app)
+        upload = {"file": ("bridal-portrait.png", photo_bytes(), "image/png")}
+        jewelry_response = client.post("/api/generate-jewelry", files=upload)
+        cloth_response = client.post("/api/generate-cloth", files=upload)
+
+    assert jewelry_response.status_code == 200, jewelry_response.text
+    assert cloth_response.status_code == 200, cloth_response.text
+    assert [item["category"] for item in jewelry_response.json()["garments"]] == ["jewelry_set", "ring"]
+    assert [item["category"] for item in cloth_response.json()["garments"]] == ["upper_clothes"]
+    assert jewelry_generation.call_count == 2
+    assert "ears and neck" in jewelry_generation.call_args_list[0].kwargs["prompt"]
+    assert "Remove the wearer, clothing" in jewelry_generation.call_args_list[0].kwargs["prompt"]
+    cloth_generation.assert_called_once()
+    assert "Remove all standalone jewelry" in cloth_generation.call_args.kwargs["prompt"]
+
+
 def test_cloth_api_rejects_jewelry_upload_and_category(monkeypatch):
     from fastapi.testclient import TestClient
     from app.main import app

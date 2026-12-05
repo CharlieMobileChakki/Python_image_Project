@@ -66,10 +66,13 @@ def _run_qwen_pipeline_sync(
 
     validation_buffer = io.BytesIO()
     original_pil.save(validation_buffer, format="PNG")
-    validate_image_subject(validation_buffer.getvalue(), expected="garment")
+    recognition = validate_image_subject(validation_buffer.getvalue(), expected="garment")
     # Check if image is already an isolated catalogue garment on clean white background (Route A)
     route_info = classify_image_processing_route(original_pil, target_garment=target_garment)
-    if route_info.route == ProcessingRoute.ROUTE_A_ISOLATED_CATALOGUE:
+    route = route_info.route
+    if recognition.get("requires_extraction") is True and route == ProcessingRoute.ROUTE_A_ISOLATED_CATALOGUE:
+        route = ProcessingRoute.ROUTE_B_COMPLEX_BACKGROUND
+    if route == ProcessingRoute.ROUTE_A_ISOLATED_CATALOGUE:
         final_img = process_isolated_catalogue_route(original_pil, target_size=CLOTH_CANVAS_SIZE)
         buf = io.BytesIO()
         final_img.save(buf, format="PNG", compress_level=1)
@@ -125,7 +128,7 @@ def _run_qwen_pipeline_sync(
         "prompt_source": primary.get("prompt_source", "default"),
         "category": primary.get("category", "dress"),
         "recognized_label": primary.get("recognized_label", "Studio Garment"),
-        "processing_route": route_info.route.value,
+        "processing_route": route.value,
         "quality_tier": str(val_res.get("quality_tier", "needs_review")),
     }
     return buf.getvalue(), meta

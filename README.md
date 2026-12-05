@@ -24,6 +24,8 @@ Open `http://127.0.0.1:8000/` for the Studio UI or `http://127.0.0.1:8000/docs` 
 Generation uploads are checked by OpenAI Vision before processing. Unsupported or
 unclear subjects return HTTP 422 with a JSON `detail` message; recognition outages
 return HTTP 503 without generating an image. Portrait inputs require a visible face.
+For a photo of someone wearing both clothing and jewelry, Cloth Studio extracts the
+clothing and Jewelry Studio extracts the jewelry.
 Loose wrist threads are excluded from fashion jewelry; designed bracelets remain
 eligible. This check adds one recognition request per uploaded image, including
 custom-prompt and direct catalogue requests, and requires OPENAI_API_KEY.

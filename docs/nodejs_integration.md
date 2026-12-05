@@ -10,6 +10,8 @@ Local URL `http://127.0.0.1:8000/api/generate-jewelry`. In production, replace t
 
 Generates one **2048 × 2048 studio PNG** per standalone item, matching pair, or coordinated set. A necklace and its matching earrings produce one PNG together. A necklace and an unrelated earring pair produce two PNGs. Each uploaded photo contributes its own results, in upload order. The API validates all photos before starting generation.
 
+Photos of people wearing jewelry are supported. The API extracts the visible jewelry and removes the wearer and clothing from the product image. For overlapping ornaments, it can use the source photo and the product's observed position when a tight crop is unavailable.
+
 For two to five angles of the same piece or matching set, use `upload_mode=same_product_views`. The API checks that the photos belong to the same product, chooses the hero reference, and sends the angles to Seedream for one catalog PNG. The original views return in an angle gallery with their source resolution and no generative edits.
 
 The default `upload_mode=source_angles` uses each product's visible side and orientation in its source photo. Seedream selects a display by jewelry type and can lightly level the jewelry on the support. The older `separate_products` value uses the same behavior. Select `catalog_stand` to allow a new camera angle or pose.

@@ -231,19 +231,20 @@ def test_jewelry_endpoint_generates_one_image_per_product(
             assert saved.size == output.size
 
 
-@pytest.mark.parametrize(("form", "item_count", "status"), [
-    ({"response_format": "image_direct"}, 2, 400),
-    ({"item_count_override": "3"}, 2, 422),
-    ({}, 3, 422),
+@pytest.mark.parametrize(("form", "second_product_count", "status"), [
+    ({"response_format": "image_direct"}, 1, 400),
+    ({"item_count_override": "3"}, 1, 422),
+    ({}, 0, 422),
 ])
-def test_jewelry_rejects_unusable_multi_piece_request_before_generation(monkeypatch, form, item_count, status):
+def test_jewelry_rejects_unusable_multi_piece_request_before_generation(monkeypatch, form, second_product_count, status):
     from app.core.image_processing import content_validation
     from app.main import app
 
     vision = Mock(return_value={"jewelry_item": {
-        "category": "ring", "item_count": item_count, "products": [
+        "category": "ring", "item_count": 2, "products": [
             {"category": "ring", "recognized_label": "Ring one", "item_count": 1, "box_2d": [100, 100, 400, 400]},
-            {"category": "ring", "recognized_label": "Ring two", "item_count": 1, "box_2d": [500, 500, 800, 800]},
+            {"category": "ring", "recognized_label": "Ring two", "item_count": second_product_count,
+             "box_2d": [500, 500, 800, 800]},
         ],
     }})
     generation = Mock()

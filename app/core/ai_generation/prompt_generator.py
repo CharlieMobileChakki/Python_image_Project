@@ -17,8 +17,6 @@ from typing import Any
 import httpx
 from PIL import Image
 
-from app.core.image_processing.image_utils import reference_box_pixels
-
 logger = logging.getLogger(__name__)
 
 # Fixed backend studio rules (empty 3D invisible ghost-mannequin product shot, Myntra/Meesho style)
@@ -162,6 +160,17 @@ ETHNIC_KURTA_STUDIO_RULES = (
 )
 
 COMMON_STUDIO_RULES = UPPER_STUDIO_RULES
+CLOTH_VISION_SCOPE = (
+    "Inventory only fabric garments, including when worn with prominent bridal or fashion jewelry. "
+    "Exclude all separate jewelry from item counts, categories, labels, boxes and fabric descriptions. "
+    "Describe beads, metallic thread and other ornaments only when they are physically part of the garment. "
+    "The jewelry-analysis sections apply only when jewelry extraction is explicitly enabled."
+)
+APPAREL_ONLY_CATEGORIES = {
+    "upper_clothes", "shirt", "tshirt", "t-shirt", "top", "kurta", "kurti", "blouse", "choli",
+    "pants", "jeans", "trousers", "chinos", "shorts", "skirt", "palazzo", "salwar", "churidar", "sharara",
+    "dress", "gown", "saree", "sari", "lehenga", "jacket", "blazer", "coat", "hoodie", "tie", "dupatta",
+}
 
 SYSTEM_VISION_PROMPT = """You are a master e-commerce fashion catalog director and senior textile analyst creating image-editing prompts for high-end 3D ghost-mannequin catalog photography (Myntra, Ajio, Meesho, Zara, Amazon Fashion).
 
@@ -2335,7 +2344,7 @@ def analyze_garment_and_build_prompts(
                 "   - If single jewelry item: categorize strictly as 'necklace', 'earrings', 'ring', or 'bangles' with high-precision gemologist deconstruction. "
                 "   - Enforce >= 85% prominence: only extract jewelry if it is the primary hero subject with >= 85% visual clarity and prominence. "
                 if allow_jewelry
-                else "2. STRICT APPAREL-ONLY RULE: This pipeline is strictly for CLOTHING / APPAREL ONLY. Do NOT extract jewelry items as standalone products. "
+                else "2. Exclude all jewelry regardless of size or prominence. "
             )
             + "3. If the photo contains APPAREL: Categorize as 'upper_clothes', 'pants', 'dress', 'skirt', 'saree', 'lehenga', or 'tie' with full textile weave, dye darkness, and pose straightening. "
             "   CRITICAL PULLOVER vs SHIRT & COLOR LOCK: If it is a T-shirt, athletic jersey, or polo, classify it strictly as a PULLOVER with a solid seamless front panel (ZERO buttons down torso). Inspect both sides of the chest for any authentic brand logos, crests, or emblems and describe all of them without omitting any. "
@@ -2378,7 +2387,7 @@ def analyze_garment_and_build_prompts(
         "max_tokens": 8000,
         "response_format": {"type": "json_object"},
         "messages": [
-            {"role": "system", "content": SYSTEM_VISION_PROMPT},
+            {"role": "system", "content": SYSTEM_VISION_PROMPT if allow_jewelry else f"{CLOTH_VISION_SCOPE}\n\n{SYSTEM_VISION_PROMPT}"},
             {
                 "role": "user",
                 "content": [
@@ -2428,6 +2437,9 @@ def analyze_garment_and_build_prompts(
         for item in items:
             cat = str(item.get("category", "dress")).strip().lower()
             label = str(item.get("recognized_label", "Studio Garment")).strip()
+            if not allow_jewelry and is_jewelry_domain(cat):
+                logger.info("Filtered out jewelry item '%s' (category=%s) in cloth-only pipeline.", label, cat)
+                continue
             desc = str(item.get("garment_description", "")).strip()
             metal = str(item.get("metal_type", "")).strip() or None
             gemstone = str(item.get("gemstone_type", "")).strip() or None
@@ -2497,11 +2509,6 @@ def analyze_garment_and_build_prompts(
                 "missing floral motifs, altered colors, western business suit, wrong gender silhouette, "
                 "masculine boxy cut, added logos, distorted patterns, human skin, human face, mannequin body"
             )
-
-            # Strictly exclude jewelry when running in Cloth-only mode
-            if not allow_jewelry and (cat in JEWELRY_CATS or is_jewelry_domain(cat)):
-                logger.info("Filtered out jewelry item '%s' (category=%s) in cloth-only pipeline.", label, cat)
-                continue
 
             # Incidental jewelry filter: when apparel is present, drop minor/incidental jewelry (<85% prominence)
             if cat in JEWELRY_CATS and has_apparel and target_norm not in JEWELRY_CATS:
@@ -2773,7 +2780,10 @@ JEWELRY_REFERENCE_RULES = (
     "Avoid warm color casts, inflated saturation, blown highlights, artificial smoothing, heavy props and text."
 )
 
-SYSTEM_JEWELRY_VISION_PROMPT = """Inventory the jewelry visible in one reference photograph for a product photo edit.
+SYSTEM_JEWELRY_VISION_PROMPT = """Inventory only jewelry visible in one reference photograph for a product photo edit.
+When jewelry is worn, inspect the hairline, ears, nose, neck, wrists and fingers for individual ornaments such as a
+maang tikka, nath, earrings, chokers, layered necklaces, bangles and rings. Ignore the wearer and their clothing.
+Exclude sequins, zari, beads and other decorations sewn into the clothing, even when they resemble jewelry.
 Report only what you can see. Never assume purity, brand, hidden construction, missing matching pieces, or measurements.
 Exclude unrelated accessories and staging objects. Count visible items, including pieces in a pair individually.
 Use jewelry_set only if at least two different jewelry types are actually visible together.
@@ -2815,6 +2825,7 @@ def is_jewelry_domain(text: Any) -> bool:
         "earring", "earrings", "jhumka", "jhumkas", "bangle", "bangles", "kada",
         "bracelet", "pendant", "choker", "mangalsutra", "haar", "chain", "anklet",
         "payal", "polki", "kundan", "solitaire", "gemstone", "ornament",
+        "tikka", "nath", "armlet",
     }
     tokens = set(t.replace("_", " ").replace("-", " ").split())
     if tokens & jewelry_keywords:
@@ -2926,8 +2937,11 @@ def _build_final_jewelry_prompt(jewelry_data: dict[str, Any], custom_prompt: str
     else:
         sections = [JEWELRY_DISPLAY_RULES, *_jewelry_stand_instructions(kinds)]
     if jewelry_data.get("isolate_product"):
-        sections.insert(0, "Show only the specified jewelry product from the reference crop. Keep all of its "
-                        "listed pieces together and omit ornaments that belong to another product.")
+        target = jewelry_data["recognized_label"]
+        scope = f"Show only this jewelry product from the reference: {target}."
+        if position := jewelry_data.get("source_position"):
+            scope += f" Find it at this source position: {position}."
+        sections.insert(0, scope + " Keep its listed pieces together and omit ornaments that belong to another product.")
     count = jewelry_data.get("item_count")
     if type(count) is int and count > 0:
         quantity = "one jewelry piece" if count == 1 else f"{count} jewelry pieces"
@@ -2958,6 +2972,7 @@ def _build_final_jewelry_prompt(jewelry_data: dict[str, Any], custom_prompt: str
         sections.append(f"Apply styling preferences only to the {style_scope}, without adding jewelry: {custom_prompt.strip()}")
     sections.append(
         "The source photo defines the jewelry design and colors. "
+        "Remove the wearer, clothing, fabric, garment embroidery and background from the output. "
         + ("Keep the same view and show no human body parts." if source_angle else
            "The final composition contains only the jewelry visible in the source photo, mounted on the visible upright display.")
     )
@@ -3060,6 +3075,8 @@ def analyze_jewelry_views(
     hero_index = parsed.get("hero_index")
     if not isinstance(inventory, dict) or not inventory or type(hero_index) is not int or not 0 <= hero_index < len(views):
         raise RuntimeError("Jewelry angle analysis did not identify a product and hero angle.")
+    if str(inventory.get("category", "")).strip().lower() in APPAREL_ONLY_CATEGORIES:
+        raise ValueError("No jewelry product was identified in the supplied views.")
     plan = _finalize_jewelry_plan({**inventory, "prompt_source": "openai_vision"}, custom_prompt)
     angle_gallery = [
         {
@@ -3113,9 +3130,11 @@ def analyze_jewelry_and_build_prompts(
             "set and an unrelated ring are two products. Count attached ornaments with their parent, and never "
             "add an unseen companion. Each visible piece belongs to exactly one product. For each product return "
             "category, recognized_label, item_count, visible_piece_types, piece_descriptor, jewelry_description, "
-            "source_angle and one tight box_2d ([ymin, xmin, ymax, xmax] on a 0 to 1000 scale) enclosing all "
-            "of that product's visible pieces. Include ring_construction or bangle_construction when applicable. "
-            "The sum of product item counts must equal jewelry_item.item_count."
+            "source_angle and source_position (e.g. upper necklace at the collarbone or ring on the image-right hand). "
+            "Provide one tight box_2d ([ymin, xmin, ymax, xmax] on a 0 to 1000 scale) enclosing that product's "
+            "visible pieces when possible. Use null if overlapping ornaments cannot be boxed separately. For stacks, "
+            "count only clearly distinguishable bands and record the visible arrangement. Include ring_construction "
+            "or bangle_construction when applicable. The sum of product item counts must equal jewelry_item.item_count."
         )
     if preserve_source_angle:
         instruction += (
@@ -3144,8 +3163,12 @@ def analyze_jewelry_and_build_prompts(
             parsed = {}
 
     inventory = parsed.get("jewelry_item", {} if validate_upload else parsed)
+    product_inventory_missing = group_products and isinstance(inventory, dict) and (
+        type(inventory.get("item_count")) is not int or inventory["item_count"] != 1
+    ) and not inventory.get("products")
     if validate_upload and (
-        not isinstance(inventory, dict)
+        product_inventory_missing
+        or not isinstance(inventory, dict)
         or _jewelry_stand_kinds(inventory or {"jewelry_description": parsed.get("product_evidence")}) == ["other"]
         or (inventory.get("category") == "jewelry_set" and len(_jewelry_stand_kinds(inventory)) < 2)
     ) and not (
@@ -3158,7 +3181,9 @@ def analyze_jewelry_and_build_prompts(
                 image,
             )
             recovered = inspected.get("jewelry_item", inspected)
-            if isinstance(recovered, dict) and _jewelry_stand_kinds(recovered) != ["other"]:
+            if isinstance(recovered, dict) and (
+                (group_products and recovered.get("products")) or _jewelry_stand_kinds(recovered) != ["other"]
+            ):
                 inventory = recovered
         except (httpx.HTTPError, RuntimeError, ValueError, KeyError, IndexError, TypeError) as exc:
             logger.warning("Jewelry display inventory could not be refined (%s).", type(exc).__name__)
@@ -3172,36 +3197,32 @@ def analyze_jewelry_and_build_prompts(
 
     if group_products:
         count = plan.get("item_count")
-        if type(count) is not int or count < 1:
-            raise ValueError("Could not verify the jewelry piece count. Upload a clearer jewelry photo.")
-        if count > 1:
-            products = plan.get("products")
+        products = plan.get("products")
+        if products or type(count) is not int or count != 1:
             grouping_error = "Could not identify the jewelry products or sets. Upload a clearer photo or close-ups."
             if not isinstance(products, list) or not products:
                 raise ValueError(grouping_error)
             product_plans = []
-            seen_boxes = set()
-            isolate_product = len(products) > 1
+            products = [product for product in products if not isinstance(product, dict)
+                        or str(product.get("category", "")).strip().lower() not in APPAREL_ONLY_CATEGORIES]
+            if not products:
+                raise ValueError("No jewelry product was identified in the photo.")
             for product in products:
                 if not isinstance(product, dict) or type(product.get("item_count")) is not int or product["item_count"] < 1:
                     raise ValueError(grouping_error)
                 if not product.get("category") or not product.get("recognized_label"):
                     raise ValueError(grouping_error)
-                if isolate_product:
-                    box = reference_box_pixels(image, product.get("box_2d"), min_size=1)
-                    if box is None or box in seen_boxes:
-                        raise ValueError(grouping_error)
-                    seen_boxes.add(box)
                 product_plans.append(_finalize_jewelry_plan({
                     **product,
-                    "isolate_product": isolate_product,
+                    "isolate_product": len(products) > 1,
                     "preserve_source_angle": preserve_source_angle,
                     "source_angle": str(product.get("source_angle") or "").strip()[:240] if preserve_source_angle else None,
                     "prompt_source": "openai_vision",
                 }, custom_prompt))
-            if sum(product["item_count"] for product in product_plans) != count:
-                raise ValueError("Could not verify the jewelry piece count. Upload a clearer jewelry photo.")
             return {"product_plans": product_plans}
+
+        if str(plan.get("category", "")).strip().lower() in APPAREL_ONLY_CATEGORIES:
+            raise ValueError("No jewelry product was identified in the photo.")
 
     if preserve_source_angle:
         if not plan.get("box_2d") or not plan.get("source_angle"):
