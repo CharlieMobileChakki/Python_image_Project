@@ -766,6 +766,12 @@ def execute_jewelry_studio_pipeline(
             "diagonal flat lay, overhead view, tilted display plaque, off-center necklace, exposed clasp at front, "
             "floating jewelry, jewelry lying beside the display, added pieces"
         )
+    if stand == "earring_holder":
+        stand_exclusions = (
+            "flat-lay earrings, earrings resting on a tabletop, display card, backing plaque, loose foam block, "
+            "invisible or cropped post, cropped base, leaning bar, earrings touching the base"
+        )
+        negative_prompt = f"{negative_prompt}, {stand_exclusions}" if negative_prompt else stand_exclusions
     generated, gpu_meta = generate_jewelry_via_flux1(
         reference_image=references,
         prompt=prompt,

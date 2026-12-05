@@ -211,8 +211,14 @@ def test_jewelry_endpoint_generates_one_image_per_product(
     assert "Ivory pearl fringe" in necklace_prompt
     if matching_set:
         assert "Display the necklace and both matching earrings together" in necklace_prompt
+        assert "velvet T-bar stand" not in necklace_prompt
     else:
         assert "earrings" not in necklace_prompt
+        earring_job = generation.call_args_list[0].kwargs
+        for detail in ("ivory velvet T-bar stand", "centered upright post", "rectangular padded base", "at equal height"):
+            assert detail in earring_job["prompt"]
+        assert "display card" in earring_job["negative_prompt"]
+        assert "cropped base" in earring_job["negative_prompt"]
     payload = response.json()
     assert payload["total_garments"] == output_count
     items = payload["garments"]

@@ -2738,7 +2738,15 @@ JEWELRY_STAND_INSTRUCTIONS = {
         "both shoulders. Let the necklace follow the curved chest and any pendant hang vertically under the neck, "
         "facing the camera. Leave all unused areas of the bust bare."
     ),
-    "earrings": "Mount the visible pieces upright on an earring holder with their drops hanging freely.",
+    "earrings": (
+        "Remount the earrings on one freestanding warm ivory velvet T-bar stand. Show the full T shape: a level "
+        "padded horizontal bar, one centered upright post, and a low rectangular padded base resting on the studio "
+        "surface. Attach each earring by its stud or hook to the front of the bar. Place a visible pair at equal "
+        "height on either side of the post, with clear space between them. Mount a single visible earring by itself. "
+        "Let each drop and pearl fringe hang naturally and fully clear the base. Frame the complete earrings and "
+        "stand from the top bar to the bottom of the base with a small margin. Preserve each earring's visible face, "
+        "proportions, metalwork and stones. Keep the velvet behind the mounting points and the design unobstructed."
+    ),
     "ring": (
         "Make the ring the main subject of a tight macro photograph. Stand it upright on a low matte ivory pedestal, "
         "with its front facing the camera. Show depth with a slight side turn, about 10 to 15 degrees from straight on, "
@@ -2936,6 +2944,8 @@ def _build_final_jewelry_prompt(jewelry_data: dict[str, Any], custom_prompt: str
                 sections.append(JEWELRY_STAND_INSTRUCTIONS[kind])
     else:
         sections = [JEWELRY_DISPLAY_RULES, *_jewelry_stand_instructions(kinds)]
+        if kinds == ["earrings"]:
+            sections.append("Use a straight-on product view with a level bar and centered post.")
     if jewelry_data.get("isolate_product"):
         target = jewelry_data["recognized_label"]
         scope = f"Show only this jewelry product from the reference: {target}."
@@ -2969,10 +2979,12 @@ def _build_final_jewelry_prompt(jewelry_data: dict[str, Any], custom_prompt: str
             sections.append(f"{label}: {value}")
     if custom_prompt and custom_prompt.strip():
         style_scope = "background, lighting and stand finish" if source_angle else "lighting and stand finish"
+        if kinds == ["earrings"]:
+            style_scope = "background and lighting" if source_angle else "lighting"
         sections.append(f"Apply styling preferences only to the {style_scope}, without adding jewelry: {custom_prompt.strip()}")
     sections.append(
         "The source photo defines the jewelry design and colors. "
-        "Remove the wearer, clothing, fabric, garment embroidery and background from the output. "
+        "Remove the wearer, clothing, fabric decorations attached to the clothing, and original background. "
         + ("Keep the same view and show no human body parts." if source_angle else
            "The final composition contains only the jewelry visible in the source photo, mounted on the visible upright display.")
     )
