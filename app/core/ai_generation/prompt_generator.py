@@ -3188,6 +3188,7 @@ def analyze_jewelry_and_build_prompts(
                     "item_count": 1,
                     "isolate_piece": True,
                     "preserve_source_angle": preserve_source_angle,
+                    "source_angle": str(piece.get("source_angle") or "").strip()[:240] if preserve_source_angle else None,
                     "prompt_source": "openai_vision",
                 }, custom_prompt))
             return {"piece_plans": piece_plans}

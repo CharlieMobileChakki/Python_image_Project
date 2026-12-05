@@ -126,7 +126,8 @@ def test_flux1_bounds_combined_tryon_upload_before_submitting(monkeypatch, rejec
     assert len(submissions) == 1
 
 
-def test_jewelry_endpoint_prepares_one_prompt_and_generates_with_flux1(monkeypatch, tmp_path):
+@pytest.mark.parametrize("upload_mode", ["catalog_stand", "source_angles"])
+def test_jewelry_endpoint_generates_each_visible_piece_in_upload_order(monkeypatch, tmp_path, upload_mode):
     from app.main import app
 
     reference = Image.new("RGB", (1300, 1000), (171, 117, 68))
@@ -137,7 +138,7 @@ def test_jewelry_endpoint_prepares_one_prompt_and_generates_with_flux1(monkeypat
     }))
     inventory = {
         "subject": "jewelry",
-        "face_visible": False,
+        "face_visible": True,
         "excluded_subject": False,
         "confidence": 0.98,
         "product_evidence": "Beaded necklace and two matching earrings",
@@ -148,44 +149,81 @@ def test_jewelry_endpoint_prepares_one_prompt_and_generates_with_flux1(monkeypat
             "visible_piece_types": ["necklace", "earrings"],
             "piece_descriptor": "one necklace and two matching earrings",
             "jewelry_description": "Rows of gold beads with an ivory pearl fringe",
-            "display_plan": "Keep the jewelry flat on the tabletop as in the source.",
+            "pieces": [
+                {"category": "earrings", "recognized_label": "Left earring", "box_2d": [100, 100, 300, 200],
+                 "source_angle": "Left earring from the front"},
+                {"category": "earrings", "recognized_label": "Right earring", "box_2d": [100, 750, 300, 850],
+                 "source_angle": "Right earring from the side"},
+                {"category": "necklace", "recognized_label": "Beaded necklace", "box_2d": [400, 200, 800, 800],
+                 "source_angle": "Necklace from the front", "jewelry_description": "Ivory pearl fringe"},
+            ],
         },
     }
+    ring = {**inventory, "jewelry_item": {"category": "ring", "item_count": 1,
+                                       "source_angle": "Front", "box_2d": [200, 200, 800, 800]}}
     monkeypatch.setenv("OPENAI_API_KEY", "test")
     monkeypatch.setattr(studio_pipeline, "generate_jewelry_via_flux1", generation)
     monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
     with patch("app.core.image_processing.content_validation.httpx.Client") as vision:
         post = vision.return_value.__enter__.return_value.post
-        post.return_value.json.return_value = {"choices": [{"message": {"content": json.dumps(inventory)}}]}
+        post.return_value.json.side_effect = [
+            {"choices": [{"message": {"content": json.dumps(result)}}]} for result in (inventory, ring)
+        ]
         response = TestClient(app).post(
-            "/api/generate-jewelry", data={"upload_mode": "catalog_stand"},
-            files={"files": ("set.png", png(reference), "image/png")},
+            "/api/generate-jewelry", data={"upload_mode": upload_mode},
+            files=[("files", (name, png(reference), "image/png")) for name in ("set.png", "ring.png")],
         )
 
     assert response.status_code == 200
-    post.assert_called_once()
+    assert post.call_count == 2
     assert post.call_args.args[0].endswith("/chat/completions")
-    generation.assert_called_once()
-    params = generation.call_args.kwargs
-    assert params["reference_image"].size == reference.size
-    assert params["reference_image"].tobytes() == reference.tobytes()
-    assert "one necklace and two matching earrings together" in params["prompt"]
-    assert "ivory pearl fringe" in params["prompt"]
-    assert params["prompt"].startswith("Photograph the jewelry mounted on a clearly visible upright matte ivory display stand.")
-    assert "Center the necklace around the neck, seated against both shoulders" in params["prompt"]
-    assert "Mount the confirmed earrings upright above the necklace on the same bust" in params["prompt"]
-    assert "No flat lay, overhead view" in params["prompt"]
-    assert "Keep the jewelry flat on the tabletop" not in params["prompt"]
-    assert "tilted display plaque" in params["negative_prompt"]
-    item, = response.json()["garments"]
-    assert item["category"] == "jewelry_set"
-    assert item["stand_type"] == "upright_neck_bust"
-    assert item["detected_item_count"] == 3
-    assert item["engine"] == "Seedream 5.0 Flash (Flux1.ai)"
-    output_path, = tmp_path.iterdir()
-    with Image.open(output_path) as saved:
-        assert saved.size == output.size
-        assert saved.tobytes() == output.tobytes()
+    assert generation.call_count == 4
+    for call in generation.call_args_list[:3]:
+        assert call.kwargs["reference_image"].width < reference.width
+        assert "Show exactly one jewelry piece" in call.kwargs["prompt"]
+        assert "Omit all neighboring ornaments" in call.kwargs["prompt"]
+    necklace = generation.call_args_list[2].kwargs
+    assert "Ivory pearl fringe" in necklace["prompt"]
+    assert "earrings" not in necklace["prompt"]
+    payload = response.json()
+    assert payload["total_garments"] == 4
+    items = payload["garments"]
+    assert [item["category"] for item in items] == ["earrings", "earrings", "necklace", "ring"]
+    assert [item["source_upload_index"] for item in items] == [0, 0, 0, 1]
+    assert len({item["garment_id"] for item in items}) == 4
+    assert len({item["output_png_url"] for item in items}) == 4
+    assert all(item["detected_item_count"] == 1 for item in items)
+    assert items[2]["stand_type"] == "upright_neck_bust"
+    assert items[2].get("source_angle") == ("Necklace from the front" if upload_mode == "source_angles" else None)
+    for output_path in tmp_path.iterdir():
+        with Image.open(output_path) as saved:
+            assert saved.size == output.size
+
+
+@pytest.mark.parametrize(("form", "item_count", "status"), [
+    ({"response_format": "image_direct"}, 2, 400),
+    ({"item_count_override": "3"}, 2, 422),
+    ({}, 3, 422),
+])
+def test_jewelry_rejects_unusable_multi_piece_request_before_generation(monkeypatch, form, item_count, status):
+    from app.core.image_processing import content_validation
+    from app.main import app
+
+    vision = Mock(return_value={"jewelry_item": {
+        "category": "ring", "item_count": item_count, "pieces": [
+            {"category": "ring", "recognized_label": "Ring one", "box_2d": [100, 100, 400, 400]},
+            {"category": "ring", "recognized_label": "Ring two", "box_2d": [500, 500, 800, 800]},
+        ],
+    }})
+    generation = Mock()
+    monkeypatch.setattr(content_validation, "validate_image_subject", vision)
+    monkeypatch.setattr(studio_pipeline, "generate_jewelry_via_flux1", generation)
+    response = TestClient(app).post(
+        "/api/generate-jewelry", data=form,
+        files={"file": ("rings.png", png(Image.new("RGB", (128, 128))), "image/png")},
+    )
+    assert response.status_code == status
+    generation.assert_not_called()
 
 
 @pytest.mark.parametrize("upload_mode", [None, "separate_products", "source_angles"])
