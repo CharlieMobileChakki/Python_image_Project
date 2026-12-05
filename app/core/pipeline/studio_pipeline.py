@@ -26,6 +26,7 @@ from app.core.image_processing import (
     validate_product_output,
 )
 from app.core.pipeline.pipeline_config import CLOTH_CANVAS_SIZE, CLOTH_RESOLUTION, OUTPUT_DIR
+from app.core.image_processing.image_utils import reference_box_pixels
 from app.core.image_processing.smart_router import (
     ProcessingRoute,
     classify_image_processing_route,
@@ -311,32 +312,9 @@ def _build_outfit_generation_plan(
     }
 
 
-def _reference_box_pixels(image: Image.Image, box: Any) -> tuple[int, int, int, int] | None:
-    """Convert a Vision product box to a usable crop within the source image."""
-    if not isinstance(box, (list, tuple)) or len(box) != 4:
-        return None
-    try:
-        coords = [float(value) for value in box]
-    except (TypeError, ValueError):
-        return None
-    scale = 1 if max(coords) <= 1 else 1000
-    ymin, xmin, ymax, xmax = coords
-    if not (0 <= ymin < ymax <= scale and 0 <= xmin < xmax <= scale):
-        return None
-    left, top, right, bottom = (
-        round(xmin * image.width / scale),
-        round(ymin * image.height / scale),
-        round(xmax * image.width / scale),
-        round(ymax * image.height / scale),
-    )
-    if right - left < 16 or bottom - top < 16 or (left, top, right, bottom) == (0, 0, *image.size):
-        return None
-    return left, top, right, bottom
-
-
 def _prepare_outfit_reference(image: Image.Image, boxes: list[Any], wearer_boxes: Any) -> Image.Image:
     """Build a single reference from the visible garments and blank localized wearer features."""
-    garment_bounds = [bounds for box in boxes if (bounds := _reference_box_pixels(image, box)) is not None]
+    garment_bounds = [bounds for box in boxes if (bounds := reference_box_pixels(image, box)) is not None]
     crop_bounds = (0, 0, *image.size)
     if garment_bounds and len(garment_bounds) == len(boxes):
         reference = Image.new("RGB", image.size, "white")
@@ -355,7 +333,7 @@ def _prepare_outfit_reference(image: Image.Image, boxes: list[Any], wearer_boxes
         exclusion = Image.new("L", image.size)
         draw = ImageDraw.Draw(exclusion)
         for box in wearer_boxes:
-            if bounds := _reference_box_pixels(image, box):
+            if bounds := reference_box_pixels(image, box):
                 left, top, right, bottom = bounds
                 draw.rectangle((left, top, right - 1, bottom - 1), fill=255)
         # Ignore malformed localization that would wipe out most of the clothing reference.
@@ -416,7 +394,7 @@ def _process_single_planned_garment(
 
     t_gpu_start = time.perf_counter()
     reference_image: Image.Image | list[Image.Image] = item_ref_image
-    if is_complete_outfit and _reference_box_pixels(image_rgb, plan.get("dupatta_box_2d")):
+    if is_complete_outfit and reference_box_pixels(image_rgb, plan.get("dupatta_box_2d")):
         drape_reference = _prepare_outfit_reference(
             image_rgb, [plan["dupatta_box_2d"]], plan.get("wearer_exclusion_boxes"),
         )
@@ -710,8 +688,8 @@ def execute_studio_generation(
     }
 
 
-def _crop_jewelry_reference(image: Image.Image, box: Any) -> Image.Image:
-    bounds = _reference_box_pixels(image, box)
+def _crop_jewelry_reference(image: Image.Image, box: Any, *, min_size: int = 16) -> Image.Image:
+    bounds = reference_box_pixels(image, box, min_size=min_size)
     if not bounds:
         return image
     left, top, right, bottom = bounds
@@ -760,6 +738,7 @@ def execute_jewelry_studio_pipeline(
     references: Image.Image | list[Image.Image] = image_rgb
     hero_index = jewelry_plan.get("hero_reference_index", 0)
     preserve_source_angle = bool(jewelry_plan.get("preserve_source_angle"))
+    isolate_piece = jewelry_plan.get("isolate_piece")
     negative_prompt = None
     if angle_images:
         conditioned = [
@@ -767,8 +746,9 @@ def execute_jewelry_studio_pipeline(
             for image, box in zip(angle_images, jewelry_plan["angle_boxes"], strict=True)
         ]
         references = [conditioned[hero_index], *conditioned[:hero_index], *conditioned[hero_index + 1:]]
+    if preserve_source_angle or isolate_piece:
+        references = _crop_jewelry_reference(image_rgb, jewelry_plan.get("box_2d"), min_size=1 if isolate_piece else 16)
     if preserve_source_angle:
-        references = _crop_jewelry_reference(image_rgb, jewelry_plan.get("box_2d"))
         negative_prompt = (
             "hand, palm, fingers, thumb, fingernails, skin, person, duplicate jewelry, collage, "
             "opposite side view, mirrored product, invented stone rows, redesigned band, new cutouts, "

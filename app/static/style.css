@@ -655,6 +655,17 @@ select.studio-select:focus {
   font-size: 12px;
 }
 
+#jewelryOutputPicker {
+  margin-bottom: 10px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  max-width: 100%;
+}
+
+#jewelryOutputSelect {
+  max-width: 100%;
+}
+
 .jewelry-angle-gallery h4,
 .jewelry-angle-gallery p {
   margin: 8px 0;

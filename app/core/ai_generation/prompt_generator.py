@@ -17,6 +17,8 @@ from typing import Any
 import httpx
 from PIL import Image
 
+from app.core.image_processing.image_utils import reference_box_pixels
+
 logger = logging.getLogger(__name__)
 
 # Fixed backend studio rules (empty 3D invisible ghost-mannequin product shot, Myntra/Meesho style)
@@ -2923,6 +2925,9 @@ def _build_final_jewelry_prompt(jewelry_data: dict[str, Any], custom_prompt: str
                 sections.append(JEWELRY_STAND_INSTRUCTIONS[kind])
     else:
         sections = [JEWELRY_DISPLAY_RULES, *_jewelry_stand_instructions(kinds)]
+    if jewelry_data.get("isolate_piece"):
+        sections.insert(0, "Generate a catalog photo of only the specified jewelry piece in the reference crop. "
+                        "Omit all neighboring ornaments, even if they match or overlap the target.")
     count = jewelry_data.get("item_count")
     if type(count) is int and count > 0:
         quantity = "one jewelry piece" if count == 1 else f"{count} jewelry pieces"
@@ -3093,15 +3098,27 @@ def analyze_jewelry_and_build_prompts(
     *,
     validate_upload: bool = False,
     preserve_source_angle: bool = False,
+    split_pieces: bool = False,
 ) -> dict[str, Any]:
     """Build a reference-grounded studio prompt for a single photo."""
     instruction = SYSTEM_JEWELRY_VISION_PROMPT
+    if split_pieces:
+        instruction += (
+            "\nIf there is more than one piece, include jewelry_item.pieces, with exactly one entry per physical "
+            "piece, in top-to-bottom and then left-to-right order. Separate both earrings of a pair, individual "
+            "rings, necklaces and visibly distinct bangles in a stack. Count attached ornaments with their parent. "
+            "For each entry return category, recognized_label, jewelry_description (only that piece), tight box_2d "
+            "as [ymin, xmin, ymax, xmax] on a 0 to 1000 scale, and source_angle. Include ring_construction or "
+            "bangle_construction when applicable. Give same-type pieces separate boxes and distinguish them by "
+            "visible design or position. Exclude unclear or occluded pieces you cannot identify. The total "
+            "item_count must equal the number of individually visible pieces."
+        )
     if preserve_source_angle:
         instruction += (
             "\nFor a same-angle catalog edit, include source_angle in jewelry_item. Describe the visible side, "
             "the camera elevation and the orientation of distinctive features in the frame. Also include box_2d "
-            "as tight [ymin, xmin, ymax, xmax] jewelry bounds on a 0 to 1000 scale. Include every visible matching "
-            "piece, and keep the bounds off the person as far as the product shape permits."
+            "as tight [ymin, xmin, ymax, xmax] bounds for the entire jewelry inventory on a 0 to 1000 scale. "
+            "Keep the bounds off the person as far as the product shape permits."
         )
     if validate_upload:
         from app.core.image_processing.content_validation import validate_image_subject
@@ -3127,6 +3144,8 @@ def analyze_jewelry_and_build_prompts(
         not isinstance(inventory, dict)
         or _jewelry_stand_kinds(inventory or {"jewelry_description": parsed.get("product_evidence")}) == ["other"]
         or (inventory.get("category") == "jewelry_set" and len(_jewelry_stand_kinds(inventory)) < 2)
+    ) and not (
+        split_pieces and isinstance(inventory, dict) and inventory.get("pieces")
     ):
         try:
             inspected = _jewelry_vision(
@@ -3146,6 +3165,32 @@ def analyze_jewelry_and_build_prompts(
         plan = {"category": jewelry_type if jewelry_type != "auto" else "jewelry", "prompt_source": "reference"}
         if evidence := parsed.get("product_evidence"):
             plan["jewelry_description"] = evidence
+
+    if split_pieces:
+        count = plan.get("item_count")
+        pieces = plan.get("pieces")
+        if type(count) is not int or count < 1 or (pieces is not None and (
+            not isinstance(pieces, list) or len(pieces) != count
+        )):
+            raise ValueError("Could not verify the jewelry piece count. Upload a clearer jewelry photo.")
+        if count > 1:
+            if not pieces:
+                raise ValueError("Could not locate each jewelry piece. Upload a clearer photo or close-ups.")
+            piece_plans = []
+            seen_boxes = set()
+            for piece in pieces:
+                box = reference_box_pixels(image, piece.get("box_2d"), min_size=1) if isinstance(piece, dict) else None
+                if box is None or box in seen_boxes or not piece.get("category") or not piece.get("recognized_label"):
+                    raise ValueError("Could not locate each jewelry piece. Upload a clearer photo or close-ups.")
+                seen_boxes.add(box)
+                piece_plans.append(_finalize_jewelry_plan({
+                    **piece,
+                    "item_count": 1,
+                    "isolate_piece": True,
+                    "preserve_source_angle": preserve_source_angle,
+                    "prompt_source": "openai_vision",
+                }, custom_prompt))
+            return {"piece_plans": piece_plans}
 
     if preserve_source_angle:
         if not plan.get("box_2d") or not plan.get("source_angle"):

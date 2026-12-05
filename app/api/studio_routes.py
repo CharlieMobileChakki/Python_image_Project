@@ -113,6 +113,7 @@ def _format_garment_items(
             "stand_type": g.get("stand_type"),
             "presentation_mode": g.get("presentation_mode", "ghost_mannequin"),
             "detected_item_count": g.get("detected_item_count", 1),
+            "source_upload_index": g.get("source_upload_index"),
             "validation_metrics": g.get("validation_metrics"),
             "engine": g.get("engine"),
             "gpu_name": g.get("gpu_name"),
@@ -278,9 +279,9 @@ async def jewelry_studio_endpoint(
     custom_prompt: str | None = Form(None, description="Optional custom prompt override"),
     include_base64: bool = Form(False, description="Include Base64 data URI in JSON"),
     response_format: str = Form("json", description="'json' (default) or 'image_direct' for binary PNG stream"),
-    item_count_override: int | None = Form(None, description="Optional piece count applied to each photo"),
+    item_count_override: int | None = Form(None, ge=1, description="Optional expected piece count per photo"),
 ) -> Any:
-    """Generate studio images for separate products or one grouped product."""
+    """Generate one studio image per visible piece, or a hero from grouped views."""
     started = time.perf_counter()
     uploads = ([file] if file is not None else []) + list(files or [])
     if not uploads:
@@ -293,7 +294,7 @@ async def jewelry_studio_endpoint(
     )
     upload_mode = upload_mode.strip().lower()
     grouped = upload_mode == "same_product_views"
-    batch_id = uuid.uuid4().hex[:10] if len(uploads) > 1 and not grouped else None
+    job_id = uuid.uuid4().hex[:10]
 
     try:
         if upload_mode not in {"separate_products", "same_product_views", "source_angles", "catalog_stand"}:
@@ -310,7 +311,7 @@ async def jewelry_studio_endpoint(
                     "Please use POST /api/generate-cloth for clothing."
                 ),
             )
-        if batch_id and wants_image:
+        if len(uploads) > 1 and not grouped and wants_image:
             raise HTTPException(status_code=400, detail="Use JSON response format for multiple jewelry photos.")
 
         if grouped:
@@ -324,7 +325,7 @@ async def jewelry_studio_endpoint(
                     execute_jewelry_studio_pipeline,
                     image_rgb=images[0],
                     angle_images=images,
-                    job_id=uuid.uuid4().hex[:10],
+                    job_id=job_id,
                     include_base64=include_base64,
                     t_start=started,
                     jewelry_plan=plan,
@@ -334,33 +335,48 @@ async def jewelry_studio_endpoint(
             # Prepare all prompts and validate uploads before starting GPU generation.
             plans = []
             async with get_semaphore():
-                for upload in uploads:
+                for upload_index, upload in enumerate(uploads):
                     image_bytes = await _read_image_upload(upload)
                     image = await run_in_threadpool(load_image_bytes, image_bytes, normalize_color=True)
-                    plans.append(await run_in_threadpool(
+                    plan = await run_in_threadpool(
                         analyze_jewelry_and_build_prompts,
                         image,
                         jewelry_type=jewelry_norm,
                         custom_prompt=custom_prompt,
                         validate_upload=True,
                         preserve_source_angle=upload_mode != "catalog_stand",
-                    ))
+                        split_pieces=True,
+                    )
+                    piece_plans = plan.get("piece_plans", [plan])
+                    if item_count_override is not None and len(piece_plans) != item_count_override:
+                        raise ValueError(
+                            f"Photo {upload_index + 1}: detected {len(piece_plans)} jewelry pieces, "
+                            f"expected {item_count_override}. Use Auto or upload a clearer photo."
+                        )
+                    plans.append(piece_plans)
                     await upload.seek(0)
 
+            output_count = sum(len(piece_plans) for piece_plans in plans)
+            if wants_image and output_count > 1:
+                raise HTTPException(status_code=400, detail="Use JSON response format for multiple jewelry outputs.")
             results = []
-            for index, (upload, plan) in enumerate(zip(uploads, plans), start=1):
-                async with get_semaphore():
-                    result = await run_in_threadpool(
-                        process_garment_pipeline,
-                        image_bytes=await upload.read(),
-                        target_garment=jewelry_norm,
-                        include_base64=include_base64,
-                        custom_prompt=custom_prompt,
-                        item_count_override=item_count_override,
-                        force_jewelry=True,
-                        jewelry_plan=plan,
-                        job_id=f"{batch_id}_{index:03d}" if batch_id else None,
-                    )
+            for upload_index, (upload, piece_plans) in enumerate(zip(uploads, plans, strict=True)):
+                image_bytes = await upload.read()
+                for plan in piece_plans:
+                    output_index = len(results) + 1
+                    async with get_semaphore():
+                        result = await run_in_threadpool(
+                            process_garment_pipeline,
+                            image_bytes=image_bytes,
+                            target_garment=jewelry_norm,
+                            include_base64=include_base64,
+                            force_jewelry=True,
+                            jewelry_plan=plan,
+                            job_id=f"{job_id}_{output_index:03d}" if output_count > 1 else job_id,
+                        )
+                    for item in result["garments"]:
+                        item["source_upload_index"] = upload_index
+                        item["garment_id"] = f"jewelry_{output_index:03d}"
                     results.append(result)
     except HTTPException:
         raise
@@ -374,14 +390,10 @@ async def jewelry_studio_endpoint(
         for upload in uploads:
             await upload.close()
 
-    if batch_id:
-        items = []
-        for index, result in enumerate(results, start=1):
-            for item in result["garments"]:
-                items.append({**item, "garment_id": f"jewelry_{index:03d}"})
+    if len(results) > 1:
         result = {
-            "job_id": batch_id,
-            "garments": items,
+            "job_id": job_id,
+            "garments": [item for result in results for item in result["garments"]],
             "execution_time_ms": round((time.perf_counter() - started) * 1000, 2),
         }
     else:

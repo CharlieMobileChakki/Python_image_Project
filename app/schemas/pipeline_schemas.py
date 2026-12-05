@@ -28,6 +28,7 @@ class GarmentItem(BaseModel):
     stand_type: str | None = Field(default=None, description="Display stand type for jewelry outputs")
     presentation_mode: str | None = Field(default="ghost_mannequin", description="Presentation style")
     detected_item_count: int | None = Field(default=1, description="Number of physical product items verified")
+    source_upload_index: int | None = Field(default=None, description="Zero-based source photo index for individual jewelry outputs")
     validation_metrics: dict[str, Any] | None = Field(default=None, description="Output quality metrics (Delta-E, count match, sharpness)")
     engine: str | None = Field(default=None, description="GPU Engine used for synthesis")
     gpu_name: str | None = Field(default=None, description="Name of the GPU used")

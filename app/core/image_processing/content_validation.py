@@ -57,9 +57,9 @@ def validate_image_subject(
     )
     if expected == "jewelry":
         instruction += (
-            " A clearly identifiable matching jewelry set may be shown on a person. "
-            "Classify it as jewelry when the set is prominent and its individual ornaments are clearly visible. "
-            "Treat incidental jewelry on a photo focused on clothing or a portrait as incidental."
+            " Jewelry may be worn by a person or shown on its own. Classify the photo as jewelry when "
+            "one or more designed ornaments can be clearly identified, even if the pieces do not match or "
+            "the photo also shows a person and clothing. Treat tiny or indistinct ornaments as incidental."
         )
     if prompt_instruction:
         instruction += (
@@ -75,7 +75,7 @@ def validate_image_subject(
                 json={
                     "model": os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini"),
                     "temperature": 0,
-                    "max_tokens": 2000 if prompt_instruction else 300,
+                    "max_tokens": 4096 if prompt_instruction else 300,
                     "response_format": {"type": "json_object"},
                     "messages": [
                         {"role": "system", "content": instruction},
