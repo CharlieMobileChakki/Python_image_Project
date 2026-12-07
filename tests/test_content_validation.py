@@ -55,20 +55,26 @@ def test_missing_recognition_does_not_allow_generation(monkeypatch):
     assert error.value.status_code == 503
 
 
-@pytest.mark.parametrize("medium", ["photographic", "illustrated"])
-def test_avatar_photo_gate_classifies_the_face_medium(monkeypatch, medium):
+@pytest.mark.parametrize(("result", "status"), [
+    ({"face_visible": True, "face_medium": "photographic"}, 200),
+    ({"face_visible": True, "face_medium": "illustrated"}, 422),
+    ({"face_visible": False}, 422),
+    ({"face_visible": True}, 503),
+])
+def test_avatar_photo_gate_uses_a_portrait_only_response(monkeypatch, result, status):
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
-    result = {"subject": "portrait", "face_visible": True, "excluded_subject": False,
-              "confidence": 0.95, "product_evidence": "", "face_medium": medium}
     with patch("app.core.image_processing.content_validation.httpx.Client") as client:
-        response = client.return_value.__enter__.return_value.post.return_value
-        response.json.return_value = {"choices": [{"message": {"content": json.dumps(result)}}]}
-        if medium == "photographic":
-            assert validate_image_subject(photo_bytes(), "photo_portrait")["face_medium"] == medium
+        post = client.return_value.__enter__.return_value.post
+        post.return_value.json.return_value = {"choices": [{"message": {"content": json.dumps(result)}}]}
+        if status == 200:
+            assert validate_image_subject(photo_bytes(), "photo_portrait") == result
         else:
             with pytest.raises(HTTPException) as error:
                 validate_image_subject(photo_bytes(), "photo_portrait")
-            assert error.value.status_code == 422
+            assert error.value.status_code == status
+        instruction = post.call_args.kwargs["json"]["messages"][0]["content"]
+        assert '"face_medium"' in instruction
+        assert "product_evidence" not in instruction
 
 
 def test_direct_endpoint_rejects_before_routing_or_gpu():

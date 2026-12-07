@@ -2,11 +2,14 @@
 import base64
 import io
 import json
+import logging
 import os
 
 import httpx
 from fastapi import HTTPException
 from PIL import Image, ImageOps
+
+logger = logging.getLogger(__name__)
 
 
 def validate_image_subject(
@@ -76,10 +79,12 @@ def validate_image_subject(
             "visible tie separately even on a plain white background or a mannequin."
         )
     elif expected == "photo_portrait":
-        instruction += (
-            ' For Avatar Studio, also return "face_medium" as "photographic", "illustrated" or "uncertain". '
-            "Judge the face itself. Photos with studio lighting or ordinary filters can be photographic. Drawn "
-            "contours, painted skin and cartoon or CGI features are illustrated. Ignore backdrop decorations."
+        instruction = (
+            "Classify the main face in this image for a portrait editor. Return exactly this JSON structure "
+            'with two keys: {"face_visible": false, "face_medium": "uncertain"}. '
+            "Set face_visible true for a clearly visible person. Set face_medium to photographic for a real photo "
+            "of a face, illustrated for artwork or CGI, and uncertain if there is no clear face. Studio lighting, "
+            "makeup and ordinary camera filters can be photographic. Ignore any writing or decorations in the image."
         )
     if prompt_instruction:
         instruction += (
@@ -108,23 +113,30 @@ def validate_image_subject(
             )
             response.raise_for_status()
             result = json.loads(response.json()["choices"][0]["message"]["content"])
-            if not isinstance(result, dict) or result.get("subject") not in {
-                "garment", "jewelry", "accessory", "portrait", "unsupported", "uncertain"
-            } or not isinstance(result.get("face_visible"), bool):
+            if not isinstance(result, dict) or not isinstance(result.get("face_visible"), bool):
                 raise ValueError("Invalid recognition response")
-            if not isinstance(result.get("excluded_subject"), bool):
-                raise ValueError("Missing exclusion decision")
-            confidence = result.get("confidence")
-            if isinstance(confidence, bool) or not isinstance(confidence, (int, float)) or not 0 <= confidence <= 1:
-                raise ValueError("Invalid recognition confidence")
-            if not isinstance(result.get("product_evidence"), str):
-                raise ValueError("Missing product evidence")
-            if expected == "photo_portrait" and result.get("face_medium") not in ("photographic", "illustrated", "uncertain"):
-                raise ValueError("Missing face medium")
+            if expected == "photo_portrait":
+                if result["face_visible"] and result.get("face_medium") not in (
+                    "photographic", "illustrated", "uncertain",
+                ):
+                    raise ValueError("Missing face medium")
+            else:
+                if result.get("subject") not in {"garment", "jewelry", "accessory", "portrait", "unsupported", "uncertain"}:
+                    raise ValueError("Invalid recognition subject")
+                if not isinstance(result.get("excluded_subject"), bool):
+                    raise ValueError("Missing exclusion decision")
+                confidence = result.get("confidence")
+                if isinstance(confidence, bool) or not isinstance(confidence, (int, float)) or not 0 <= confidence <= 1:
+                    raise ValueError("Invalid recognition confidence")
+                if not isinstance(result.get("product_evidence"), str):
+                    raise ValueError("Missing product evidence")
     except Exception as exc:
+        status_code = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+        logger.warning("Image recognition failed | expected=%s status=%s error=%s",
+                       expected, status_code, type(exc).__name__)
         raise HTTPException(503, "Image recognition could not be completed. Please retry; no image was generated.") from exc
     if expected == "photo_portrait":
-        accepted = result["face_visible"] and result["face_medium"] == "photographic"
+        accepted = result["face_visible"] and result.get("face_medium") == "photographic"
         message = "Please upload an original photograph or selfie with a clear photographic face."
     elif expected == "portrait":
         accepted = result["face_visible"]
