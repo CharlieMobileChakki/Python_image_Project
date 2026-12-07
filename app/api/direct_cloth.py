@@ -90,7 +90,7 @@ def _run_qwen_pipeline_sync(
 
     from app.core.image_processing import validate_product_output
     from app.core.pipeline.studio_pipeline import (
-        build_seedream_cloth_prompt, get_optimal_item_reference_crop, prepare_cloth_canvas,
+        build_seedream_cloth_prompt, prepare_cloth_canvas, prepare_cloth_reference,
     )
 
     plans = analyze_garment_and_build_prompts(
@@ -99,12 +99,7 @@ def _run_qwen_pipeline_sync(
         custom_prompt=custom_prompt,
     )
     primary = plans[0]
-    ref_crop = get_optimal_item_reference_crop(
-        image=original_pil,
-        category=primary.get("category", "dress"),
-        box_2d=primary.get("box_2d"),
-        total_items=len(plans),
-    )
+    ref_crop = prepare_cloth_reference(original_pil, primary, len(plans))
 
     generated_raw, gpu_meta = generate_image_via_flux1(
         reference_image=ref_crop,
@@ -167,6 +162,8 @@ async def qwen_image_endpoint(
         )
     except HTTPException:
         raise
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:

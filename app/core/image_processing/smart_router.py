@@ -397,21 +397,20 @@ def classify_image_processing_route(
 
     # Route A: Already isolated catalogue garment (flat lay, mannequin, or ghost mannequin on clean white background)
     if clean_bg and not has_human:
-        if str(target_garment or "all").strip().lower() == "all":
-            is_multi_studio, multi_cnt, multi_reason = detect_multi_piece_studio_ensemble(image)
-            if is_multi_studio:
-                return RouteClassification(
-                    route=ProcessingRoute.ROUTE_D_MULTI_PIECE_OUTFIT,
-                    confidence=0.94,
-                    reason=f"Multi-piece studio ensemble detected: {multi_reason}",
-                    is_already_isolated=False,
-                    has_human_wearer=False,
-                    face_detected=False,
-                    face_confidence=None,
-                    background_is_clean_white=True,
-                    estimated_item_count=multi_cnt,
-                    scene_type="studio_multi_piece",
-                )
+        is_multi_studio, multi_cnt, multi_reason = detect_multi_piece_studio_ensemble(image)
+        if is_multi_studio:
+            return RouteClassification(
+                route=ProcessingRoute.ROUTE_D_MULTI_PIECE_OUTFIT,
+                confidence=0.94,
+                reason=f"Multi-piece studio ensemble detected: {multi_reason}",
+                is_already_isolated=False,
+                has_human_wearer=False,
+                face_detected=False,
+                face_confidence=None,
+                background_is_clean_white=True,
+                estimated_item_count=multi_cnt,
+                scene_type="studio_multi_piece",
+            )
         return RouteClassification(
             route=ProcessingRoute.ROUTE_A_ISOLATED_CATALOGUE,
             confidence=0.99,

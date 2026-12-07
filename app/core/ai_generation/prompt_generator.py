@@ -410,8 +410,8 @@ CRITICAL RULES:
      * When an image shows an outfit with multiple garments (e.g. Kurta + Churidar/Pants + Dupatta, or Jacket + Trousers, or Shirt + Jeans, or Suit + Tie):
        Each piece MUST have its OWN UNIQUE, TIGHT bounding box enclosing THAT SPECIFIC ITEM!
        ABSOLUTELY DO NOT duplicate or copy the same box across different items!
-     * For Upper Garments (shirts, tops, kurtas, jackets): box the torso, arms, and upper body [e.g. ymin=100..200, ymax=600..750].
-     * For Lower Garments (pants, jeans, churidar, salwar, trousers, shorts, skirts): box the LOWER BODY / LEGS [e.g. ymin=550..700, ymax=950..1000]! NEVER put the upper torso box for pants!
+     * For Upper Garments (shirts, tops, kurtas, jackets): box the exact item from neckline through its own hem, including its sleeves and cuffs when present.
+     * For Lower Garments (pants, jeans, churidar, salwar, trousers, shorts, skirts): box from the actual waistband to the lowest hem. For unworn items, use their actual location, including when beside a top on the same background.
      * For Dupatta / Scarf / Stole / Shawl: box the region where the draped scarf/dupatta fabric is visible (e.g. draped down the side, shoulder, or front [ymin=150..200, xmin=50..200, ymax=850..950, xmax=550..800])!
      * For Necktie: box tightly around the necktie [ymin=180..250, xmin=420..460, ymax=600..700, xmax=540..580].
      * For Jewelry: tightly enclose the specific jewelry item (for earrings in a necklace set, enclose both earrings together).
@@ -2023,7 +2023,7 @@ def _build_final_prompt(
         )
 
 
-def _fallback_garment_plan(target_garment: str = "all") -> list[dict[str, Any]]:
+def _fallback_garment_plan(target_garment: str = "all", studio_styling: str = "") -> list[dict[str, Any]]:
     """Deterministic fallback prompt if OpenAI API key is absent or unavailable."""
     t = (target_garment or "all").strip().lower()
     mapping = {
@@ -2123,6 +2123,7 @@ def _fallback_garment_plan(target_garment: str = "all") -> list[dict[str, Any]]:
                 logo_and_graphics=lg_desc,
             ),
             "prompt_source": "default_fallback",
+            "studio_styling": studio_styling,
         }
     ]
 
@@ -2250,7 +2251,7 @@ def analyze_garment_and_build_prompts(
     Args:
         image_rgb: Original model-worn PIL RGB image.
         target_garment: Optional category filter ('all', 'upper_clothes', 'pants', 'dress', 'skirt', 'saree', 'lehenga').
-        custom_prompt: Optional caller-supplied prompt override.
+        custom_prompt: Optional caller-supplied catalog presentation instructions.
         allow_jewelry: Whether jewelry items are permitted in this prompt builder (default False for Cloth API).
 
     Returns:
@@ -2261,7 +2262,8 @@ def analyze_garment_and_build_prompts(
             "Jewelry categories are not supported on the Cloth API. Please use POST /api/generate-jewelry."
         )
 
-    if custom_prompt and custom_prompt.strip():
+    studio_styling = (custom_prompt or "").strip()
+    if allow_jewelry and studio_styling:
         cat = target_garment if target_garment and target_garment != "all" else "dress"
         return [
             {
@@ -2276,7 +2278,7 @@ def analyze_garment_and_build_prompts(
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
     if not api_key:
         logger.warning("OPENAI_API_KEY is not set; using default garment prompt fallback.")
-        return _fallback_garment_plan(target_garment)
+        return _fallback_garment_plan(target_garment, studio_styling)
 
     model_name = os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini").strip()
     base_url = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
@@ -2357,6 +2359,9 @@ def analyze_garment_and_build_prompts(
         "A connected dress, jumpsuit, romper or dungaree is one garment even with panels or a waist seam. "
         "A separate top and jeans/skirt are two garments even when their fabric and color match. "
         "Keep each visible jacket, waistcoat, shirt, bottom and detachable drape independent. "
+        "A separate waistband and upper-garment hem identify two products in a worn outfit, flat lay or studio layout. "
+        "A sleeveless waistcoat can overlap a shirt; the shirt's sleeves belong only to the shirt. For trousers, "
+        "keep upper layers out of the garment description and its box, even if their sleeves reach the waistband. "
         "Do not split sleeves, collars, attached belts, embroidery panels or attached capes into garments. "
         "Use the existing single full-length dress with draped dupatta presentation exception only when "
         "there is evidence of a one-piece primary garment; length alone does not prove one-piece construction. "
@@ -2422,15 +2427,15 @@ def analyze_garment_and_build_prompts(
         items = parsed.get("garments", [])
         if not isinstance(items, list) or not items:
             logger.warning("ChatGPT Vision returned empty garments list; falling back.")
-            return _fallback_garment_plan(target_garment)
+            return _fallback_garment_plan(target_garment, studio_styling)
 
         target_norm = (target_garment or "all").strip().lower()
         items = _consolidate_single_outfit_with_dupatta(items, target_norm=target_norm)
         results: list[dict[str, Any]] = []
 
         APPAREL_CATS = {"dress", "upper_clothes", "pants", "skirt", "saree", "lehenga", "tie", "dupatta", "scarf", "stole", "shawl", "churidar", "salwar", "palazzo", "sharara", "gharara", "pyjama", "pajama"}
-        LOWER_CAT_FAMILY = {"pants", "churidar", "salwar", "palazzo", "sharara", "gharara", "pyjama", "pajama", "skirt"}
-        UPPER_CAT_FAMILY = {"upper_clothes", "kurta", "kurti", "shirt", "jacket", "coat", "blazer", "top", "blouse"}
+        LOWER_CAT_FAMILY = {"pants", "trousers", "jeans", "chinos", "shorts", "churidar", "salwar", "palazzo", "sharara", "gharara", "pyjama", "pajama", "skirt"}
+        UPPER_CAT_FAMILY = {"upper_clothes", "kurta", "kurti", "shirt", "tshirt", "t-shirt", "jacket", "coat", "blazer", "top", "blouse", "vest", "waistcoat", "hoodie"}
         JEWELRY_CATS = {"necklace", "ring", "earrings", "bangles"}
         has_apparel = any(str(it.get("category", "")).strip().lower() in APPAREL_CATS for it in items)
 
@@ -2640,6 +2645,7 @@ def analyze_garment_and_build_prompts(
                     "negative_constraints": negative_constraints,
                     "prompt": final_prompt_str,
                     "prompt_source": f"openai:{model_name}",
+                    "studio_styling": studio_styling,
                 }
             )
 
@@ -2652,6 +2658,8 @@ def analyze_garment_and_build_prompts(
                 raise ValueError(
                     "Jewelry detected in Cloth pipeline. Please use POST /api/generate-jewelry for jewelry."
                 )
+            if not allow_jewelry and target_norm in {"upper_clothes", "pants", "skirt", "tie"}:
+                raise ValueError(f"Could not identify the requested garment category ({target_norm}) in this photo.")
             first = items[0]
             cat = str(first.get("category", "dress")).strip().lower()
             if not allow_jewelry and (cat in JEWELRY_CATS or is_jewelry_domain(cat)):
@@ -2691,16 +2699,17 @@ def analyze_garment_and_build_prompts(
                         logo_and_graphics=logo_gfx,
                     ),
                     "prompt_source": f"openai:{model_name}",
+                    "studio_styling": studio_styling,
                 }
             )
 
-        return results or _fallback_garment_plan(target_garment)
+        return results or _fallback_garment_plan(target_garment, studio_styling)
 
     except ValueError:
         raise
     except Exception as exc:
         logger.warning("ChatGPT Vision prompt generation failed (%s); using fallback prompt.", exc)
-        return _fallback_garment_plan(target_garment)
+        return _fallback_garment_plan(target_garment, studio_styling)
 
 
 # ==============================================================================

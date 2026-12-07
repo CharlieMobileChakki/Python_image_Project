@@ -40,6 +40,12 @@ from app.schemas.outfit_grouping import ParentOutfit, create_parent_outfit_from_
 
 logger = logging.getLogger(__name__)
 
+_UPPER_SEPARATES = {
+    "upper_clothes", "shirt", "tshirt", "t-shirt", "top", "blouse", "waistcoat", "vest", "blazer", "jacket", "coat", "hoodie",
+}
+_TROUSER_SEPARATES = {"pants", "trousers", "jeans", "chinos", "shorts"}
+_SEPARATE_CROP_CATEGORIES = _UPPER_SEPARATES | _TROUSER_SEPARATES | {"skirt", "tie"}
+
 
 def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -367,13 +373,15 @@ def _process_single_planned_garment(
         item_ref_image = _prepare_outfit_reference(
             image_rgb, plan["outfit_component_boxes"], plan.get("wearer_exclusion_boxes"),
         )
-    else:
+    elif is_jewelry:
         item_ref_image = get_optimal_item_reference_crop(
             image=image_rgb,
             category=cat_key,
             box_2d=plan.get("box_2d"),
             total_items=total_planned,
         )
+    else:
+        item_ref_image = prepare_cloth_reference(image_rgb, plan, total_planned)
 
     logger.info(
         "[TRACE SEEDREAM INPUT] Item %d: category=%s, label=%s, box_2d=%s, crop_size=%s, prompt_len=%d, collar=%s, closure=%s, fit=%s, wash=%s, details=%s, asym=%s",
@@ -528,9 +536,26 @@ def _process_single_planned_garment(
     return item_payload, gpu_ms, postprocess_ms
 
 
+def prepare_cloth_reference(image: Image.Image, plan: dict[str, Any], total_items: int) -> Image.Image:
+    """Use the localized product box for separates before applying broader crop heuristics."""
+    category = plan.get("category", "dress")
+    box = plan.get("box_2d")
+    if category in _SEPARATE_CROP_CATEGORIES:
+        if bounds := reference_box_pixels(image, box, min_size=30):
+            return _fit_square_white_canvas(image.crop(bounds), category, target_square=1536)
+    return get_optimal_item_reference_crop(image, category, box_2d=box, total_items=total_items)
+
+
 def build_seedream_cloth_prompt(plan: dict[str, Any]) -> str:
     """Describe the catalog product directly from the garment analysis."""
     subject = plan.get("garment_description") or plan.get("recognized_label") or plan.get("category") or "garment"
+    category = plan.get("category")
+    accessory_instruction = (
+        "Keep the selected tie and remove all other accessories, clothing and jewelry."
+        if category == "tie"
+        else "Remove all standalone jewelry and accessories, including those overlapping the fabric. "
+        "Keep sewn embroidery, beadwork, trims and fasteners attached to the garment."
+    )
     lines = [
         "Create one front-facing apparel catalog photograph using the reference clothing as the product.",
         f"Product: {subject}.",
@@ -538,9 +563,27 @@ def build_seedream_cloth_prompt(plan: dict[str, Any]) -> str:
         "and generous margins on a seamless pure white studio background. Match original colors, silhouette, "
         "construction, fabric texture, embroidery, borders, buttons, closures and visible graphics. "
         "Use soft studio lighting and keep the entire hem in frame.",
-        "Remove all standalone jewelry and accessories, including those overlapping the fabric. "
-        "Keep sewn embroidery, beadwork, trims and fasteners attached to the garment.",
+        accessory_instruction,
     ]
+    isolation = None
+    if category in _TROUSER_SEPARATES:
+        isolation = (
+            "Isolate exactly one pair of the reference trousers or shorts, from the waistband to both hems. "
+            "The waistband is the highest edge of the product. Remove every shirt, jacket, vest, sleeve and tie "
+            "around or behind it. Leave clear white space around the waistband and both sides of the legs."
+        )
+    elif category in _UPPER_SEPARATES:
+        isolation = (
+            "Isolate exactly one upper garment named in the product description, from its collar or neckline to its own hem. "
+            "Remove separate trousers, skirts, neckties, and other upper layers. Each visible sleeve and cuff must "
+            "belong to the selected garment. If it is sleeveless, show empty armholes."
+        )
+    elif category == "tie":
+        isolation = "Isolate exactly one standalone necktie or bow tie. Omit the shirt, collar, vest and jacket behind it."
+    elif category == "skirt":
+        isolation = "Isolate exactly one skirt from its waistband to its hem. Omit the top and any other garments."
+    if isolation:
+        lines.insert(1, isolation)
     for field in ("neckline", "collar_style", "sleeve_length", "closure_state", "trouser_fit", "wash_and_finish",
                   "pattern_and_embroidery", "distinctive_details", "asymmetric_features", "dupatta_description"):
         if detail := plan.get(field):
@@ -548,7 +591,9 @@ def build_seedream_cloth_prompt(plan: dict[str, Any]) -> str:
     if plan.get("outfit_component_count"):
         lines.append("Keep each original piece visible in one assembled outfit, with all borders in their original places.")
     if styling := plan.get("studio_styling"):
-        lines.append(f"Additional presentation instructions: {styling}")
+        lines.append(f"Additional presentation instructions for the selected product only: {styling}")
+    if isolation:
+        lines.append("Show one centered product only, with no extra views, duplicates or fabric from neighboring garments.")
     return "\n".join(lines)
 
 
@@ -587,8 +632,16 @@ def execute_studio_generation(
     if len(planned_garments) > 1 and (target_garment or "all").strip().lower() == "all":
         parent_outfit = create_parent_outfit_from_items(job_id=job_id, garment_items=planned_garments)
         if parent_outfit:
-            generation_plans = [_build_outfit_generation_plan(parent_outfit, planned_garments, custom_prompt)]
-            route_label = ProcessingRoute.ROUTE_D_MULTI_PIECE_OUTFIT.value
+            categories = {plan["category"] for plan in planned_garments}
+            if parent_outfit.outfit_category == "three_piece_suit" or (
+                parent_outfit.outfit_category == "co_ord_set"
+                and categories & _UPPER_SEPARATES
+                and categories & (_TROUSER_SEPARATES | {"skirt"})
+            ):
+                parent_outfit = None
+            else:
+                generation_plans = [_build_outfit_generation_plan(parent_outfit, planned_garments, custom_prompt)]
+        route_label = ProcessingRoute.ROUTE_D_MULTI_PIECE_OUTFIT.value
 
     total_planned = len(generation_plans)
     active_route = route_label or (

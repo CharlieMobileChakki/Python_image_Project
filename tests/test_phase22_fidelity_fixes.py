@@ -498,6 +498,49 @@ def test_two_separate_clothing_outputs_submit_exactly_two_generations(tmp_path):
     assert all(call.kwargs["require_native_size"] for call in generate.call_args_list)
 
 
+@pytest.mark.parametrize("top_label", ["Red dress shirt", "Red suit jacket"])
+def test_matching_top_and_trousers_generate_separate_catalogue_images(tmp_path, top_label):
+    from app.core.pipeline import studio_pipeline as pipeline
+
+    source = Image.new("RGB", (600, 600), "white")
+    source.paste("red", (48, 55, 287, 405))
+    source.paste("black", (320, 85, 531, 565))
+    assert classify_image_processing_route(source, target_garment="pants").route == ProcessingRoute.ROUTE_D_MULTI_PIECE_OUTFIT
+
+    plans = [
+        {"category": "upper_clothes", "recognized_label": top_label, "box_2d": [92, 80, 675, 478]},
+        {"category": "pants", "recognized_label": "Black trousers", "box_2d": [142, 533, 942, 885]},
+    ]
+    for plan in plans:
+        plan.update(garment_description=plan["recognized_label"], is_part_of_ensemble=True, matching_set_id="set-1")
+    assert create_parent_outfit_from_items("separates", plans) is not None
+
+    output = Image.new("RGB", (2048, 2048), "white")
+    with (
+        patch.object(pipeline, "OUTPUT_DIR", tmp_path),
+        patch.object(pipeline, "analyze_garment_and_build_prompts", return_value=plans),
+        patch.object(pipeline, "validate_product_output", return_value={"verified": True}),
+        patch.object(pipeline, "generate_image_via_flux1", return_value=(output, {})) as generate,
+    ):
+        result = pipeline.execute_studio_generation(source, "separates")
+
+    assert result["outfit_group"] is None
+    assert [item["category"] for item in result["garments"]] == ["upper_clothes", "pants"]
+    assert generate.call_count == 2
+    requests = [call.kwargs for call in generate.call_args_list]
+    top = next(request for request in requests if f"Product: {top_label}" in request["prompt"])
+    pants = next(request for request in requests if "Product: Black trousers" in request["prompt"])
+    assert "Remove separate trousers" in top["prompt"]
+    assert "waistband is the highest edge" in pants["prompt"]
+    top_pixels = np.asarray(top["reference_image"])
+    pants_pixels = np.asarray(pants["reference_image"])
+    assert np.any(np.all(top_pixels == (255, 0, 0), axis=2))
+    assert not np.any(np.all(top_pixels == (0, 0, 0), axis=2))
+    assert np.any(np.all(pants_pixels == (0, 0, 0), axis=2))
+    assert not np.any(np.all(pants_pixels == (255, 0, 0), axis=2))
+    assert all(request["require_native_size"] for request in requests)
+
+
 def test_single_outfit_anarkali_with_dupatta_consolidates_without_collapse():
     """Single-piece dress/Anarkali + dupatta (with no separate bottom wear) consolidates into 1 image
     rendering BOTH the full gown and draped dupatta together, while 3-piece suits stay separate."""

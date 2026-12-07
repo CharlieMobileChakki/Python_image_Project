@@ -27,10 +27,13 @@ def test_vision_inventory_preserves_all_independent_components(monkeypatch, comp
     response.json.return_value = {"choices": [{"message": {"content": json.dumps({"garments": garments})}}]}
     with patch("app.core.ai_generation.prompt_generator.httpx.Client") as client:
         client.return_value.__enter__.return_value.post.return_value = response
-        plans = analyze_garment_and_build_prompts(Image.new("RGB", (64, 64)))
+        plans = analyze_garment_and_build_prompts(
+            Image.new("RGB", (64, 64)), custom_prompt="Use soft catalog lighting.",
+        )
     assert [plan["recognized_label"] for plan in plans] == [label for _, label in components]
     assert all(plan["has_logo"] is False for plan in plans)
     assert all(plan["box_2d"] == [100, 100, 900, 900] for plan in plans)
+    assert all(plan["studio_styling"] == "Use soft catalog lighting." for plan in plans)
 
 
 def test_long_tunic_is_not_assumed_to_be_one_piece_dress():
