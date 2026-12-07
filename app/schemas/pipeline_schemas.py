@@ -26,7 +26,6 @@ class GarmentItem(BaseModel):
     garment_id: str | None = Field(default=None, description="Garment identifier")
     output_png_base64: str | None = Field(default=None, description="Optional Base64 data URI")
     stand_type: str | None = Field(default=None, description="Display stand type for jewelry outputs")
-    display_style: dict[str, Any] | None = Field(default=None, description="AI-selected stand structure, materials, colors, and backdrop")
     presentation_mode: str | None = Field(default="ghost_mannequin", description="Presentation style")
     detected_item_count: int | None = Field(default=1, description="Number of physical product items verified")
     source_upload_index: int | None = Field(default=None, description="Zero-based source photo index for jewelry product outputs")

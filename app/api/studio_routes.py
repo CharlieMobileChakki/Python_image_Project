@@ -109,7 +109,6 @@ def _format_garment_items(
             "garment_id": g.get("garment_id"),
             "output_png_base64": g.get("output_png_base64") if include_base64 else None,
             "stand_type": g.get("stand_type"),
-            **({"display_style": g["display_style"]} if g.get("display_style") else {}),
             "presentation_mode": g.get("presentation_mode", "ghost_mannequin"),
             "detected_item_count": g.get("detected_item_count", 1),
             "source_upload_index": g.get("source_upload_index"),

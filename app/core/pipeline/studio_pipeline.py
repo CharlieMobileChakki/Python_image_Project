@@ -19,12 +19,7 @@ from app.core.ai_generation import (
     is_jewelry_domain,
 )
 from app.core.ai_generation.flux1_client import FLUX1_MODEL_LABEL, FLUX1_PARALLEL_JOBS, generate_image_via_flux1, generate_jewelry_via_flux1
-from app.core.ai_generation.prompt_generator import (
-    APPAREL_ONLY_CATEGORIES,
-    build_styled_jewelry_prompt,
-    locate_source_earrings,
-    review_jewelry_source_design,
-)
+from app.core.ai_generation.prompt_generator import APPAREL_ONLY_CATEGORIES
 from app.core.image_processing import (
     calibrate_product_colors,
     image_to_base64_data_uri,
@@ -32,19 +27,6 @@ from app.core.image_processing import (
     validate_product_output,
 )
 from app.core.pipeline.pipeline_config import CLOTH_CANVAS_SIZE, CLOTH_RESOLUTION, OUTPUT_DIR
-from app.core.pipeline.earring_compositor import (
-    compose_source_earrings,
-    earring_source_bounds,
-    extract_source_earrings,
-    find_high_contrast_earring_pair,
-)
-from app.core.pipeline.jewelry_styling import (
-    STAND_HISTORY_PATH,
-    choose_jewelry_stand,
-    describe_jewelry_stand,
-    earring_stand_guide,
-    remove_earring_mount_marks,
-)
 from app.core.image_processing.image_utils import reference_box_pixels
 from app.core.image_processing.smart_router import (
     ProcessingRoute,
@@ -810,60 +792,6 @@ def _crop_jewelry_reference(image: Image.Image, box: Any, *, min_size: int = 16)
     ))
 
 
-def _render_verified_source_earrings(
-    image: Image.Image, plan: dict[str, Any], expected_count: int | None,
-) -> tuple[Image.Image, int, dict[str, Any]]:
-    display = None
-    attempts = ("high_contrast", "inventory") if plan.get("isolate_product") else ("inventory", "high_contrast")
-    for attempt in (*attempts, "localization"):
-        if attempt == "inventory":
-            bounds = earring_source_bounds(image, plan.get("earring_boxes"), expected_count)
-        elif attempt == "high_contrast":
-            bounds = find_high_contrast_earring_pair(image) if expected_count == 2 else None
-        else:
-            bounds = earring_source_bounds(image, locate_source_earrings(image, plan), expected_count)
-        if bounds is None:
-            continue
-        try:
-            pieces = extract_source_earrings(image, bounds)
-            detail = image.crop((
-                min(box[0] for box in bounds), min(box[1] for box in bounds),
-                max(box[2] for box in bounds), max(box[3] for box in bounds),
-            ))
-            if display is None:
-                count = len(pieces)
-                style = choose_jewelry_stand(detail, plan, STAND_HISTORY_PATH, count)
-                guide, positions = earring_stand_guide(style["mount_points"])
-                scene, _ = generate_jewelry_via_flux1(
-                    reference_image=guide,
-                    prompt=(
-                        "Photograph an empty premium earring display with absolutely no jewelry. "
-                        + describe_jewelry_stand(style) + " "
-                        f"The white guide contains {count} fluorescent magenta dots only to show the exact "
-                        "mounting-point positions in the final square frame. Draw the designed stand around those "
-                        "points. At every point draw one solid vivid hot magenta circular removable registration dot "
-                        "on the front face of the support, small and about 2% of the image width. Keep every dot at "
-                        "its original position. Use only the support points in the guide. Do not add extra spots, "
-                        "gem-like accents, symbols, holes, metal hooks, or jewelry. Make all accents integral to the "
-                        "stand surface. Leave the space below each dot clear to hang earrings. Show the whole stand from the front."
-                    ),
-                )
-                if scene.size != (2048, 2048):
-                    raise RuntimeError("The earring stand provider did not return a 2048x2048 image.")
-                clean_scene, mounts = remove_earring_mount_marks(scene, positions)
-                display = clean_scene, mounts, style
-            clean_scene, mounts, style = display
-            if len(mounts) != len(pieces):
-                raise ValueError("Could not verify the number of visible earrings. Upload a clear close-up.")
-            rendered = compose_source_earrings(pieces, clean_scene, mounts)
-            review_jewelry_source_design(detail, rendered, {**plan, "item_count": len(bounds)}, source_context=image)
-            return rendered, len(bounds), style
-        except ValueError:
-            if attempt == "localization":
-                raise
-    raise ValueError("Could not isolate each earring separately. Upload a clear close-up showing the whole pair.")
-
-
 def execute_jewelry_studio_pipeline(
     image_rgb: Image.Image,
     job_id: str,
@@ -875,7 +803,7 @@ def execute_jewelry_studio_pipeline(
     jewelry_plan: dict[str, Any] | None = None,
     angle_images: list[Image.Image] | None = None,
 ) -> dict[str, Any]:
-    """Create one high-resolution studio image of a jewelry product."""
+    """Generate one high-resolution Seedream studio image of a jewelry product."""
     if t_start is None:
         t_start = time.perf_counter()
 
@@ -891,6 +819,7 @@ def execute_jewelry_studio_pipeline(
     cat = jewelry_plan["category"]
     label = jewelry_plan.get("recognized_label") or "Fine Jewelry"
     stand = jewelry_plan.get("stand_type") or "matte_ivory_display"
+    prompt = jewelry_plan["prompt"]
     expected_count = jewelry_plan.get("item_count")
     if item_count_override and cat != "jewelry_set":
         expected_count = item_count_override
@@ -910,39 +839,44 @@ def execute_jewelry_studio_pipeline(
         references = [conditioned[hero_index], *conditioned[:hero_index], *conditioned[hero_index + 1:]]
     if preserve_source_angle or isolate_product:
         references = _crop_jewelry_reference(image_rgb, jewelry_plan.get("box_2d"), min_size=1 if isolate_product else 16)
+        if min(image_rgb.size) >= 400 and max(references.size) < 1024:
+            scale = 1024.0 / float(max(references.size))
+            references = enhance_jewelry_micro_relief(
+                references.resize(
+                    (max(1, round(references.width * scale)), max(1, round(references.height * scale))),
+                    Image.Resampling.LANCZOS,
+                )
+            )
     if preserve_source_angle:
         negative_prompt = (
             "hand, palm, fingers, thumb, fingernails, skin, person, duplicate jewelry, collage, "
             "opposite side view, mirrored product, invented stone rows, redesigned band, new cutouts, "
             "floating jewelry, oversized stand, stand covering details"
         )
-        if stand == "upright_neck_bust":
+        if stand in {"low_ivory_ring_box", "ring_support"}:
+            negative_prompt += ", tall pedestal, stand clip, stand blocking ring opening"
+        elif stand == "upright_neck_bust":
             negative_prompt += ", tilted plaque, flat tabletop, shortened necklace, oversized pendant"
     elif stand == "upright_neck_bust":
         negative_prompt = (
             "diagonal flat lay, overhead view, tilted display plaque, off-center necklace, exposed clasp at front, "
             "floating jewelry, jewelry lying beside the display, added pieces"
         )
-    use_source_earrings = stand == "earring_holder" and not angle_images
-    if use_source_earrings:
-        generated, visible_count, style = _render_verified_source_earrings(image_rgb, jewelry_plan, expected_count)
-        gpu_meta = {"model": "Original Photo Earring Cutout"}
-        jewelry_plan = {**jewelry_plan, "item_count": visible_count}
-    else:
-        hero_reference = references if isinstance(references, Image.Image) else references[0]
-        style = choose_jewelry_stand(hero_reference, jewelry_plan, STAND_HISTORY_PATH)
-        prompt = build_styled_jewelry_prompt(jewelry_plan, describe_jewelry_stand(style))
-        generated, gpu_meta = generate_jewelry_via_flux1(
-            reference_image=references,
-            prompt=prompt,
-            negative_prompt=negative_prompt,
+    if stand == "earring_holder":
+        stand_exclusions = (
+            "flat-lay earrings, earrings resting on a tabletop, display card, backing plaque, loose foam block, "
+            "invisible or cropped post, cropped base, leaning bar, earrings touching the base, bare wire hooks, "
+            "simplified drop count, missing side drops, altered cluster layout, pearl fringe, extra motifs"
         )
+        negative_prompt = f"{negative_prompt}, {stand_exclusions}" if negative_prompt else stand_exclusions
+    generated, gpu_meta = generate_jewelry_via_flux1(
+        reference_image=references,
+        prompt=prompt,
+        negative_prompt=negative_prompt,
+    )
     gpu_time_ms = round((time.perf_counter() - t_gpu_start) * 1000, 2)
     if generated.size != canvas_size:
         raise RuntimeError("Flux1.ai did not return a native 2048x2048 jewelry image.")
-    if jewelry_plan.get("review_source_design") and not use_source_earrings:
-        reference = references if isinstance(references, Image.Image) else references[0]
-        review_jewelry_source_design(reference, generated, jewelry_plan)
 
     out_filename = f"{job_id}_jewelry_{cat}.png"
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -977,7 +911,6 @@ def execute_jewelry_studio_pipeline(
         "output_png_url": f"/api/outputs/{out_filename}",
         "resolution": "2048x2048",
         "stand_type": stand,
-        "display_style": style,
         "presentation_mode": "source_angle" if preserve_source_angle else "mode_c_display_stand",
         "source_angle": jewelry_plan.get("source_angle") or None,
         "detected_item_count": jewelry_plan.get("item_count"),

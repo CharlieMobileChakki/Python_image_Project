@@ -15,7 +15,7 @@ import re
 from typing import Any
 
 import httpx
-from PIL import Image, ImageDraw
+from PIL import Image
 
 from app.core.image_processing.image_utils import reference_box_pixels
 
@@ -2755,7 +2755,8 @@ def analyze_garment_and_build_prompts(
 
 # ==============================================================================
 JEWELRY_DISPLAY_RULES = (
-    "Photograph the jewelry mounted on a clearly visible upright matte ivory display stand. "
+    "Photograph the jewelry mounted on a clearly visible upright luxury velvet jewelry display stand "
+    "(warm matte ivory velvet or matte black velvet with subtle brushed gold base trim). "
     "Use a front or slight three-quarter product view that shows the shape of the stand and how it supports each piece. "
     "Replace the source staging. Choose an angle that shows the original construction clearly. No flat lay, overhead view or loose pieces on the floor."
 )
@@ -2783,19 +2784,22 @@ JEWELRY_STAND_TYPES = {
 
 JEWELRY_STAND_INSTRUCTIONS = {
     "necklace": (
-        "Use a plain sculpted neck bust with a raised neck, two level shoulders, a curved chest and a visible base. "
+        "Use a plain sculpted neck bust in luxury velvet (warm matte ivory velvet or matte black velvet with subtle brushed "
+        "gold base trim) with a raised neck, two level shoulders, a curved chest and a visible pedestal base. "
         "Show the bust upright and straight on at eye level. Center the necklace around the neck, seated against "
         "both shoulders. Let the necklace follow the curved chest and any pendant hang vertically under the neck, "
         "facing the camera. Leave all unused areas of the bust bare."
     ),
     "earrings": (
-        "Remount the earrings on one freestanding warm ivory velvet T-bar stand. Show the full T shape: a level "
-        "padded horizontal bar, one centered upright post, and a low rectangular padded base resting on the studio "
-        "surface. Attach each earring by its stud or hook to the front of the bar. Place a visible pair at equal "
-        "height on either side of the post, with clear space between them. Mount a single visible earring by itself. "
-        "Let each drop and pearl fringe hang naturally and fully clear the base. Frame the complete earrings and "
-        "stand from the top bar to the bottom of the base with a small margin. Preserve each earring's visible face, "
-        "proportions, metalwork and stones. Keep the velvet behind the mounting points and the design unobstructed."
+        "Remount the earrings on one freestanding luxury velvet T-bar earring display stand (matte black velvet or warm "
+        "ivory velvet with a subtle brushed gold rim on the base, choosing whichever gives cleaner contrast with the jewelry). "
+        "Show the full classic T-bar silhouette: a level velvet-wrapped horizontal top bar, one centered upright velvet post, "
+        "and a weighted round or rectangular velvet base with gold trim resting cleanly on the bright studio surface. "
+        "Attach each earring neatly at its top stud or post to the front of the horizontal bar, placed symmetrically at equal "
+        "height on either side of the center post (or centered if only one earring is visible), keeping clear space between them. "
+        "Let every drop and tier hang naturally and fully clear the base. Frame the complete earrings and stand with a small margin. "
+        "Replicate each earring's exact stone count, cluster arrangement (including side-by-side chandelier drops and tiered rows), "
+        "proportions, metalwork and colors directly from the reference without simplifying, removing, or adding stones."
     ),
     "ring": (
         "Make the ring the main subject of a tight macro photograph. Stand it upright on a low matte ivory pedestal, "
@@ -2889,8 +2893,7 @@ with an aggregate count, a description of the whole photo, or a list of jewelry 
         "visible_design_details": [],
         "source_position": "",
         "source_angle": "",
-        "box_2d": null,
-        "earring_boxes": null
+        "box_2d": null
       }
     ]
   }
@@ -2900,14 +2903,13 @@ neck, ears, both wrists, and fingers for missed ornaments. A matching necklace a
 products: one necklace entry and one earrings entry. Never group different types into a jewelry_set even if
 they were sold together or share the same motifs. Keep both visible matching earrings together in ONE entry
 with item_count 2 and bounds covering both. If only one earring is visible, record one and do not infer a second.
-For an earring product also provide earring_boxes, one [ymin, xmin, ymax, xmax] box on a 0 to 1000 scale
-for each actual visible earring. Each box must include the entire stud, body, and lowest drop with a small
-margin and exclude the necklace, other ornaments, and the other earring. Use null if they cannot be isolated.
 Keep a coordinated stack of bangles together. List independently worn necklaces and distinct earring pairs
 separately. Every visible piece belongs to just one product. Use a positive integer item_count when the pieces
 can be counted and null when the exact count is obscured. Do not add unseen pieces. Describe only verified
 features of each target in visible_design_details: visible stone shapes, number and arrangement, alternating
-links, pendant and drop layout, settings, cutouts, asymmetry, and surface decoration as applicable. Omit exact
+links, pendant and drop layout, settings, cutouts, asymmetry, and surface decoration as applicable. Inspect each product
+independently inside its own bounds—never copy a necklace's link or motif onto matching earrings if the earrings have a
+different drop cluster or row layout (count exact side-by-side chandelier drops vs vertical drops). Omit exact
 counts for details that cannot be counted. Follow the source's order from left to right or top to bottom.
 Describe rings and rigid bangles in ring_construction or bangle_construction when useful.
 Give tight [ymin, xmin, ymax, xmax] bounds in
@@ -3024,30 +3026,10 @@ def _jewelry_stand_instructions(kinds: list[str]) -> list[str]:
     return instructions
 
 
-def _build_final_jewelry_prompt(
-    jewelry_data: dict[str, Any], custom_prompt: str | None = None, *, display_direction: str | None = None,
-) -> str:
+def _build_final_jewelry_prompt(jewelry_data: dict[str, Any], custom_prompt: str | None = None) -> str:
     source_angle = jewelry_data.get("preserve_source_angle")
     kinds = _jewelry_stand_kinds(jewelry_data)
-    if display_direction:
-        sections = [
-            "Create one premium product photograph, using only the actual jewelry visible in the source. "
-            "Remove the person, surroundings, and original display. " + display_direction,
-            "Make the support physically stable. Keep the complete outline and negative space of the jewelry "
-            "unobstructed. Do not transfer stand colors, texture, or features onto the jewelry.",
-        ]
-        if source_angle:
-            sections.append(
-                "Keep the same visible side, viewing direction, and original screen-left and screen-right details. "
-                "A small tilt correction is allowed to level the product. Do not flip it or reveal a new side."
-            )
-            if angle := jewelry_data.get("source_angle"):
-                sections.append(f"Visible source angle and orientation: {angle}")
-        if "necklace" in kinds:
-            sections.append("Let the necklace rest on both sides of the support and preserve its pendant and fringe.")
-        if "ring" in kinds:
-            sections.append("Support the ring at the outside of the band. Keep the band opening fully visible.")
-    elif source_angle:
+    if source_angle:
         sections = [
             "Create a studio display of this exact jewelry photograph. Treat the visible design as a fixed cutout, "
             "including all visible edges, stones, engravings and openings. Remove the entire person, "
@@ -3062,8 +3044,9 @@ def _build_final_jewelry_prompt(
             sections.append(f"Visible source angle and orientation: {angle}")
         if "necklace" in kinds:
             sections.append(
-                "Display the necklace on a clearly visible sculpted upright matte ivory neck bust with two shoulders, "
-                "a curved chest and a visible base. Viewed from near the front, the necklace rests naturally on both "
+                "Display the necklace on a clearly visible sculpted upright matte ivory neck bust "
+                "(smooth luxury velvet-suede finish with a subtle pedestal base, or matte black velvet bust with thin gold base trim when light pearls or silver need dark contrast) "
+                "with two shoulders, a curved chest and a visible base. Viewed from near the front, the necklace rests naturally on both "
                 "shoulders, with the pendant centered below the neck. Bring the source's visible ornament face upright "
                 "as a whole so its original panel order, pendant size, fringe and stone layout remain intact. "
                 "Preserve the visible tie cord and fastening as small functional parts, with any exposed length "
@@ -3120,7 +3103,8 @@ def _build_final_jewelry_prompt(
     if "bangle" in kinds and (construction := jewelry_data.get("bangle_construction")):
         sections.append(f"Observed bangle construction to preserve exactly: {construction}")
     sections.append(
-        "Preserve the exact silhouette, visible patterns, count, metal tone, settings and material placement. "
+        "Preserve the exact silhouette, visible patterns, cluster rows, drop count, stone count, metal tone, settings and material placement. "
+        "Never simplify a multi-drop chandelier or side-by-side cluster into fewer drops or a single vertical chain, and never borrow motifs from another piece. "
         "Keep visible engravings and stone rows confined to their exact areas. Do not turn a solid band into "
         "a split band or add cutouts, missing patterns, stone rows or metalwork. Leave obscured sections "
         "out of view. Keep open negative space clear with the "
@@ -3186,83 +3170,6 @@ def _jewelry_vision(instruction: str, request: str, *images: Image.Image) -> dic
     return result
 
 
-def locate_source_earrings(source: Image.Image, product: dict[str, Any]) -> list | None:
-    guide = source.convert("RGB")
-    guide.thumbnail((1200, 1200), Image.Resampling.LANCZOS)
-    grid = ImageDraw.Draw(guide, "RGBA")
-    for coordinate in range(50, 1000, 50):
-        x, y = round(coordinate * guide.width / 1000), round(coordinate * guide.height / 1000)
-        grid.line((x, 0, x, guide.height), fill=(80, 210, 255, 95), width=1)
-        grid.line((0, y, guide.width, y), fill=(80, 210, 255, 95), width=1)
-        if coordinate % 100 == 0:
-            grid.text((x + 2, 10), str(coordinate), fill="white", stroke_width=2, stroke_fill="black")
-            grid.text((10, y + 2), str(coordinate), fill="white", stroke_width=2, stroke_fill="black")
-    try:
-        result = _jewelry_vision(
-            "Locate the actual earrings in image 1. Image 2 shows the same photo with a coordinate grid: "
-            "x increases to the right, y down, numbered every 100 with a halfway line at each 50. Read the "
-            "grid where the earrings actually lie and estimate each of the four boundaries. Return JSON "
-            "with earring_boxes, an array of one "
-            "[ymin, xmin, ymax, xmax] box per visible earring at 0 to 1000 scale, or null if uncertain. "
-            "Each box must contain that entire earring, including its stud and lowest drop, with a small "
-            "margin. Exclude adjacent ornaments and necklace links, even if their metal and stones match. "
-            "Do not infer the location of a second earring if only one is visible.",
-            f"Product: {product.get('recognized_label') or 'earrings'}. "
-            f"Source position: {product.get('source_position') or 'find the earrings in the source'}.",
-            source, guide,
-        )
-    except (httpx.HTTPError, RuntimeError, ValueError, KeyError, IndexError, TypeError) as exc:
-        raise RuntimeError("Earring localization is temporarily unavailable. Please retry.") from exc
-    return result.get("earring_boxes")
-
-
-def review_jewelry_source_design(
-    source: Image.Image, generated: Image.Image, product: dict[str, Any], *, source_context: Image.Image | None = None,
-) -> None:
-    """Reject clearly changed or unverifiable designs before publishing a product image."""
-    target = product.get("recognized_label") or product["category"]
-    count = product.get("item_count")
-    position = product.get("source_position") or "not specified"
-    images = (source, generated)
-    if source_context is None:
-        instruction = (
-            "Compare two photos for catalog jewelry fidelity. Image 1 is the source crop or full source. "
-            "Image 2 is the rendered product. Inspect only the named product in the source. Confirm the render "
-            "contains only that product and keeps the visible piece count, silhouette, stone shapes, arrangement, "
-            "links, pendants, drops, gaps, and distinctive decoration. Reject clear additions, omissions or "
-            "changes, including a duplicate unseen earring. Ignore differences caused by lighting, background, "
-            "stand, scale and permitted presentation angle. Do not require details that are hidden in the "
-            "source. Return only JSON with status 'match', 'mismatch', or 'unclear'. Use 'unclear' if there "
-            "is too little visual evidence to compare the product's main visible design."
-        )
-        request = (f"Target: {target}. Source position: {position}. Visible piece count: {count or 'obscured'}. "
-                   "Check the source against the render.")
-    else:
-        images += (source_context,)
-        instruction = (
-            "Compare two photos for catalog jewelry fidelity. Image 1 is a detail crop of the original. "
-            "Image 2 contains the cutouts placed on a different stand. Image 3 is the complete original. "
-            "Verify that the crop shows the actual standalone earrings in the complete photo and contains "
-            "no necklace fragments. Compare each earring in the crop and cutout individually from the top "
-            "stud through the lowest drop. Count the stones and check their arrangement, links and openings. "
-            "Ignore differences in stand, scale and spacing between earrings. Return JSON with a short reason "
-            "and status equal to 'match' for the same complete designs, 'mismatch' for wrong or clipped "
-            "earrings or visible alterations, or 'unclear' when the evidence is insufficient."
-        )
-        request = f"Do the crop and cutout show the same {count} complete earrings from the original photo?"
-    try:
-        review = _jewelry_vision(instruction, request, *images)
-    except (httpx.HTTPError, RuntimeError, ValueError, KeyError, IndexError, TypeError) as exc:
-        raise RuntimeError("Jewelry design review is temporarily unavailable. Please retry.") from exc
-    status = review.get("status")
-    if status == "mismatch":
-        raise ValueError(f"The generated {target} changed the visible design. Please retry with a clear close-up.")
-    if status == "unclear":
-        raise ValueError(f"Could not verify the visible design of {target}. Upload a clearer photo or close-up.")
-    if status != "match":
-        raise RuntimeError("Jewelry design review did not return a valid result. Please retry.")
-
-
 def _finalize_jewelry_plan(plan: dict[str, Any], custom_prompt: str | None) -> dict[str, Any]:
     category = re.sub(r"[^a-z0-9_]+", "_", str(plan.get("category") or "").lower()).strip("_")
     plan["category"] = category[:48] or "jewelry"
@@ -3280,27 +3187,7 @@ def _finalize_jewelry_plan(plan: dict[str, Any], custom_prompt: str | None) -> d
     elif main_kind != "other" and plan["category"] in {"jewelry", "jewellery", "auto"}:
         plan["category"] = main_kind
     plan["prompt"] = _build_final_jewelry_prompt(plan, custom_prompt)
-    if custom_prompt:
-        plan["display_preferences"] = custom_prompt
     return plan
-
-
-def _with_jewelry_angle_evidence(prompt: str, evidence: str) -> str:
-    return (
-        "These references are different views of one jewelry product or matching set. "
-        "Make a single studio photograph, with each physical piece appearing once. "
-        "Use <image1> as the primary guide for the hero angle, adjusting the stand for an unobstructed view. "
-        "Use the other images to preserve visible design. Do not create a collage, duplicate the product, "
-        "mirror engravings, or invent details for unseen surfaces.\n"
-        + prompt + "\nVisible evidence by reference:\n" + evidence
-    )
-
-
-def build_styled_jewelry_prompt(plan: dict[str, Any], display_direction: str) -> str:
-    prompt = _build_final_jewelry_prompt(plan, display_direction=display_direction)
-    if evidence := plan.get("angle_reference_evidence"):
-        prompt = _with_jewelry_angle_evidence(prompt, evidence)
-    return prompt
 
 
 def analyze_jewelry_views(
@@ -3358,8 +3245,14 @@ def analyze_jewelry_views(
         f"<image{number}> ({angle_gallery[index]['angle']}): {angle_gallery[index]['details']}"
         for number, index in enumerate(reference_order, start=1)
     )
-    plan["prompt"] = _with_jewelry_angle_evidence(plan["prompt"], evidence)
-    plan["angle_reference_evidence"] = evidence
+    plan["prompt"] = (
+        "These references are different views of one jewelry product or matching set. "
+        "Make a single studio photograph, with each physical piece appearing once. "
+        "Use <image1> as the primary guide for the hero angle, adjusting the stand for an unobstructed view. "
+        "Use the other images to preserve visible design. Do not create a collage, duplicate the product, "
+        "mirror engravings, or invent details for unseen surfaces.\n"
+        + plan["prompt"] + "\nVisible evidence by reference:\n" + evidence
+    )
     plan["hero_reference_index"] = hero_index
     plan["angle_gallery"] = angle_gallery
     plan["angle_boxes"] = [view.get("box_2d") for view in views]

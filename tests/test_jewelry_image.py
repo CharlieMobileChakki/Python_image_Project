@@ -9,21 +9,10 @@ from unittest.mock import Mock, patch
 import httpx
 from fastapi.testclient import TestClient
 import pytest
-from PIL import Image, ImageDraw
+from PIL import Image
 
 from app.core.ai_generation import qwen_client
 from app.core.pipeline import studio_pipeline
-
-
-@pytest.fixture(autouse=True)
-def mock_pipeline_stand_planner(monkeypatch):
-    def choose(_reference, product, _history, mount_count=0):
-        name = product["category"]
-        return {"name": f"{name} display", "structure": f"{name} structure", "construction": "Faceted display",
-                "materials": "Satin ceramic", "primary_color": "#334059", "accent_color": "#dec69b",
-                "backdrop": "Warm gallery light", "mount_points": [(33, 32), (67, 32)][:mount_count]}
-
-    monkeypatch.setattr(studio_pipeline, "choose_jewelry_stand", choose)
 
 
 def png(image: Image.Image) -> bytes:
@@ -149,20 +138,9 @@ def test_jewelry_endpoint_generates_one_image_per_product(
 ):
     from app.main import app
 
-    reference = Image.new("RGB", (1300, 1000), (42, 42, 42))
-    draw = ImageDraw.Draw(reference)
-    for offset in (0, 165):
-        draw.polygon([(366 + offset, 107), (398 + offset, 142), (369 + offset, 174), (338 + offset, 140)],
-                     fill=(235, 191, 70))
-        draw.line((369 + offset, 173, 369 + offset, 211), fill=(235, 191, 70), width=16)
-        draw.ellipse((338 + offset, 202, 400 + offset, 271), fill=(25, 150, 72))
-    draw.ellipse((330, 428, 730, 600), fill=(180, 30, 60))  # Separate necklace, outside the earring boxes.
+    reference = Image.new("RGB", (1300, 1000), (171, 117, 68))
     output = Image.new("RGB", (2048, 2048), (240, 238, 233))
-    def generated_image(*, reference_image, prompt, **_):
-        image = reference_image.resize((2048, 2048)) if "empty premium earring display" in prompt else output
-        return image, {"model": "Seedream 5.0 Flash (Flux1.ai)", "conditioning_applied": True}
-
-    generation = Mock(side_effect=generated_image)
+    generation = Mock(return_value=(output, {"model": "Seedream 5.0 Flash (Flux1.ai)", "conditioning_applied": True}))
     ring_product = {"category": "ring", "recognized_label": "Ring", "item_count": 1,
                     "source_angle": "Front", "box_2d": [700, 800, 950, 950]}
     necklace = {
@@ -174,11 +152,9 @@ def test_jewelry_endpoint_generates_one_image_per_product(
     earrings = {
         "category": "earrings", "recognized_label": "Earring pair", "item_count": 2,
         "visible_piece_types": ["earrings"], "box_2d": [100, 100, 300, 850],
-        "earring_boxes": [[95, 252, 280, 315], [95, 378, 280, 443]],
         "source_angle": "Earrings from the front", "piece_descriptor": "both visible matching earrings",
     }
     if inventory_shape == "split_pair":
-        earrings["earring_boxes"] = [earrings["earring_boxes"][0]] * 2
         earrings["visible_piece_types"] = ["stud", "drop"]
     jewelry_set = {
         **necklace, "category": "jewelry_set", "recognized_label": "Matching necklace and earrings",
@@ -215,8 +191,6 @@ def test_jewelry_endpoint_generates_one_image_per_product(
     ring = {**inventory, "jewelry_item": ring_product}
     monkeypatch.setenv("OPENAI_API_KEY", "test")
     monkeypatch.setattr(studio_pipeline, "generate_jewelry_via_flux1", generation)
-    review = Mock()
-    monkeypatch.setattr(studio_pipeline, "review_jewelry_source_design", review)
     monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
     inventories = [inventory]
     if inventory_shape != "separate":
@@ -242,30 +216,18 @@ def test_jewelry_endpoint_generates_one_image_per_product(
     assert post.call_args.args[0].endswith("/chat/completions")
     output_count = len(products) + batch
     assert generation.call_count == output_count
-    assert review.call_count == output_count
-    earring_scene = generation.call_args_list[0].kwargs
-    assert "absolutely no jewelry" in earring_scene["prompt"]
-    assert earring_scene["reference_image"].size == (512, 512)
-    for call, product in zip(generation.call_args_list[1:len(products)], products[1:], strict=True):
+    for call, product in zip(generation.call_args_list[:len(products)], products, strict=True):
         assert call.kwargs["reference_image"].width < reference.width
         if product["item_count"] > 1:
             assert f"Show exactly {product['item_count']} jewelry pieces" in call.kwargs["prompt"]
         if len(products) > 1:
             assert "omit ornaments that belong to another product" in call.kwargs["prompt"]
+    assert "velvet T-bar earring display stand" in generation.call_args_list[0].kwargs["prompt"]
     necklace_index = 1
     necklace_prompt = generation.call_args_list[1].kwargs["prompt"]
     assert "Ivory pearl fringe" in necklace_prompt
     assert "Single teardrop below the center square link" in necklace_prompt
-    assert "earrings" not in necklace_prompt
-    earring_review = review.call_args_list[0]
-    assert earring_review.args[0].width < reference.width
-    assert earring_review.args[1] is not output
-    assert earring_review.kwargs["source_context"].size == reference.size
-    left, right = (earring_review.args[1].crop(box) for box in [(0, 0, 1024, 2048), (1024, 0, 2048, 2048)])
-    for half in (left, right):
-        colors = {color for _, color in half.getcolors(100_000)}
-        assert (25, 150, 72) in colors
-        assert (180, 30, 60) not in colors
+    assert "Ear" not in necklace_prompt and "earrings" not in necklace_prompt
     payload = response.json()
     assert payload["total_garments"] == output_count
     items = payload["garments"]
@@ -275,8 +237,8 @@ def test_jewelry_endpoint_generates_one_image_per_product(
     assert len({item["garment_id"] for item in items}) == output_count
     assert len({item["output_png_url"] for item in items}) == output_count
     assert [item["detected_item_count"] for item in items] == [product["item_count"] for product in expected_products]
-    assert items[0]["engine"] == "Original Photo Earring Cutout"
-    assert items[0]["display_style"]["name"] == "earrings display"
+    assert items[0]["engine"] == "Seedream 5.0 Flash (Flux1.ai)"
+    assert items[0]["stand_type"] == "earring_holder"
     assert items[necklace_index]["stand_type"] == "upright_neck_bust"
     assert items[necklace_index].get("source_angle") == (
         "Necklace from the front" if upload_mode == "source_angles" else None
@@ -331,7 +293,6 @@ def test_bridal_portrait_recovers_missing_product_groups_and_allows_an_obscured_
     monkeypatch.setattr(content_validation, "validate_image_subject", validate)
     monkeypatch.setattr(prompt_generator, "_jewelry_vision", recover)
     monkeypatch.setattr(studio_pipeline, "generate_jewelry_via_flux1", generate)
-    monkeypatch.setattr(studio_pipeline, "review_jewelry_source_design", Mock())
     monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
 
     files = {"file": ("bridal.png", png(Image.new("RGB", (128, 128))), "image/png")}
@@ -379,35 +340,6 @@ def test_jewelry_api_rejects_incomplete_separation_before_generation(monkeypatch
     generate.assert_not_called()
 
 
-@pytest.mark.parametrize(("review_status", "status_code"), [("mismatch", 422), ("unclear", 422), (None, 503)])
-def test_jewelry_api_does_not_publish_a_render_that_fails_design_review(monkeypatch, tmp_path, review_status, status_code):
-    from app.core.ai_generation import prompt_generator
-    from app.core.image_processing import content_validation
-    from app.main import app
-
-    necklace = {"category": "necklace", "recognized_label": "Green drop necklace", "item_count": 1}
-    monkeypatch.setattr(content_validation, "validate_image_subject", Mock(return_value={
-        "jewelry_item": {"products": [necklace]},
-    }))
-    review = Mock(return_value={"status": review_status})
-    render = Image.new("RGB", (2048, 2048), "white")
-    generate = Mock(return_value=(render, {"model": "mock"}))
-    monkeypatch.setattr(prompt_generator, "_jewelry_vision", review)
-    monkeypatch.setattr(studio_pipeline, "generate_jewelry_via_flux1", generate)
-    monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
-
-    response = TestClient(app).post("/api/generate-jewelry", files={
-        "file": ("necklace.png", png(Image.new("RGB", (256, 256))), "image/png"),
-    })
-
-    assert response.status_code == status_code
-    generate.assert_called_once()
-    review.assert_called_once()
-    assert "Green drop necklace" in review.call_args.args[1]
-    assert review.call_args.args[-1] is render
-    assert not list(tmp_path.iterdir())
-
-
 @pytest.mark.parametrize("upload_mode", [None, "separate_products", "source_angles"])
 def test_source_angles_keep_each_upload_separate_and_preserve_its_view(monkeypatch, tmp_path, upload_mode):
     from app.main import app
@@ -425,7 +357,6 @@ def test_source_angles_keep_each_upload_separate_and_preserve_its_view(monkeypat
     ]
     generate = Mock(return_value=(Image.new("RGB", (2048, 2048)), {"model": "Seedream 5.0 Flash (Flux1.ai)"}))
     monkeypatch.setattr(studio_pipeline, "generate_jewelry_via_flux1", generate)
-    monkeypatch.setattr(studio_pipeline, "review_jewelry_source_design", Mock())
     with patch("app.core.image_processing.content_validation.httpx.Client") as vision:
         post = vision.return_value.__enter__.return_value.post
         post.return_value.json.side_effect = [
@@ -442,11 +373,11 @@ def test_source_angles_keep_each_upload_separate_and_preserve_its_view(monkeypat
         opts = call.kwargs
         assert original_angles[index] in opts["prompt"]
         assert "Keep the same visible side, viewing direction" in opts["prompt"]
-        assert "Remove the person" in opts["prompt"]
+        assert "Remove the entire person" in opts["prompt"]
         assert "Stand it upright" not in opts["prompt"]
-        assert "Faceted display" in opts["prompt"]
-        assert "Keep the band opening fully visible" in opts["prompt"]
-        assert "Use its visible jewelry as the design master" in opts["prompt"]
+        assert "small low matte ivory display box beneath the ring" in opts["prompt"]
+        assert "stand blocking ring opening" in opts["negative_prompt"]
+        assert "fixed cutout" in opts["prompt"]
         assert "Do not turn a solid band into a split band" in opts["prompt"]
         assert "fingernails" in opts["negative_prompt"]
         assert opts["reference_image"].width < 100
@@ -719,55 +650,3 @@ def test_jewelry_rejects_non_native_provider_image(monkeypatch, tmp_path):
             source, "test-job", jewelry_plan={"category": "ring", "prompt": "Stage the ring."}
         )
     assert not list(tmp_path.iterdir())
-
-
-def test_earrings_with_overlapping_source_boxes_never_get_redrawn(monkeypatch, tmp_path):
-    same_box = [200, 200, 800, 800]
-    locate = Mock(return_value=[same_box, same_box])
-    generate = Mock()
-    monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
-    monkeypatch.setattr(studio_pipeline, "locate_source_earrings", locate)
-    monkeypatch.setattr(studio_pipeline, "generate_jewelry_via_flux1", generate)
-
-    with pytest.raises(ValueError, match="Could not isolate each earring separately"):
-        studio_pipeline.execute_jewelry_studio_pipeline(
-            Image.new("RGB", (256, 256)), "test-job", jewelry_plan={
-                "category": "earrings", "stand_type": "earring_holder", "prompt": "Earring pair",
-                "review_source_design": True, "item_count": 2, "earring_boxes": [same_box, same_box],
-            },
-        )
-
-    locate.assert_called_once()
-    generate.assert_not_called()
-    assert not list(tmp_path.iterdir())
-
-
-def test_stand_planner_reserves_distinct_structure_and_palette_across_calls(monkeypatch, tmp_path):
-    from app.core.pipeline import jewelry_styling
-
-    first = {"name": "Ink Bridge", "structure": "offset bridge", "construction": "Two unequal piers",
-             "materials": "Glazed ceramic", "primary_color": "#16263A", "accent_color": "#E2C489",
-             "backdrop": "Soft stone wall"}
-    next_style = {**first, "name": "Amber Wing", "structure": "suspended wing",
-                  "primary_color": "#7C3F22", "accent_color": "#DFE4EA"}
-    vision = Mock(side_effect=[first, {**next_style, "structure": "Offset Bridge!"},
-                               {**next_style, "primary_color": "#17273B", "accent_color": "#E3C58A"}, next_style])
-    monkeypatch.setattr(jewelry_styling, "_jewelry_vision", vision)
-    source = Image.new("RGB", (64, 64))
-    db_path = tmp_path / "stand-history.sqlite3"
-
-    assert jewelry_styling.choose_jewelry_stand(source, {"category": "necklace"}, db_path) == first
-    assert jewelry_styling.choose_jewelry_stand(source, {"category": "earrings"}, db_path) == next_style
-    assert vision.call_count == 4
-    assert "Ink Bridge" in vision.call_args.args[1]
-
-
-def test_all_reserved_mount_marks_are_removed_from_the_stand():
-    from app.core.pipeline.jewelry_styling import earring_stand_guide, remove_earring_mount_marks
-
-    scene, positions = earring_stand_guide([(30, 27), (68, 35)])
-    ImageDraw.Draw(scene).ellipse((248, 390, 260, 402), fill="#ff00bb")
-    clean, anchors = remove_earring_mount_marks(scene, positions)
-
-    assert anchors == [(154, 138), (348, 179)]
-    assert "#ff00bb" not in [f"#{r:02x}{g:02x}{b:02x}" for _, (r, g, b) in clean.getcolors(512 * 512)]

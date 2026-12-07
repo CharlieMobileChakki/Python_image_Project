@@ -132,8 +132,7 @@ def test_studio_routes_extract_the_requested_products_from_the_same_worn_photo(m
             {"category": "necklace", "recognized_label": "Bridal necklace", "item_count": 1,
              "visible_piece_types": ["necklace"], "box_2d": None, "source_position": "around the neck"},
             {"category": "earrings", "recognized_label": "Bridal earring pair", "item_count": 2,
-             "visible_piece_types": ["earrings"], "box_2d": None, "source_position": "at both ears",
-             "earring_boxes": [[160, 100, 450, 350], [160, 550, 450, 800]]},
+             "visible_piece_types": ["earrings"], "box_2d": None, "source_position": "at both ears"},
             {"category": "ring", "recognized_label": "Floral ring", "item_count": 1,
              "box_2d": [600, 300, 850, 500], "source_position": "image-left hand"},
             {"category": "blouse", "recognized_label": "Embroidered blouse", "item_count": 1},
@@ -170,14 +169,6 @@ def test_studio_routes_extract_the_requested_products_from_the_same_worn_photo(m
 
     generated = (Image.new("RGB", (2048, 2048), "white"), {"model": "mock"})
     monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
-    monkeypatch.setattr(studio_pipeline, "choose_jewelry_stand", lambda *_: {
-        "name": "Display", "construction": "Faceted plinth", "materials": "Matte ceramic",
-        "primary_color": "#334059", "accent_color": "#dec69b", "backdrop": "Studio lighting",
-        "mount_points": [(33, 32), (67, 32)],
-    })
-    monkeypatch.setattr(studio_pipeline, "extract_source_earrings", lambda *_: [generated[0]] * 2)
-    monkeypatch.setattr(studio_pipeline, "compose_source_earrings", lambda *_: generated[0])
-    monkeypatch.setattr(studio_pipeline, "remove_earring_mount_marks", lambda *_: (generated[0], [(512, 512), (1536, 512)]))
     monkeypatch.setattr(studio_pipeline, "classify_image_processing_route", lambda *args, **kwargs: RouteClassification(
         route=ProcessingRoute.ROUTE_A_ISOLATED_CATALOGUE, confidence=1, reason="simulated routing miss",
     ))
