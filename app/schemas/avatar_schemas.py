@@ -26,7 +26,7 @@ class AvatarGenerationResponse(BaseModel):
     avatar_url: str = Field(..., description="Direct URL to the generated avatar PNG")
     output_png_url: str | None = Field(default=None, description="Alias for avatar_url")
     avatar_base64: str | None = Field(default=None, description="Base64 data URI if requested")
-    style: str = Field(default="vector_art", description="Artistic style used (vector_art, digital_illustration, etc.)")
+    style: str = Field(default="realistic", description="Photo-preserving avatar style")
     halo_color: str = Field(default="soft_blue", description="Pastel circular backdrop halo color")
     doodle_accent: str = Field(default="none", description="Doodle accent (none, heart, sparks, stars)")
     identity_features: AvatarIdentityFeatures | None = Field(default=None, description="Extracted visual and outfit identity features")

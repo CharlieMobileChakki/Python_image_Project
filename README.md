@@ -1,6 +1,6 @@
 # Arangtik Garment AI — Direct 2048×2048 Studio Generator
 
-FastAPI and web UI that use **ChatGPT Vision** for photo analysis and **Seedream 5.0 Flash via Flux1.ai** for clothes, jewelry, try-on, and avatars.
+FastAPI and web UI that use **ChatGPT Vision** for photo analysis and **Seedream 5.0 Flash via Flux1.ai** for clothes, jewelry and try-on. Avatar Studio crops and composites the original portrait onto a studio backdrop.
 
 ## Stack
 

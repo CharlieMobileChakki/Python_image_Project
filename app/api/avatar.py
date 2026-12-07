@@ -37,26 +37,25 @@ avatar_router = APIRouter(tags=["Avatar Studio"])
     response_model_exclude_none=True,
     summary="Generate Avatar Profile Picture",
     description=(
-        "Transform an uploaded user photo into a realistic or illustrated avatar "
-        "profile picture framed by a pastel circular halo badge with minimalist hand-drawn doodle accents. "
-        "Preserves exact facial identity, hair texture/volume, eyeglasses, facial hair, and upper outfit."
+        "Compose a profile picture from the original photograph with a pastel halo and optional backdrop accents. "
+        "Every supported style value preserves the source face."
     ),
 )
 async def generate_avatar_endpoint(
     request: Request,
     file: UploadFile = File(..., description="User photo (portrait, selfie, or full photo)"),
-    style: str = Form("realistic", description="Style: 'realistic', 'vector_art', 'digital_illustration', 'anime_portrait'"),
+    style: str = Form("realistic", description="Photo avatar style. Legacy style values also resolve to realistic."),
     halo_color: str = Form("auto", description="Pastel halo badge color: 'auto', 'soft_blue', 'periwinkle', 'lavender', 'blush_pink', 'mint_green', 'warm_amber'"),
     doodle_accent: str = Form("none", description="Doodle accent: 'none', 'auto', 'heart', 'sparks', 'stars'"),
     quality: str = Form("standard", description="Quality: 'standard' (1536x1536) or 'high' (2048x2048)"),
     response_format: str = Form("json", description="'json' (default for API / UI) or 'image_direct' for binary PNG stream"),
     include_base64: bool = Form(False, description="Include Base64 data URI in JSON"),
-    custom_prompt: str | None = Form(None, description="Optional background direction for illustrated styles"),
+    custom_prompt: str | None = Form(None, description="Legacy field retained for compatibility"),
 ) -> Any:
-    """Generate a photographic or illustrated profile portrait from a user photo."""
+    """Compose a photographic avatar on either supported route."""
     try:
-        style = "realistic" if request.url.path.endswith("/photo") else normalize_avatar_style(style)
-        image_bytes = await validate_and_read_image(file, expected="portrait")
+        style = normalize_avatar_style(style)
+        image_bytes = await validate_and_read_image(file, expected="photo_portrait")
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     finally:

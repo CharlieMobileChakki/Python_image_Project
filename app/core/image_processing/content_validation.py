@@ -75,6 +75,13 @@ def validate_image_subject(
             "one independently wearable garment is visible. Count a coat, visible inner shirt, trousers and any "
             "visible tie separately even on a plain white background or a mannequin."
         )
+    elif expected == "photo_portrait":
+        instruction += (
+            ' Avatar Studio requires a photograph. Return "face_medium" as "photographic", "illustrated", or '
+            '"uncertain". Judge the visible face itself. Real skin texture with mild photo filters, soft focus, '
+            "makeup or studio lighting can be photographic. Drawn contours, painted skin and cartoon or CGI "
+            "features are illustrated. Ignore decorations and artwork outside the face."
+        )
     if prompt_instruction:
         instruction += (
             "\nIf the upload is eligible jewelry, include the requested jewelry_item within the same JSON "
@@ -113,9 +120,14 @@ def validate_image_subject(
                 raise ValueError("Invalid recognition confidence")
             if not isinstance(result.get("product_evidence"), str):
                 raise ValueError("Missing product evidence")
+            if expected == "photo_portrait" and result.get("face_medium") not in ("photographic", "illustrated", "uncertain"):
+                raise ValueError("Missing face medium")
     except Exception as exc:
         raise HTTPException(503, "Image recognition could not be completed. Please retry; no image was generated.") from exc
-    if expected == "portrait":
+    if expected == "photo_portrait":
+        accepted = result["face_visible"] and result["face_medium"] == "photographic"
+        message = "Please upload the original portrait photograph or selfie. Avatar Studio requires a visible photographic face."
+    elif expected == "portrait":
         accepted = result["face_visible"]
         message = "No clear face detected. Please upload a clear portrait or selfie."
     elif expected in {"garment", "cloth"}:

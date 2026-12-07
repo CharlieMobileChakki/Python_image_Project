@@ -579,7 +579,7 @@
           <div class="banner-icon">🎨</div>
           <div class="banner-details">
             <h3>AI Avatar Studio</h3>
-            <p>Upload a portrait or selfie and choose a realistic photo or illustrated style with a pastel halo.</p>
+            <p>Upload an original portrait or selfie. Your face and expression are preserved against a pastel halo.</p>
           </div>
         </div>
         <div class="banner-tags">
@@ -589,17 +589,6 @@
 
       <div class="control-bar">
         <div class="control-group">
-          <div class="setting-item">
-            <label for="avatarStyleSelect">Portrait Style:</label>
-            <select id="avatarStyleSelect" class="studio-select" style="min-width: 170px;"
-              onchange="document.getElementById('avatarCustomPrompt').disabled = this.value === 'realistic'">
-              <option value="realistic" selected>Realistic Studio Portrait</option>
-              <option value="vector_art">✨ Illustrated Portrait</option>
-              <option value="digital_illustration">🖌️ Digital Painting</option>
-              <option value="anime_portrait">🌟 Anime / Webtoon Hero</option>
-            </select>
-          </div>
-
           <div class="setting-item">
             <label for="avatarHaloSelect">Pastel Halo:</label>
             <select id="avatarHaloSelect" class="studio-select" style="min-width: 145px;">
@@ -625,10 +614,6 @@
             </select>
           </div>
 
-          <div class="setting-item">
-            <label for="avatarCustomPrompt">Styling Note:</label>
-            <input id="avatarCustomPrompt" type="text" class="tryon-text-input" placeholder="Background note for illustrated styles" disabled />
-          </div>
         </div>
 
         <div class="control-group">
@@ -682,7 +667,7 @@
             <div id="avatarPlaceholder" style="text-align: center; color: var(--text-muted);">
               <div style="font-size: 38px; margin-bottom: 8px; opacity: 0.45;">🎨</div>
               <p style="font-size: 13px; font-weight: 500;">Upload a user photo and click "Generate Avatar".</p>
-              <p style="font-size: 11px; color: var(--text-dim); margin-top: 4px;">Generate a realistic or illustrated portrait with a pastel halo.</p>
+              <p style="font-size: 11px; color: var(--text-dim); margin-top: 4px;">Create a studio avatar from your original photo.</p>
             </div>
 
             <div id="avatarResultContainer" style="display: none; width: 100%; flex-direction: column; align-items: center;">
@@ -2216,23 +2201,18 @@
 
       const fd = new FormData();
       fd.append('file', avatarState.file);
-      const selectedStyle = document.getElementById('avatarStyleSelect').value;
-      fd.append('style', selectedStyle);
       fd.append('quality', 'high');
       fd.append('halo_color', document.getElementById('avatarHaloSelect').value);
       fd.append('doodle_accent', document.getElementById('avatarDoodleSelect').value);
-      const customPrompt = document.getElementById('avatarCustomPrompt').value.trim();
-      if (selectedStyle !== 'realistic' && customPrompt) fd.append('custom_prompt', customPrompt);
 
       try {
-        const endpoint = selectedStyle === 'realistic' ? '/api/generate-avatar/photo' : '/api/generate-avatar';
-        const res = await fetch(endpoint, {
+        const res = await fetch('/api/generate-avatar/photo', {
           method: 'POST',
           body: fd,
         });
 
         if (!res.ok) {
-          if (selectedStyle === 'realistic' && res.status === 404) {
+          if (res.status === 404) {
             throw new Error('The photo-preserving avatar update is not active on this server yet.');
           }
           const errData = await res.json().catch(() => ({}));
@@ -2240,6 +2220,9 @@
         }
 
         const data = await res.json();
+        if (data.diagnostics?.source_photo_preserved !== true) {
+          throw new Error('The server did not return a photo-preserving avatar.');
+        }
         avatarState.result = data;
 
         // Render result image
@@ -2253,11 +2236,9 @@
         const telemetryRow = document.getElementById('avatarTelemetryRow');
         telemetryRow.innerHTML = `
           <span class="telemetry-item">Resolution: <strong>${data.resolution || ''}</strong></span>
-          <span class="telemetry-item">Style: <strong>${data.style || 'realistic'}</strong></span>
           <span class="telemetry-item">Halo: <strong>${data.halo_color || 'soft_blue'}</strong></span>
           <span class="telemetry-item">Doodle: <strong>${data.doodle_accent || 'none'}</strong></span>
           <span class="telemetry-item">Time: <strong>${data.processing_time_sec || ((performance.now() - tStart) / 1000).toFixed(1)}s</strong></span>
-          <span class="telemetry-item">Engine: <strong>${data.gpu_name || data.engine || 'Seedream 5.0 Flash'}</strong></span>
         `;
 
         // Render Identity Breakdown Card
