@@ -1,6 +1,8 @@
 """Generate realistic Seedream avatars and check their likeness before saving."""
 from __future__ import annotations
 
+import base64
+from io import BytesIO
 import logging
 import time
 from typing import Any
@@ -16,7 +18,7 @@ from app.core.avatar.avatar_stylist import (
     review_seedream_avatar,
 )
 from app.core.avatar.photo_avatar import compose_photo_avatar
-from app.core.image_processing import image_to_base64_data_uri, load_image_bytes
+from app.core.image_processing import load_image_bytes
 from app.core.pipeline.pipeline_config import OUTPUT_DIR
 from app.schemas.avatar_schemas import AvatarIdentityFeatures
 
@@ -87,7 +89,23 @@ def process_avatar_pipeline(
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     out_filename = f"{job_id}_avatar.png"
     out_path = OUTPUT_DIR / out_filename
-    generated_img.save(out_path, format="PNG", optimize=True)
+    generated_img.save(out_path, format="PNG")
+
+    preview_url = None
+    try:
+        preview = generated_img.copy()
+        preview.thumbnail((800, 800))
+        preview_filename = f"{job_id}_avatar_preview.webp"
+        with BytesIO() as buffer:
+            preview.save(buffer, format="WEBP", quality=86, method=3)
+            (OUTPUT_DIR / preview_filename).write_bytes(buffer.getbuffer())
+        preview_url = f"/outputs/{preview_filename}"
+    except (OSError, ValueError) as exc:
+        logger.warning("Avatar preview unavailable | job_id=%s error=%s", job_id, type(exc).__name__)
+
+    base64_uri = None
+    if include_base64:
+        base64_uri = "data:image/png;base64," + base64.b64encode(out_path.read_bytes()).decode("ascii")
 
     elapsed_sec = round(time.perf_counter() - t_start, 2)
     elapsed_ms = round(elapsed_sec * 1000.0, 1)
@@ -98,8 +116,6 @@ def process_avatar_pipeline(
         out_filename,
         elapsed_sec,
     )
-
-    base64_uri = image_to_base64_data_uri(generated_img) if include_base64 else None
 
     identity_obj = AvatarIdentityFeatures(
         gender=avatar_info.get("gender", "unspecified"),
@@ -119,6 +135,7 @@ def process_avatar_pipeline(
         "job_id": job_id,
         "avatar_url": f"/outputs/{out_filename}",
         "output_png_url": f"/outputs/{out_filename}",
+        "avatar_preview_url": preview_url,
         "avatar_base64": base64_uri,
         "style": style,
         "halo_color": halo["name"],

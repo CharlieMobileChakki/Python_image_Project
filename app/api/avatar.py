@@ -132,5 +132,8 @@ async def generate_avatar_endpoint(
 
     result["avatar_url"] = full_url
     result["output_png_url"] = full_url
+    preview_url = result.get("avatar_preview_url")
+    if preview_url and preview_url.startswith("/"):
+        result["avatar_preview_url"] = f"{base_url}{preview_url}"
 
     return result

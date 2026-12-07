@@ -1,6 +1,7 @@
 """Unit tests for AI Stylized Avatar Profile Picture Generator ("Avatar Studio")."""
 from __future__ import annotations
 
+import base64
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -155,7 +156,7 @@ class TestAvatarStudio(unittest.TestCase):
         ):
             for endpoint, data in (
                 ("/api/generate-avatar", {}),
-                ("/api/generate-avatar/photo", {"style": "vector_art", "doodle_accent": "crown"}),
+                ("/api/generate-avatar/photo", {"style": "vector_art", "doodle_accent": "crown", "include_base64": "true"}),
             ):
                 response = client.post(endpoint, data=data, files={"file": ("photo.jpg", source, "image/jpeg")})
                 self.assertEqual(response.status_code, 200, response.text)
@@ -167,8 +168,18 @@ class TestAvatarStudio(unittest.TestCase):
                 self.assertEqual(result["diagnostics"]["seedream_job_id"], "gen_portrait")
                 self.assertIn("real camera photograph", result["prompt_used"])
                 self.assertIn("Do not paint, trace, cartoonize", result["prompt_used"])
-                with Image.open(Path(temp_path) / Path(result["avatar_url"]).name) as saved:
+                output_path = Path(temp_path) / Path(result["avatar_url"]).name
+                with Image.open(output_path) as saved:
+                    self.assertEqual(saved.format, "PNG")
+                    self.assertEqual(saved.size, candidate.size)
                     self.assertEqual(saved.getpixel((0, 0)), candidate.getpixel((0, 0)))
+                preview_url = result["avatar_preview_url"]
+                self.assertEqual(preview_url.rsplit("/", 1)[0], result["avatar_url"].rsplit("/", 1)[0])
+                with Image.open(Path(temp_path) / Path(preview_url).name) as preview:
+                    self.assertEqual(preview.format, "WEBP")
+                    self.assertEqual(preview.size, (800, 800))
+                if data.get("include_base64"):
+                    self.assertEqual(base64.b64decode(result["avatar_base64"].partition(",")[2]), output_path.read_bytes())
                 self.assertEqual(validate.call_args.kwargs["expected"], "photo_portrait")
             self.assertEqual(generate.call_count, 2)
             self.assertEqual(review.call_count, 2)
@@ -240,6 +251,8 @@ class TestAvatarStudio(unittest.TestCase):
         self.assertIn("generateStylizedAvatar()", index_html)
         self.assertIn("fetch('/api/generate-avatar/photo'", index_html)
         self.assertIn("avatarReviewStatus", index_html)
+        self.assertIn("const previewUrl = data.avatar_preview_url || imgUrl", index_html)
+        self.assertIn("document.getElementById('avatarFullSizeLink').href = imgUrl", index_html)
         self.assertIn("switchAvatarOutputView", index_html)
 
 

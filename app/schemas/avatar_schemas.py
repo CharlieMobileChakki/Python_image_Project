@@ -25,6 +25,7 @@ class AvatarGenerationResponse(BaseModel):
     job_id: str = Field(..., description="Unique job identifier")
     avatar_url: str = Field(..., description="Direct URL to the generated avatar PNG")
     output_png_url: str | None = Field(default=None, description="Alias for avatar_url")
+    avatar_preview_url: str | None = Field(default=None, description="Small WebP URL for displaying the avatar")
     avatar_base64: str | None = Field(default=None, description="Base64 data URI if requested")
     style: str = Field(default="realistic", description="Photo-preserving avatar style")
     halo_color: str = Field(default="soft_blue", description="Pastel circular backdrop halo color")

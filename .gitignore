@@ -10,6 +10,7 @@ models/
 test_output/
 benchmark_output/
 outputs/*.png
+outputs/*_avatar_preview.webp
 scripts/archive/
 scratch/
 .u2net/

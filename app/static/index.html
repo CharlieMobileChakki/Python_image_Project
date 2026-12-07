@@ -2229,10 +2229,17 @@
 
         // Render result image
         const imgUrl = data.avatar_url || data.output_png_url;
-        document.getElementById('avatarActiveImg').src = imgUrl;
+        const previewUrl = data.avatar_preview_url || imgUrl;
+        for (const id of ['avatarActiveImg', 'avatarCompareAfter']) {
+          const preview = document.getElementById(id);
+          preview.onerror = previewUrl === imgUrl ? null : () => {
+            preview.onerror = null;
+            preview.src = imgUrl;
+          };
+          preview.src = previewUrl;
+        }
         document.getElementById('avatarFullSizeLink').href = imgUrl;
         document.getElementById('avatarCompareBefore').src = avatarState.previewUrl;
-        document.getElementById('avatarCompareAfter').src = imgUrl;
 
         // Render Telemetry
         const telemetryRow = document.getElementById('avatarTelemetryRow');
