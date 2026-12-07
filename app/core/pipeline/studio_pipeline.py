@@ -779,13 +779,30 @@ def execute_studio_generation(
     }
 
 
-def _crop_jewelry_reference(image: Image.Image, box: Any, *, min_size: int = 16) -> Image.Image:
+def _crop_jewelry_reference(
+    image: Image.Image,
+    box: Any,
+    *,
+    min_size: int = 16,
+    tight: bool = False,
+    other_boxes: list[Any] | None = None,
+) -> Image.Image:
     bounds = reference_box_pixels(image, box, min_size=min_size)
     if not bounds:
         return image
     left, top, right, bottom = bounds
-    pad_x = round((right - left) * 0.12)
-    pad_y = round((bottom - top) * 0.12)
+    if other_boxes:
+        for other_box in other_boxes:
+            other = reference_box_pixels(image, other_box, min_size=min_size)
+            if not other:
+                continue
+            _, o_top, _, o_bottom = other
+            # If this crop swallowed a lower product (e.g. necklace below earrings), trim above it.
+            if top < o_top and bottom > o_top + (o_bottom - o_top) * 0.35:
+                bottom = max(top + min_size, o_top)
+    pad_frac = 0.04 if tight else 0.12
+    pad_x = round((right - left) * pad_frac)
+    pad_y = round((bottom - top) * pad_frac)
     return image.crop((
         max(0, left - pad_x), max(0, top - pad_y),
         min(image.width, right + pad_x), min(image.height, bottom + pad_y),
@@ -838,15 +855,13 @@ def execute_jewelry_studio_pipeline(
         ]
         references = [conditioned[hero_index], *conditioned[:hero_index], *conditioned[hero_index + 1:]]
     if preserve_source_angle or isolate_product:
-        references = _crop_jewelry_reference(image_rgb, jewelry_plan.get("box_2d"), min_size=1 if isolate_product else 16)
-        if min(image_rgb.size) >= 400 and max(references.size) < 1024:
-            scale = 1024.0 / float(max(references.size))
-            references = enhance_jewelry_micro_relief(
-                references.resize(
-                    (max(1, round(references.width * scale)), max(1, round(references.height * scale))),
-                    Image.Resampling.LANCZOS,
-                )
-            )
+        references = _crop_jewelry_reference(
+            image_rgb,
+            jewelry_plan.get("box_2d"),
+            min_size=1 if isolate_product else 16,
+            tight=bool(isolate_product),
+            other_boxes=jewelry_plan.get("other_product_boxes"),
+        )
     if preserve_source_angle:
         negative_prompt = (
             "hand, palm, fingers, thumb, fingernails, skin, person, duplicate jewelry, collage, "
@@ -865,8 +880,7 @@ def execute_jewelry_studio_pipeline(
     if stand == "earring_holder":
         stand_exclusions = (
             "flat-lay earrings, earrings resting on a tabletop, display card, backing plaque, loose foam block, "
-            "invisible or cropped post, cropped base, leaning bar, earrings touching the base, bare wire hooks, "
-            "simplified drop count, missing side drops, altered cluster layout, pearl fringe, extra motifs"
+            "invisible or cropped post, cropped base, leaning bar, earrings touching the base, bare wire hooks"
         )
         negative_prompt = f"{negative_prompt}, {stand_exclusions}" if negative_prompt else stand_exclusions
     generated, gpu_meta = generate_jewelry_via_flux1(

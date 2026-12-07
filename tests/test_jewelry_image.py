@@ -650,3 +650,15 @@ def test_jewelry_rejects_non_native_provider_image(monkeypatch, tmp_path):
             source, "test-job", jewelry_plan={"category": "ring", "prompt": "Stage the ring."}
         )
     assert not list(tmp_path.iterdir())
+
+
+def test_jewelry_crop_trims_above_overlapping_lower_product():
+    source = Image.new("RGB", (1000, 1000), "white")
+    crop = studio_pipeline._crop_jewelry_reference(
+        source,
+        [100, 350, 650, 650],
+        tight=True,
+        other_boxes=[[300, 200, 750, 800]],
+    )
+    assert crop.height < 350
+    assert crop.width < 360

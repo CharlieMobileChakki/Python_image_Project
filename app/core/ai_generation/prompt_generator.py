@@ -2791,15 +2791,13 @@ JEWELRY_STAND_INSTRUCTIONS = {
         "facing the camera. Leave all unused areas of the bust bare."
     ),
     "earrings": (
-        "Remount the earrings on one freestanding luxury velvet T-bar earring display stand (matte black velvet or warm "
-        "ivory velvet with a subtle brushed gold rim on the base, choosing whichever gives cleaner contrast with the jewelry). "
-        "Show the full classic T-bar silhouette: a level velvet-wrapped horizontal top bar, one centered upright velvet post, "
-        "and a weighted round or rectangular velvet base with gold trim resting cleanly on the bright studio surface. "
-        "Attach each earring neatly at its top stud or post to the front of the horizontal bar, placed symmetrically at equal "
-        "height on either side of the center post (or centered if only one earring is visible), keeping clear space between them. "
-        "Let every drop and tier hang naturally and fully clear the base. Frame the complete earrings and stand with a small margin. "
-        "Replicate each earring's exact stone count, cluster arrangement (including side-by-side chandelier drops and tiered rows), "
-        "proportions, metalwork and colors directly from the reference without simplifying, removing, or adding stones."
+        "Display the earrings from the reference on one freestanding luxury velvet T-bar earring display stand "
+        "(matte black velvet or warm ivory velvet with a subtle brushed gold rim on the base). "
+        "Show the full classic T-bar silhouette: a level velvet horizontal top bar, one centered upright velvet post, "
+        "and a weighted velvet base with gold trim on a clean bright studio surface. "
+        "Attach each earring neatly at its top post to the front of the horizontal bar, placed evenly on either side of the center post "
+        "(or centered if only one earring is shown), keeping clear space between them and hanging naturally clear of the base. "
+        "Keep the exact earring design, stones, links, drops, and proportions from the reference photo unchanged."
     ),
     "ring": (
         "Make the ring the main subject of a tight macro photograph. Stand it upright on a low matte ivory pedestal, "
@@ -2907,13 +2905,12 @@ Keep a coordinated stack of bangles together. List independently worn necklaces 
 separately. Every visible piece belongs to just one product. Use a positive integer item_count when the pieces
 can be counted and null when the exact count is obscured. Do not add unseen pieces. Describe only verified
 features of each target in visible_design_details: visible stone shapes, number and arrangement, alternating
-links, pendant and drop layout, settings, cutouts, asymmetry, and surface decoration as applicable. Inspect each product
-independently inside its own bounds—never copy a necklace's link or motif onto matching earrings if the earrings have a
-different drop cluster or row layout (count exact side-by-side chandelier drops vs vertical drops). Omit exact
+links, pendant and drop layout, settings, cutouts, asymmetry, and surface decoration as applicable. Keep each product's
+description strictly factual and isolated to that item alone without copying motifs from another piece. Omit exact
 counts for details that cannot be counted. Follow the source's order from left to right or top to bottom.
 Describe rings and rigid bangles in ring_construction or bangle_construction when useful.
-Give tight [ymin, xmin, ymax, xmax] bounds in
-0–1000 coordinates for each product, or null if it cannot be boxed reliably. Always give an observed source_position
+Give tight non-overlapping [ymin, xmin, ymax, xmax] bounds in
+0–1000 coordinates for each product (for earrings above a necklace, box only the earrings and exclude the necklace and cords). Always give an observed source_position
 to distinguish nearby products. Category hints are secondary to the photo.
 """.strip()
 
@@ -3103,8 +3100,7 @@ def _build_final_jewelry_prompt(jewelry_data: dict[str, Any], custom_prompt: str
     if "bangle" in kinds and (construction := jewelry_data.get("bangle_construction")):
         sections.append(f"Observed bangle construction to preserve exactly: {construction}")
     sections.append(
-        "Preserve the exact silhouette, visible patterns, cluster rows, drop count, stone count, metal tone, settings and material placement. "
-        "Never simplify a multi-drop chandelier or side-by-side cluster into fewer drops or a single vertical chain, and never borrow motifs from another piece. "
+        "Preserve the exact silhouette, visible patterns, count, metal tone, settings and material placement. "
         "Keep visible engravings and stone rows confined to their exact areas. Do not turn a solid band into "
         "a split band or add cutouts, missing patterns, stone rows or metalwork. Leave obscured sections "
         "out of view. Keep open negative space clear with the "
@@ -3388,9 +3384,15 @@ def analyze_jewelry_and_build_prompts(
                 count = product.get("item_count")
                 if count is not None and (type(count) is not int or count < 1):
                     raise ValueError(grouping_error)
+                other_boxes = [
+                    other.get("box_2d")
+                    for other in products
+                    if other is not product and other.get("box_2d")
+                ]
                 product_plans.append(_finalize_jewelry_plan({
                     **product,
                     "isolate_product": len(products) > 1,
+                    "other_product_boxes": other_boxes,
                     "review_source_design": True,
                     "preserve_source_angle": preserve_source_angle,
                     "source_angle": str(product.get("source_angle") or "").strip()[:240] if preserve_source_angle else None,
