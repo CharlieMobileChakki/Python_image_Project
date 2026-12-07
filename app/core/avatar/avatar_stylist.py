@@ -257,6 +257,44 @@ def resolve_halo_and_doodle(
     return halo_entry, doodle_desc
 
 
+def check_realistic_avatar(source: Image.Image, generated: Image.Image) -> str | None:
+    """Return the reason a realistic render needs correction, or None when it passes."""
+    from app.core.ai_generation.tryon_stylist import _call_openai_json, _vision_message_for_image
+
+    api_key = os.getenv("OPENAI_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError("Avatar Studio could not verify the realistic portrait. Please retry.")
+
+    try:
+        result = _call_openai_json(
+            "Check a photo edit using the two images in order. The first is the source photo and the second is "
+            "the avatar to review. A decorative halo or drawn accent behind the subject is allowed. Judge the "
+            "output face and hair themselves: normal soft studio lighting and ordinary photo texture are photographic; "
+            "drawn contour lines, brushwork, painted skin or CGI facial rendering are illustrated. "
+            "Compare visible facial features and expression against the source, especially eyelid shape, mouth posture, "
+            "smile and tooth visibility. Allow subtle pose, crop and lighting changes. Ignore the backdrop in this comparison. "
+            'Return JSON with "face_rendering" equal to "photographic", "illustrated" or "uncertain", and '
+            '"face_and_expression_preserved" as a boolean. Set it true only when the visible facial features and '
+            "expression are consistent with the source.",
+            _vision_message_for_image("Source photograph:", source, max_edge=1024)
+            + _vision_message_for_image("Generated portrait:", generated, max_edge=1024),
+            api_key,
+            os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini").strip(),
+            os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/"),
+            max_tokens=100,
+        )
+        rendering = result.get("face_rendering")
+        preserved = result.get("face_and_expression_preserved")
+        if rendering not in ("photographic", "illustrated", "uncertain") or not isinstance(preserved, bool):
+            raise ValueError("Invalid portrait review response.")
+    except Exception as exc:
+        raise RuntimeError("Avatar Studio could not verify the realistic portrait. Please retry.") from exc
+
+    if rendering != "photographic":
+        return rendering
+    return None if preserved else "face_or_expression_changed"
+
+
 def build_avatar_stylized_prompt(
     avatar_info: dict[str, Any],
     style: str = "realistic",
@@ -316,6 +354,7 @@ def build_avatar_stylized_prompt(
         background_direction = f" Optional background preference: {background_note}." if background_note else ""
         prompt = (
             "Photorealistic studio profile photograph. Use <image1> as the authority for the person's face and expression. "
+            "Edit the existing photograph and retain its live-action face and hair texture. "
             "Preserve facial proportions and natural asymmetry, original eye size and shape, gaze, smile intensity, "
             "lip position and tooth visibility exactly as photographed. Keep their skin texture, tone and visible marks, "
             "hair strands, facial hair, makeup, jewelry and clothing. "

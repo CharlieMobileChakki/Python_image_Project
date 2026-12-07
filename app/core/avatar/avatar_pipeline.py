@@ -20,6 +20,7 @@ from app.core.avatar.avatar_cropper import crop_bust_up_portrait
 from app.core.avatar.avatar_stylist import (
     analyze_avatar_identity,
     build_avatar_stylized_prompt,
+    check_realistic_avatar,
     normalize_avatar_style,
 )
 from app.core.ai_generation.flux1_client import FLUX1_MODEL_LABEL, generate_image_via_flux1
@@ -83,16 +84,33 @@ def process_avatar_pipeline(
 
     size = 2048 if quality.strip().lower() in ("high", "ultra") else 1536
 
-    try:
-        generated_img, diagnostics = generate_image_via_flux1(
-            reference_image=cropped_ref,
-            prompt=prompt,
-            width=size,
-            height=size,
+    for attempt in (1, 2):
+        try:
+            generated_img, diagnostics = generate_image_via_flux1(
+                reference_image=cropped_ref,
+                prompt=prompt,
+                width=size,
+                height=size,
+            )
+        except Exception as exc:
+            logger.error("Avatar synthesis failed | job_id=%s error=%s", job_id, exc)
+            raise RuntimeError(f"Avatar synthesis failed: {exc}") from exc
+
+        if style != "realistic":
+            break
+        rejection_reason = check_realistic_avatar(cropped_ref, generated_img)
+        if rejection_reason is None:
+            diagnostics = {**diagnostics, "portrait_style_verified": True, "generation_attempts": attempt}
+            break
+
+        logger.info("Realistic avatar rejected | job_id=%s attempt=%s reason=%s", job_id, attempt, rejection_reason)
+        if attempt == 2:
+            raise RuntimeError("Avatar Studio could not produce a photographic portrait that preserves the source expression.")
+        prompt += (
+            "\nCorrection for this render: keep the person as the original photographic foreground. Keep the source head "
+            "angle, gaze, eyelids, mouth posture and lighting. Preserve the original skin and hair texture. Make only "
+            "framing and background changes. Put the chosen halo and accent behind the photographed person."
         )
-    except Exception as exc:
-        logger.error("Avatar synthesis failed | job_id=%s error=%s", job_id, exc)
-        raise RuntimeError(f"Avatar synthesis failed: {exc}") from exc
 
     # 6. Save generated PNG to outputs directory
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)

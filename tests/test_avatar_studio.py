@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
@@ -321,6 +323,48 @@ class TestAvatarStudio(unittest.TestCase):
         self.assertIn("/api/generate-avatar", paths)
         post_op = paths["/api/generate-avatar"].get("post", {})
         self.assertEqual(post_op.get("summary"), "Generate Avatar Profile Picture")
+
+    def test_realistic_avatar_retries_only_when_visual_review_rejects_it(self):
+        accepted = {"face_rendering": "photographic", "face_and_expression_preserved": True}
+        illustrated = {"face_rendering": "illustrated", "face_and_expression_preserved": True}
+        changed_expression = {"face_rendering": "photographic", "face_and_expression_preserved": False}
+        source = _image_to_jpeg_bytes(_create_synthetic_test_photo())
+        for reviews, raises in (
+            ([accepted], False),
+            ([illustrated, accepted], False),
+            ([changed_expression, illustrated], True),
+            ([{"face_rendering": "photographic"}], True),
+        ):
+            with self.subTest(reviews=reviews), TemporaryDirectory() as temp_path:
+                output_dir = Path(temp_path)
+                candidates = [Image.new("RGB", (1536, 1536), color) for color in ("red", "blue")]
+                with (
+                    patch.dict("os.environ", {"OPENAI_API_KEY": "test-key"}),
+                    patch("app.core.avatar.avatar_pipeline.OUTPUT_DIR", output_dir),
+                    patch("app.core.avatar.avatar_pipeline.analyze_avatar_identity", return_value={}),
+                    patch("app.core.avatar.avatar_pipeline.generate_image_via_flux1",
+                          side_effect=[(candidate, {}) for candidate in candidates]) as generate,
+                    patch("app.core.ai_generation.tryon_stylist._call_openai_json", side_effect=reviews) as review,
+                ):
+                    if raises:
+                        with self.assertRaises(RuntimeError):
+                            process_avatar_pipeline(source, style="realistic", job_id="review")
+                        self.assertEqual(list(output_dir.iterdir()), [])
+                    else:
+                        result = process_avatar_pipeline(source, style="realistic", job_id="review")
+                        self.assertTrue(result["diagnostics"]["portrait_style_verified"])
+                        self.assertEqual(result["diagnostics"]["generation_attempts"], len(reviews))
+                        with Image.open(output_dir / "review_avatar.png") as saved:
+                            self.assertEqual(saved.getpixel((0, 0)), candidates[len(reviews) - 1].getpixel((0, 0)))
+
+                self.assertEqual(generate.call_count, len(reviews))
+                self.assertEqual(review.call_count, len(reviews))
+                self.assertEqual([part["type"] for part in review.call_args.args[1]],
+                                 ["text", "image_url", "text", "image_url"])
+                if len(reviews) == 2:
+                    first, correction = [call.kwargs for call in generate.call_args_list]
+                    self.assertIs(correction["reference_image"], first["reference_image"])
+                    self.assertIn("Correction for this render", correction["prompt"])
 
     def test_frontend_ui_avatar_studio_tab_integration(self):
         """Verify Avatar Studio workspace, controls, and script are integrated into Web UI."""
