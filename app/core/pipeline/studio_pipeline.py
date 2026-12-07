@@ -365,7 +365,6 @@ def _process_single_planned_garment(
     cat_label = plan["recognized_label"]
     g_id = f"garment_{idx + 1:03d}"
     is_jewelry = is_jewelry_domain(cat_key)
-    studio_prompt = plan["prompt"] if is_jewelry else build_seedream_cloth_prompt(plan)
     expected_cnt = item_count_override or plan.get("item_count", 1)
     is_complete_outfit = bool(plan.get("outfit_component_count"))
 
@@ -382,6 +381,11 @@ def _process_single_planned_garment(
         )
     else:
         item_ref_image = prepare_cloth_reference(image_rgb, plan, total_planned)
+
+    if is_jewelry:
+        reference_image, studio_prompt = item_ref_image, plan["prompt"]
+    else:
+        reference_image, studio_prompt = build_seedream_cloth_inputs(image_rgb, plan, item_ref_image)
 
     logger.info(
         "[TRACE SEEDREAM INPUT] Item %d: category=%s, label=%s, box_2d=%s, crop_size=%s, prompt_len=%d, collar=%s, closure=%s, fit=%s, wash=%s, details=%s, asym=%s",
@@ -402,7 +406,6 @@ def _process_single_planned_garment(
     negative_prompt_val = plan.get("negative_constraints")
 
     t_gpu_start = time.perf_counter()
-    reference_image: Image.Image | list[Image.Image] = item_ref_image
     if is_complete_outfit and reference_box_pixels(image_rgb, plan.get("dupatta_box_2d")):
         drape_reference = _prepare_outfit_reference(
             image_rgb, [plan["dupatta_box_2d"]], plan.get("wearer_exclusion_boxes"),
@@ -553,8 +556,9 @@ def build_seedream_cloth_prompt(plan: dict[str, Any]) -> str:
     accessory_instruction = (
         "Keep the selected tie and remove all other accessories, clothing and jewelry."
         if category == "tie"
-        else "Remove all standalone jewelry and accessories, including those overlapping the fabric. "
-        "Keep sewn embroidery, beadwork, trims and fasteners attached to the garment."
+        else "Remove body-worn jewelry and accessories belonging to other garments. Keep the selected garment's "
+        "sewn embroidery, beadwork, trims and fasteners, and any clearly visible pocket chain, pin or brooch "
+        "mounted to it. Preserve the original placement, scale, attachment points and visible drape."
     )
     lines = [
         "Create one front-facing apparel catalog photograph using the reference clothing as the product.",
@@ -584,6 +588,8 @@ def build_seedream_cloth_prompt(plan: dict[str, Any]) -> str:
         isolation = "Isolate exactly one skirt from its waistband to its hem. Omit the top and any other garments."
     if isolation:
         lines.insert(1, isolation)
+    for trim in (plan.get("mounted_trim") or [])[:3]:
+        lines.append(f"Required visible garment-mounted detail: {trim['description'][:400]}. Retain it on this garment.")
     for field in ("neckline", "collar_style", "sleeve_length", "closure_state", "trouser_fit", "wash_and_finish",
                   "pattern_and_embroidery", "distinctive_details", "asymmetric_features", "dupatta_description"):
         if detail := plan.get(field):
@@ -595,6 +601,35 @@ def build_seedream_cloth_prompt(plan: dict[str, Any]) -> str:
     if isolation:
         lines.append("Show one centered product only, with no extra views, duplicates or fabric from neighboring garments.")
     return "\n".join(lines)
+
+
+def build_seedream_cloth_inputs(
+    source: Image.Image, plan: dict[str, Any], garment_reference: Image.Image,
+) -> tuple[Image.Image | list[Image.Image], str]:
+    """Send the whole garment and close-ups of localized trim on that garment."""
+    prompt = build_seedream_cloth_prompt(plan)
+    garment_bounds = reference_box_pixels(source, plan.get("box_2d"))
+    references = [garment_reference]
+    if garment_bounds:
+        gx1, gy1, gx2, gy2 = garment_bounds
+        for trim in (plan.get("mounted_trim") or [])[:3]:
+            bounds = reference_box_pixels(source, trim.get("box_2d"), min_size=6)
+            if not bounds:
+                continue
+            x1, y1, x2, y2 = bounds
+            if not (gx1 <= x1 < x2 <= gx2 and gy1 <= y1 < y2 <= gy2):
+                continue
+            pad = max(4, round(max(x2 - x1, y2 - y1) * 0.25))
+            references.append(source.crop((
+                max(gx1, x1 - pad), max(gy1, y1 - pad), min(gx2, x2 + pad), min(gy2, y2 + pad),
+            )))
+    if len(references) == 1:
+        return garment_reference, prompt
+    prompt += (
+        "\n<image1> shows the whole garment. The following images are close-ups of original trim on that same garment. "
+        "Use them to keep the mounting points and fine details in their original locations."
+    )
+    return references, prompt
 
 
 def prepare_cloth_canvas(image: Image.Image) -> Image.Image:

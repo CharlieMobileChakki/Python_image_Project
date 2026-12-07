@@ -164,8 +164,9 @@ ETHNIC_KURTA_STUDIO_RULES = (
 COMMON_STUDIO_RULES = UPPER_STUDIO_RULES
 CLOTH_VISION_SCOPE = (
     "Inventory only fabric garments, including when worn with prominent bridal or fashion jewelry. "
-    "Exclude all separate jewelry from item counts, categories, labels, boxes and fabric descriptions. "
-    "Describe beads, metallic thread and other ornaments only when they are physically part of the garment. "
+    "Exclude jewelry worn on the body from the garment inventory. "
+    "Keep visible garment-mounted trim with the garment it is fixed or clipped to, including decorative pocket chains, "
+    "lapel pins and brooches. Record these as garment details, without counting them as separate products. "
     "The jewelry-analysis sections apply only when jewelry extraction is explicitly enabled."
 )
 APPAREL_ONLY_CATEGORIES = {
@@ -2380,6 +2381,16 @@ def analyze_garment_and_build_prompts(
         "Give every item its own tight box_2d and detailed description. Inventory all visible components "
         "before writing descriptions so later layers are not omitted."
     )
+    if not allow_jewelry:
+        user_instruction += (
+            " Inspect each garment's chest pocket, lapel, buttons and placket at high detail. Preserve garment-mounted "
+            "decorations even when removable. A decorative chain pinned to a waistcoat stays with the waistcoat. "
+            "For each visible mounted trim item add an entry to that garment's \"mounted_trim\" array with "
+            '"description" (type, visible color, image-left or image-right position, attachment points, and visible shape) '
+            'and "box_2d" (a tight normalized [ymin, xmin, ymax, xmax] crop covering the trim and attachment points). '
+            "Include trim in the garment box and use an empty array when no mounted trim is visible. "
+            "Treat a necklace worn around the neck as separate body jewelry even when it overlaps the garment."
+        )
     if not allow_jewelry and target_norm in {"all", "tie"}:
         user_instruction += (
             ' For tie verification, return a top-level boolean "tie_visible". Set it true only if you can see a distinct '
@@ -2494,6 +2505,10 @@ def analyze_garment_and_build_prompts(
             trouser_fit = str(item.get("trouser_fit", "")).strip() or None
             wash_and_finish = str(item.get("wash_and_finish", "")).strip() or None
             distinctive_details = item.get("distinctive_details")
+            mounted_trim = [
+                trim for trim in (item.get("mounted_trim") or [])
+                if isinstance(trim, dict) and isinstance(trim.get("description"), str) and trim["description"].strip()
+            ] if isinstance(item.get("mounted_trim"), list) else []
             asymmetric_features = item.get("asymmetric_features")
 
             # Extract structured forensic garment attributes
@@ -2644,6 +2659,7 @@ def analyze_garment_and_build_prompts(
                     "trouser_fit": trouser_fit,
                     "wash_and_finish": wash_and_finish,
                     "distinctive_details": distinctive_details,
+                    "mounted_trim": mounted_trim,
                     "asymmetric_features": asymmetric_features,
                     "gender_category": gender_category,
                     "neckline_shape": neckline_shape,

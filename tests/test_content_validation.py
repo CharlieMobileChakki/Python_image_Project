@@ -160,7 +160,7 @@ def test_studio_routes_extract_the_requested_products_from_the_same_worn_photo(m
     assert "ears and neck" in jewelry_generation.call_args_list[0].kwargs["prompt"]
     assert "Remove the wearer, clothing" in jewelry_generation.call_args_list[0].kwargs["prompt"]
     cloth_generation.assert_called_once()
-    assert "Remove all standalone jewelry" in cloth_generation.call_args.kwargs["prompt"]
+    assert "Remove body-worn jewelry" in cloth_generation.call_args.kwargs["prompt"]
 
 
 def test_cloth_api_rejects_jewelry_upload_and_category(monkeypatch):

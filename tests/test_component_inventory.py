@@ -95,3 +95,45 @@ def test_long_tunic_is_not_assumed_to_be_one_piece_dress():
         {"category": "dupatta", "recognized_label": "Separate drape"},
     ]
     assert _consolidate_single_outfit_with_dupatta(items) == items
+
+
+def test_waistcoat_chain_stays_with_its_garment_in_seedream_request(monkeypatch, tmp_path):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
+    source = Image.new("RGB", (500, 600), "navy")
+    source.paste("gold", (260, 195, 325, 205))
+    chain = "Gold double-loop pocket chain with two mounts on the image-right chest"
+    garments = [
+        {
+            "category": "upper_clothes", "recognized_label": "Navy waistcoat", "garment_description": "Navy waistcoat",
+            "box_2d": [100, 180, 620, 780],
+            "mounted_trim": [{"description": chain, "box_2d": [315, 508, 360, 666]}],
+        },
+        {
+            "category": "upper_clothes", "recognized_label": "Red shirt", "garment_description": "Red shirt",
+            "box_2d": [100, 120, 640, 845],
+            "mounted_trim": [],
+        },
+    ]
+    response = MagicMock()
+    response.json.return_value = {"choices": [{"message": {"content": json.dumps({"garments": garments})}}]}
+    rendered = Image.new("RGB", (2048, 2048), "white")
+    with (
+        patch("app.core.ai_generation.prompt_generator.httpx.Client") as client,
+        patch.object(studio_pipeline, "generate_image_via_flux1", return_value=(rendered, {})) as generate,
+        patch.object(studio_pipeline, "validate_product_output", return_value={"verified": True}),
+    ):
+        client.return_value.__enter__.return_value.post.return_value = response
+        result = studio_pipeline.execute_studio_generation(source, "coat-trim")
+
+    assert result["total_garments"] == generate.call_count == 2
+    requests = [call.kwargs for call in generate.call_args_list]
+    waistcoat = next(request for request in requests if "Product: Navy waistcoat" in request["prompt"])
+    shirt = next(request for request in requests if "Product: Red shirt" in request["prompt"])
+    assert chain in waistcoat["prompt"]
+    assert "Retain it on this garment" in waistcoat["prompt"]
+    assert len(waistcoat["reference_image"]) == 2
+    detail = waistcoat["reference_image"][1]
+    assert detail.getpixel((detail.width // 2, detail.height // 2)) == (255, 215, 0)
+    assert chain not in shirt["prompt"]
+    assert isinstance(shirt["reference_image"], Image.Image)
