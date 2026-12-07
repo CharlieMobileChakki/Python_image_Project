@@ -3024,10 +3024,30 @@ def _jewelry_stand_instructions(kinds: list[str]) -> list[str]:
     return instructions
 
 
-def _build_final_jewelry_prompt(jewelry_data: dict[str, Any], custom_prompt: str | None = None) -> str:
+def _build_final_jewelry_prompt(
+    jewelry_data: dict[str, Any], custom_prompt: str | None = None, *, display_direction: str | None = None,
+) -> str:
     source_angle = jewelry_data.get("preserve_source_angle")
     kinds = _jewelry_stand_kinds(jewelry_data)
-    if source_angle:
+    if display_direction:
+        sections = [
+            "Create one premium product photograph, using only the actual jewelry visible in the source. "
+            "Remove the person, surroundings, and original display. " + display_direction,
+            "Make the support physically stable. Keep the complete outline and negative space of the jewelry "
+            "unobstructed. Do not transfer stand colors, texture, or features onto the jewelry.",
+        ]
+        if source_angle:
+            sections.append(
+                "Keep the same visible side, viewing direction, and original screen-left and screen-right details. "
+                "A small tilt correction is allowed to level the product. Do not flip it or reveal a new side."
+            )
+            if angle := jewelry_data.get("source_angle"):
+                sections.append(f"Visible source angle and orientation: {angle}")
+        if "necklace" in kinds:
+            sections.append("Let the necklace rest on both sides of the support and preserve its pendant and fringe.")
+        if "ring" in kinds:
+            sections.append("Support the ring at the outside of the band. Keep the band opening fully visible.")
+    elif source_angle:
         sections = [
             "Create a studio display of this exact jewelry photograph. Treat the visible design as a fixed cutout, "
             "including all visible edges, stones, engravings and openings. Remove the entire person, "
@@ -3260,7 +3280,27 @@ def _finalize_jewelry_plan(plan: dict[str, Any], custom_prompt: str | None) -> d
     elif main_kind != "other" and plan["category"] in {"jewelry", "jewellery", "auto"}:
         plan["category"] = main_kind
     plan["prompt"] = _build_final_jewelry_prompt(plan, custom_prompt)
+    if custom_prompt:
+        plan["display_preferences"] = custom_prompt
     return plan
+
+
+def _with_jewelry_angle_evidence(prompt: str, evidence: str) -> str:
+    return (
+        "These references are different views of one jewelry product or matching set. "
+        "Make a single studio photograph, with each physical piece appearing once. "
+        "Use <image1> as the primary guide for the hero angle, adjusting the stand for an unobstructed view. "
+        "Use the other images to preserve visible design. Do not create a collage, duplicate the product, "
+        "mirror engravings, or invent details for unseen surfaces.\n"
+        + prompt + "\nVisible evidence by reference:\n" + evidence
+    )
+
+
+def build_styled_jewelry_prompt(plan: dict[str, Any], display_direction: str) -> str:
+    prompt = _build_final_jewelry_prompt(plan, display_direction=display_direction)
+    if evidence := plan.get("angle_reference_evidence"):
+        prompt = _with_jewelry_angle_evidence(prompt, evidence)
+    return prompt
 
 
 def analyze_jewelry_views(
@@ -3318,14 +3358,8 @@ def analyze_jewelry_views(
         f"<image{number}> ({angle_gallery[index]['angle']}): {angle_gallery[index]['details']}"
         for number, index in enumerate(reference_order, start=1)
     )
-    plan["prompt"] = (
-        "These references are different views of one jewelry product or matching set. "
-        "Make a single studio photograph, with each physical piece appearing once. "
-        "Use <image1> as the primary guide for the hero angle, adjusting the stand for an unobstructed view. "
-        "Use the other images to preserve visible design. Do not create a collage, duplicate the product, "
-        "mirror engravings, or invent details for unseen surfaces.\n"
-        + plan["prompt"] + "\nVisible evidence by reference:\n" + evidence
-    )
+    plan["prompt"] = _with_jewelry_angle_evidence(plan["prompt"], evidence)
+    plan["angle_reference_evidence"] = evidence
     plan["hero_reference_index"] = hero_index
     plan["angle_gallery"] = angle_gallery
     plan["angle_boxes"] = [view.get("box_2d") for view in views]

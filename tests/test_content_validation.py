@@ -170,7 +170,13 @@ def test_studio_routes_extract_the_requested_products_from_the_same_worn_photo(m
 
     generated = (Image.new("RGB", (2048, 2048), "white"), {"model": "mock"})
     monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(studio_pipeline, "choose_jewelry_stand", lambda *_: {
+        "name": "Display", "construction": "Faceted plinth", "materials": "Matte ceramic",
+        "primary_color": "#334059", "accent_color": "#dec69b", "backdrop": "Studio lighting",
+    })
+    monkeypatch.setattr(studio_pipeline, "extract_source_earrings", lambda *_: [generated[0]] * 2)
     monkeypatch.setattr(studio_pipeline, "compose_source_earrings", lambda *_: generated[0])
+    monkeypatch.setattr(studio_pipeline, "remove_earring_mount_marks", lambda *_: (generated[0], [(512, 512), (1536, 512)]))
     monkeypatch.setattr(studio_pipeline, "classify_image_processing_route", lambda *args, **kwargs: RouteClassification(
         route=ProcessingRoute.ROUTE_A_ISOLATED_CATALOGUE, confidence=1, reason="simulated routing miss",
     ))
@@ -191,7 +197,7 @@ def test_studio_routes_extract_the_requested_products_from_the_same_worn_photo(m
     assert cloth_response.status_code == 200, cloth_response.text
     assert [item["category"] for item in jewelry_response.json()["garments"]] == ["necklace", "earrings", "ring"]
     assert [item["category"] for item in cloth_response.json()["garments"]] == ["upper_clothes"]
-    assert jewelry_generation.call_count == 2
+    assert jewelry_generation.call_count == 3
     assert "around the neck" in jewelry_generation.call_args_list[0].kwargs["prompt"]
     assert "Remove the wearer, clothing" in jewelry_generation.call_args_list[0].kwargs["prompt"]
     cloth_generation.assert_called_once()

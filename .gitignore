@@ -11,6 +11,7 @@ test_output/
 benchmark_output/
 outputs/*.png
 outputs/*_avatar_preview.webp
+outputs/jewelry-stand-history.sqlite3*
 scripts/archive/
 scratch/
 .u2net/

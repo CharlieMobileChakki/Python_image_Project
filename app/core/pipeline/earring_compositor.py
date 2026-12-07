@@ -4,7 +4,7 @@ from itertools import combinations
 
 import cv2
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image
 
 from app.core.image_processing.image_utils import reference_box_pixels
 
@@ -89,27 +89,25 @@ def _extract_earring(source: Image.Image, bounds: tuple[int, int, int, int]) -> 
     return crop.crop(alpha.getbbox())
 
 
-def compose_source_earrings(source: Image.Image, bounds: list[tuple[int, int, int, int]]) -> Image.Image:
-    pieces = [_extract_earring(source, box) for box in bounds]
+def extract_source_earrings(source: Image.Image, bounds: list[tuple[int, int, int, int]]) -> list[Image.Image]:
+    return [_extract_earring(source, box) for box in bounds]
 
-    canvas = Image.new("RGBA", (2048, 2048), (249, 246, 239, 255))
-    shadow = Image.new("RGBA", canvas.size)
-    draw = ImageDraw.Draw(shadow)
-    draw.ellipse((492, 1728, 1556, 1960), fill=(89, 66, 43, 63))
-    canvas.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(45)))
 
-    draw = ImageDraw.Draw(canvas)
-    draw.rounded_rectangle((535, 1695, 1513, 1880), radius=76, fill=(220, 201, 171))
-    draw.rounded_rectangle((558, 1674, 1490, 1797), radius=57, fill=(239, 224, 199))
-    draw.rounded_rectangle((963, 365, 1085, 1739), radius=48, fill=(224, 206, 177))
-    draw.rounded_rectangle((972, 372, 1059, 1717), radius=36, fill=(236, 220, 193))
-    draw.rounded_rectangle((340, 265, 1708, 463), radius=54, fill=(226, 208, 179))
-    draw.rounded_rectangle((353, 270, 1693, 421), radius=47, fill=(239, 224, 200))
-
-    scale = min(1140 / max(piece.height for piece in pieces), 542 / max(piece.width for piece in pieces))
-    post_positions = (650, 1398) if len(pieces) == 2 else (1024,)
-    for original, center_x in zip(pieces, post_positions, strict=True):
+def compose_source_earrings(
+    pieces: list[Image.Image], scene: Image.Image, mounts: list[tuple[int, int]],
+) -> Image.Image:
+    canvas = scene.convert("RGBA")
+    scales = [min((canvas.height * 0.84 - y) / piece.height,
+                  2 * (min(x, canvas.width - x) - canvas.width * 0.035) / piece.width)
+              for piece, (x, y) in zip(pieces, mounts, strict=True)]
+    if len(pieces) == 2:
+        separation = mounts[1][0] - mounts[0][0] - canvas.width * 0.05
+        scales.append(2 * separation / sum(piece.width for piece in pieces))
+    scale = min(scales)
+    if scale <= 0:
+        raise RuntimeError("The generated stand has insufficient space for the earrings. Please retry.")
+    for original, (center_x, top) in zip(pieces, mounts, strict=True):
         size = tuple(max(1, round(length * scale)) for length in original.size)
         piece = original.resize(size, Image.Resampling.LANCZOS)
-        canvas.alpha_composite(piece, (center_x - piece.width // 2, 420))
+        canvas.alpha_composite(piece, (center_x - piece.width // 2, top))
     return canvas.convert("RGB")

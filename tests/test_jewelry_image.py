@@ -15,6 +15,17 @@ from app.core.ai_generation import qwen_client
 from app.core.pipeline import studio_pipeline
 
 
+@pytest.fixture(autouse=True)
+def mock_pipeline_stand_planner(monkeypatch):
+    def choose(_reference, product, _history, _mount_count=0):
+        name = product["category"]
+        return {"name": f"{name} display", "structure": f"{name} structure", "construction": "Faceted display",
+                "materials": "Satin ceramic", "primary_color": "#334059", "accent_color": "#dec69b",
+                "backdrop": "Warm gallery light"}
+
+    monkeypatch.setattr(studio_pipeline, "choose_jewelry_stand", choose)
+
+
 def png(image: Image.Image) -> bytes:
     buffer = BytesIO()
     image.save(buffer, format="PNG")
@@ -147,10 +158,11 @@ def test_jewelry_endpoint_generates_one_image_per_product(
         draw.ellipse((338 + offset, 202, 400 + offset, 271), fill=(25, 150, 72))
     draw.ellipse((330, 428, 730, 600), fill=(180, 30, 60))  # Separate necklace, outside the earring boxes.
     output = Image.new("RGB", (2048, 2048), (240, 238, 233))
-    generation = Mock(return_value=(output, {
-        "model": "Seedream 5.0 Flash (Flux1.ai)",
-        "conditioning_applied": True,
-    }))
+    def generated_image(*, reference_image, prompt, **_):
+        image = reference_image.resize((2048, 2048)) if "empty premium earring display" in prompt else output
+        return image, {"model": "Seedream 5.0 Flash (Flux1.ai)", "conditioning_applied": True}
+
+    generation = Mock(side_effect=generated_image)
     ring_product = {"category": "ring", "recognized_label": "Ring", "item_count": 1,
                     "source_angle": "Front", "box_2d": [700, 800, 950, 950]}
     necklace = {
@@ -229,16 +241,19 @@ def test_jewelry_endpoint_generates_one_image_per_product(
     assert post.call_count == len(inventories)
     assert post.call_args.args[0].endswith("/chat/completions")
     output_count = len(products) + batch
-    assert generation.call_count == output_count - 1
+    assert generation.call_count == output_count
     assert review.call_count == output_count
-    for call, product in zip(generation.call_args_list[:len(products) - 1], products[1:], strict=True):
+    earring_scene = generation.call_args_list[0].kwargs
+    assert "absolutely no jewelry" in earring_scene["prompt"]
+    assert earring_scene["reference_image"].size == (512, 512)
+    for call, product in zip(generation.call_args_list[1:len(products)], products[1:], strict=True):
         assert call.kwargs["reference_image"].width < reference.width
         if product["item_count"] > 1:
             assert f"Show exactly {product['item_count']} jewelry pieces" in call.kwargs["prompt"]
         if len(products) > 1:
             assert "omit ornaments that belong to another product" in call.kwargs["prompt"]
     necklace_index = 1
-    necklace_prompt = generation.call_args_list[0].kwargs["prompt"]
+    necklace_prompt = generation.call_args_list[1].kwargs["prompt"]
     assert "Ivory pearl fringe" in necklace_prompt
     assert "Single teardrop below the center square link" in necklace_prompt
     assert "earrings" not in necklace_prompt
@@ -261,6 +276,7 @@ def test_jewelry_endpoint_generates_one_image_per_product(
     assert len({item["output_png_url"] for item in items}) == output_count
     assert [item["detected_item_count"] for item in items] == [product["item_count"] for product in expected_products]
     assert items[0]["engine"] == "Original Photo Earring Cutout"
+    assert items[0]["display_style"]["name"] == "earrings display"
     assert items[necklace_index]["stand_type"] == "upright_neck_bust"
     assert items[necklace_index].get("source_angle") == (
         "Necklace from the front" if upload_mode == "source_angles" else None
@@ -426,11 +442,11 @@ def test_source_angles_keep_each_upload_separate_and_preserve_its_view(monkeypat
         opts = call.kwargs
         assert original_angles[index] in opts["prompt"]
         assert "Keep the same visible side, viewing direction" in opts["prompt"]
-        assert "Remove the entire person" in opts["prompt"]
+        assert "Remove the person" in opts["prompt"]
         assert "Stand it upright" not in opts["prompt"]
-        assert "small low matte ivory display box beneath the ring" in opts["prompt"]
-        assert "stand blocking ring opening" in opts["negative_prompt"]
-        assert "fixed cutout" in opts["prompt"]
+        assert "Faceted display" in opts["prompt"]
+        assert "Keep the band opening fully visible" in opts["prompt"]
+        assert "Use its visible jewelry as the design master" in opts["prompt"]
         assert "Do not turn a solid band into a split band" in opts["prompt"]
         assert "fingernails" in opts["negative_prompt"]
         assert opts["reference_image"].width < 100
