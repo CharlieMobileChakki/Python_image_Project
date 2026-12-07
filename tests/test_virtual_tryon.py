@@ -428,7 +428,9 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
             virtual_tryon, "is_flux1_configured", return_value=True
         ), patch.object(
             virtual_tryon, "generate_image_via_flux1", side_effect=fake_gpu
-        ), patch.dict(
+        ), patch.object(
+            virtual_tryon, "review_tryon_face", return_value="accepted"
+        ) as review, patch.dict(
             os.environ, {"OPENAI_API_KEY": ""}, clear=False
         ):
             res = virtual_tryon.process_virtual_tryon_pipeline(
@@ -449,6 +451,8 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
 
             self.assertEqual(res["total_combinations"], 2)
             self.assertEqual(len(captured_calls), 2)
+            self.assertEqual(review.call_count, 2)
+            self.assertTrue(all(call.args[1].size == (1536, 2048) for call in review.call_args_list))
             for refs, prompt, w, h in captured_calls:
                 self.assertEqual((w, h), (1536, 2048))
                 self.assertEqual(len(refs), 4)  # avatar + top + bottom + watch
@@ -498,6 +502,33 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
                 quality_preset="high",
             )
             self.assertEqual(high_q_res["combinations"][0]["resolution"], "1536x2048")
+
+            review.side_effect = ["face_not_clear", "accepted"]
+            garment_entries = [
+                {"bytes": _make_image_bytes((240, 240, 255)), "role_hint": "top", "filename": "shirt_a.jpg"},
+                {"bytes": _make_image_bytes((20, 40, 90)), "role_hint": "top", "filename": "shirt_b.jpg"},
+            ]
+            partial = virtual_tryon.process_virtual_tryon_pipeline(
+                avatar_bytes=_make_image_bytes((210, 180, 160), (256, 384)),
+                garment_entries=garment_entries,
+                max_combinations=2,
+            )
+            self.assertEqual(partial["total_combinations"], 1)
+            self.assertEqual(partial["diagnostics"]["face_review_rejections"][0]["reason"], "face_not_clear")
+            outputs = list(Path(tmpdir).glob(f"{partial['job_id']}_look_*.png"))
+            self.assertEqual(len(outputs), 1)
+            self.assertEqual(outputs[0].name, Path(partial["combinations"][0]["url"]).name)
+
+            review.side_effect = None
+            review.return_value = "non_photographic_face"
+            existing_outputs = set(Path(tmpdir).glob("*.png"))
+            with self.assertRaisesRegex(RuntimeError, "clear photographic face"):
+                virtual_tryon.process_virtual_tryon_pipeline(
+                    avatar_bytes=_make_image_bytes((210, 180, 160), (256, 384)),
+                    garment_entries=garment_entries,
+                    max_combinations=1,
+                )
+            self.assertEqual(set(Path(tmpdir).glob("*.png")), existing_outputs)
 
         from app.api.studio_routes import router as api_router
         from app.api.virtual_tryon import virtual_tryon_router

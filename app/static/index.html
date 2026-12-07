@@ -2082,6 +2082,10 @@
       const skippedNote = skippedAcc.length
         ? `<div style="margin-top:8px; font-size:11px; color:var(--accent-warn);">Skipped for ${escapeHtml(diag.avatar_gender || 'avatar')}: ${escapeHtml(skippedAcc.join(', '))}</div>`
         : '';
+      const rejectedLooks = (diag.face_review_rejections || []).length;
+      const faceReviewNote = rejectedLooks
+        ? `<div role="status" style="margin-top:8px; font-size:11px; color:var(--accent-warn);">Face review excluded ${rejectedLooks} ${rejectedLooks === 1 ? 'look' : 'looks'}.</div>`
+        : '';
 
       const breakdownEl = document.getElementById('tryonStylistBreakdown');
       breakdownEl.style.display = 'block';
@@ -2090,6 +2094,7 @@
         <div>${escapeHtml(active.style_reason || '')}</div>
         <ul class="tryon-stylist-list">${garmentLis}${accLis}</ul>
         ${skippedNote}
+        ${faceReviewNote}
       `;
 
       switchTryonOutputView(tryonState.viewMode);

@@ -22,6 +22,7 @@ from app.core.ai_generation.tryon_stylist import (
     build_qwen_tryon_prompt,
     plan_outfit_pose,
     plan_tryon_base_layers,
+    review_tryon_face,
 )
 from app.core.image_processing import image_to_base64_data_uri, load_image_bytes
 from app.core.pipeline.pipeline_config import OUTPUT_DIR
@@ -315,7 +316,7 @@ def process_virtual_tryon_pipeline(
     combos = plan["combinations"]
     identity_avatar_img = prepare_face_identity_ref(avatar_rgb, plan.get("avatar_face_box_2d"), canvas_size=1280)
 
-    def _synthesize_combo(combo_idx: int, combo: dict[str, Any]) -> dict[str, Any]:
+    def _synthesize_combo(combo_idx: int, combo: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
         g_indices = combo["selected_garment_indices"]
         a_indices = combo["selected_accessory_indices"]
         selected_g_meta = [garment_by_idx[i] for i in g_indices]
@@ -357,6 +358,11 @@ def process_virtual_tryon_pipeline(
             height=out_h,
         )
         out_img = clean_studio_backdrop(out_img)
+        face_review = review_tryon_face(identity_avatar_img, out_img)
+        if face_review != "accepted":
+            logger.info("Try-on face review rejected look | job_id=%s look=%s reason=%s",
+                        job_id, combo_idx + 1, face_review)
+            return None, face_review
 
         OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
         out_filename = f"{job_id}_look_{combo_idx + 1:03d}.png"
@@ -432,15 +438,25 @@ def process_virtual_tryon_pipeline(
             "photography_style": photography_style,
             "pose_preference": pose_preference,
             "pose_plan": pose_plan,
-        }
+        }, face_review
 
     workers = max(1, min(len(combos), FLUX1_PARALLEL_JOBS))
     if len(combos) > 1 and workers > 1:
         with ThreadPoolExecutor(max_workers=workers) as pool:
             futures = [pool.submit(_synthesize_combo, idx, c) for idx, c in enumerate(combos)]
-            generated_looks = [fut.result() for fut in futures]
+            checked_looks = [fut.result() for fut in futures]
     else:
-        generated_looks = [_synthesize_combo(idx, c) for idx, c in enumerate(combos)]
+        checked_looks = [_synthesize_combo(idx, c) for idx, c in enumerate(combos)]
+
+    generated_looks = [look for look, _ in checked_looks if look is not None]
+    rejected_looks = [
+        {"combination_index": index + 1, "reason": reason}
+        for index, (look, reason) in enumerate(checked_looks) if look is None
+    ]
+    if rejected_looks and not generated_looks:
+        if all(item["reason"] == "review_unavailable" for item in rejected_looks):
+            raise RuntimeError("Virtual Try-On could not verify the faces in the generated looks. Please retry.")
+        raise RuntimeError("Virtual Try-On could not produce a clear photographic face that matched the uploaded portrait.")
 
     total_ms = round((time.perf_counter() - t_start) * 1000, 1)
     return {
@@ -466,6 +482,7 @@ def process_virtual_tryon_pipeline(
             "accessories_uploaded": len(accessories),
             "combinations_requested": max_combinations,
             "combinations_generated": len(generated_looks),
+            "face_review_rejections": rejected_looks,
             "output_resolution": f"{out_w}x{out_h}",
         },
     }

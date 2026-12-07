@@ -1,7 +1,10 @@
+from unittest.mock import patch
+
 from PIL import Image
 
 from app.core.ai_generation.tryon_stylist import _determine_dynamic_pose
 from app.core.ai_generation.tryon_stylist import build_qwen_tryon_prompt
+from app.core.ai_generation.tryon_stylist import review_tryon_face
 from app.core.pipeline.virtual_tryon import prepare_face_identity_ref
 
 
@@ -73,13 +76,54 @@ def test_knee_length_dress_does_not_hide_shoes_or_assume_floor_length():
     assert "Leave uncovered feet bare if they are in frame" in prompt
 
 
-def test_floor_length_text_fallback_and_expression_variations():
+def test_floor_length_pose_varies_while_preserving_the_source_expression():
     garment = {"title": "Floor-length evening dress", "role": "full_outfit"}
     poses = [_determine_dynamic_pose("female", "formal", [garment], [], pose_variant=index)
              for index in range(4)]
     assert len(set(poses)) == 4
-    assert any("downward gaze" in pose for pose in poses)
+    assert all("source expression" in pose for pose in poses)
     assert all("preserving facial structure" in pose for pose in poses)
+
+
+def test_seedream_tryon_prompt_keeps_the_whole_photographic_face_and_outfit_in_frame():
+    garment = {"title": "Floor-length evening dress", "role": "full_outfit", "colors": "blue",
+               "patterns_and_design": "floor-length skirt"}
+    prompt, count = build_qwen_tryon_prompt("Person with a closed-lip smile", [garment], [], compact=True)
+    assert count == 2
+    assert "Keep the entire head and face in frame" in prompt
+    assert "chin clearly readable" in prompt
+    assert "Preserve the source expression, lip position and teeth visibility" in prompt
+    assert "Avoid cartoon contours, painted skin, CGI" in prompt
+    assert "complete selected outfit and accessories" in prompt
+    assert "FLOOR-LENGTH HEM PRIORITY" in prompt
+
+
+def test_tryon_face_review_checks_the_full_look_and_its_face_detail(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    source = Image.new("RGB", (250, 250), "navy")
+    generated = Image.new("RGB", (600, 800), "blue")
+    with (
+        patch("app.core.avatar.avatar_cropper.detect_face_bbox_yunet", return_value=(240, 60, 360, 240)),
+        patch("app.core.ai_generation.tryon_stylist._call_openai_json",
+              return_value={"decision": "face_not_clear"}) as review,
+    ):
+        assert review_tryon_face(source, generated) == "face_not_clear"
+    instructions, images = review.call_args.args[:2]
+    assert "forehead, sides, eyes, mouth or chin are cut off" in instructions
+    assert sum(part["type"] == "image_url" for part in images) == 3
+    assert "Use the full frame to judge visibility and clipping" in images[-2]["text"]
+
+
+def test_tryon_rejects_face_cut_off_at_the_frame_edge_before_vision(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    source = Image.new("RGB", (250, 250), "navy")
+    generated = Image.new("RGB", (600, 800), "blue")
+    with (
+        patch("app.core.avatar.avatar_cropper.detect_face_bbox_yunet", return_value=(240, 0, 360, 140)),
+        patch("app.core.ai_generation.tryon_stylist._call_openai_json") as review,
+    ):
+        assert review_tryon_face(source, generated) == "face_not_clear"
+    review.assert_not_called()
 
 
 def test_unknown_length_does_not_request_default_black_shoes():
