@@ -1,8 +1,10 @@
 """Source-aware art direction and mount registration for Jewelry Studio."""
 
 import json
+import os
 import re
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import cv2
@@ -11,6 +13,11 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from app.core.ai_generation.prompt_generator import _jewelry_vision
+
+
+STAND_HISTORY_PATH = Path(os.getenv("JEWELRY_STAND_HISTORY_PATH") or (
+    Path(__file__).resolve().parents[3] / ".cache" / "jewelry-stand-history.sqlite3"
+))
 
 
 def _style_keys(style: dict) -> tuple[str, str]:
@@ -32,7 +39,7 @@ def choose_jewelry_stand(
 ) -> dict:
     """Commission a new structure and palette, reserving both against other jobs."""
     history_path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(history_path) as connection:
+    with closing(sqlite3.connect(history_path)) as connection:
         connection.execute("""
             CREATE TABLE IF NOT EXISTS jewelry_stands (
                 id INTEGER PRIMARY KEY,
@@ -126,7 +133,7 @@ def remove_earring_mount_marks(
     rgb = np.array(scene.convert("RGB"))
     hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
     mask = cv2.inRange(hsv, (144, 141, 151), (177, 255, 255))
-    _, labels, stats, centers = cv2.connectedComponentsWithStats(mask)
+    _, _, stats, centers = cv2.connectedComponentsWithStats(mask)
     candidates = {
         i for i, (_, _, width, height, area) in enumerate(stats[1:], start=1)
         if 18 <= area <= scene.width * scene.height * 0.004 and 0.45 <= width / height <= 2.2

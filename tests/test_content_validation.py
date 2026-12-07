@@ -173,6 +173,7 @@ def test_studio_routes_extract_the_requested_products_from_the_same_worn_photo(m
     monkeypatch.setattr(studio_pipeline, "choose_jewelry_stand", lambda *_: {
         "name": "Display", "construction": "Faceted plinth", "materials": "Matte ceramic",
         "primary_color": "#334059", "accent_color": "#dec69b", "backdrop": "Studio lighting",
+        "mount_points": [(33, 32), (67, 32)],
     })
     monkeypatch.setattr(studio_pipeline, "extract_source_earrings", lambda *_: [generated[0]] * 2)
     monkeypatch.setattr(studio_pipeline, "compose_source_earrings", lambda *_: generated[0])

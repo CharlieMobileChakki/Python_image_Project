@@ -12,7 +12,7 @@ Generates one **2048 × 2048 studio PNG** per visible jewelry product. A necklac
 
 Photos of people wearing jewelry are supported. The API extracts the visible jewelry and removes the wearer and clothing from the product image. For overlapping ornaments, it can use the source photo and the product's observed position when a tight crop is unavailable.
 
-In the standard product flow, earring PNGs use cutouts of the original earrings placed on an ivory T-bar. Source earrings must be separately visible and clear enough to isolate. Each product image is compared with the source before it is returned. A clear design mismatch, failed isolation, or a source too unclear to verify returns HTTP 422.
+Jewelry Studio selects the stand geometry, materials, palette, and setting from each product photo. It stores the selected structure and palette in `.cache/jewelry-stand-history.sqlite3` to prevent reuse. Set `JEWELRY_STAND_HISTORY_PATH` to a persistent file location to carry the history across deployments. In the standard product flow, visible earrings are cut from the original photo and placed onto the generated empty stand. Each product image is compared with the source before it is returned. A clear design mismatch, failed isolation, or a source too unclear to verify returns HTTP 422.
 
 For two to five angles of the same piece or matching set, use `upload_mode=same_product_views`. The API checks that the photos belong to the same product, chooses the hero reference, and sends the angles to Seedream for one catalog PNG. The original views return in an angle gallery with their source resolution and no generative edits.
 
@@ -106,6 +106,7 @@ for (const item of result.garments) {
 | `garments` | One result per visible jewelry product in each photo. Both matching earrings share one result. `same_product_views` returns one hero result. |
 | `garments[].garment_id` | ID of the result within the request. |
 | `garments[].category` | Detected jewelry category. A matching set analyzed in `same_product_views` can return `jewelry_set`. |
+| `garments[].display_style` | The chosen stand name, geometry, materials, primary and accent colors, and setting. |
 | `garments[].title` | Human-readable jewelry label. |
 | `garments[].output_png_url` | Download URL for the generated image. |
 | `garments[].resolution` | Output dimensions in pixels. |

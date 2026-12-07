@@ -17,11 +17,11 @@ from app.core.pipeline import studio_pipeline
 
 @pytest.fixture(autouse=True)
 def mock_pipeline_stand_planner(monkeypatch):
-    def choose(_reference, product, _history, _mount_count=0):
+    def choose(_reference, product, _history, mount_count=0):
         name = product["category"]
         return {"name": f"{name} display", "structure": f"{name} structure", "construction": "Faceted display",
                 "materials": "Satin ceramic", "primary_color": "#334059", "accent_color": "#dec69b",
-                "backdrop": "Warm gallery light"}
+                "backdrop": "Warm gallery light", "mount_points": [(33, 32), (67, 32)][:mount_count]}
 
     monkeypatch.setattr(studio_pipeline, "choose_jewelry_stand", choose)
 
@@ -740,3 +740,34 @@ def test_earrings_with_overlapping_source_boxes_never_get_redrawn(monkeypatch, t
     locate.assert_called_once()
     generate.assert_not_called()
     assert not list(tmp_path.iterdir())
+
+
+def test_stand_planner_reserves_distinct_structure_and_palette_across_calls(monkeypatch, tmp_path):
+    from app.core.pipeline import jewelry_styling
+
+    first = {"name": "Ink Bridge", "structure": "offset bridge", "construction": "Two unequal piers",
+             "materials": "Glazed ceramic", "primary_color": "#16263A", "accent_color": "#E2C489",
+             "backdrop": "Soft stone wall"}
+    next_style = {**first, "name": "Amber Wing", "structure": "suspended wing",
+                  "primary_color": "#7C3F22", "accent_color": "#DFE4EA"}
+    vision = Mock(side_effect=[first, {**next_style, "structure": "Offset Bridge!"},
+                               {**next_style, "primary_color": "#17273B", "accent_color": "#E3C58A"}, next_style])
+    monkeypatch.setattr(jewelry_styling, "_jewelry_vision", vision)
+    source = Image.new("RGB", (64, 64))
+    db_path = tmp_path / "stand-history.sqlite3"
+
+    assert jewelry_styling.choose_jewelry_stand(source, {"category": "necklace"}, db_path) == first
+    assert jewelry_styling.choose_jewelry_stand(source, {"category": "earrings"}, db_path) == next_style
+    assert vision.call_count == 4
+    assert "Ink Bridge" in vision.call_args.args[1]
+
+
+def test_all_reserved_mount_marks_are_removed_from_the_stand():
+    from app.core.pipeline.jewelry_styling import earring_stand_guide, remove_earring_mount_marks
+
+    scene, positions = earring_stand_guide([(30, 27), (68, 35)])
+    ImageDraw.Draw(scene).ellipse((248, 390, 260, 402), fill="#ff00bb")
+    clean, anchors = remove_earring_mount_marks(scene, positions)
+
+    assert anchors == [(154, 138), (348, 179)]
+    assert "#ff00bb" not in [f"#{r:02x}{g:02x}{b:02x}" for _, (r, g, b) in clean.getcolors(512 * 512)]
