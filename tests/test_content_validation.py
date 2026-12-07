@@ -117,7 +117,8 @@ def test_studio_api_returns_rejection_without_pipeline(endpoint):
         pipeline.assert_not_called()
 
 
-def test_studio_routes_extract_the_requested_products_from_the_same_worn_photo(monkeypatch, tmp_path):
+@pytest.mark.parametrize("inventory_only", [False, True])
+def test_studio_routes_extract_the_requested_products_from_the_same_worn_photo(monkeypatch, tmp_path, caplog, inventory_only):
     from fastapi.testclient import TestClient
     from app.core.image_processing.smart_router import ProcessingRoute, RouteClassification
     from app.core.pipeline import studio_pipeline
@@ -149,7 +150,11 @@ def test_studio_routes_extract_the_requested_products_from_the_same_worn_photo(m
         system_prompt = request["json"]["messages"][0]["content"]
         if "The requested subject is jewelry" in system_prompt:
             assert "fabric-bound embroidery" in system_prompt
-            result = jewelry
+            if "The JSON root must always contain" in system_prompt:
+                result = {"jewelry_item": jewelry["jewelry_item"]} if inventory_only else jewelry
+            else:
+                assert inventory_only
+                result = {key: value for key, value in jewelry.items() if key != "jewelry_item"}
         elif system_prompt.startswith("Compare two photos for catalog jewelry fidelity"):
             result = {"status": "match"}
         elif "The requested subject is wearable clothing" in system_prompt:
@@ -187,6 +192,35 @@ def test_studio_routes_extract_the_requested_products_from_the_same_worn_photo(m
     assert "Remove the wearer, clothing" in jewelry_generation.call_args_list[0].kwargs["prompt"]
     cloth_generation.assert_called_once()
     assert "Remove body-worn jewelry" in cloth_generation.call_args.kwargs["prompt"]
+    assert ("reason=missing or invalid face_visible" in caplog.text) == inventory_only
+
+
+@pytest.mark.parametrize(("fallback_result", "status"), [
+    ({"face_visible": False, "subject": "garment", "excluded_subject": False,
+      "confidence": 0.99, "product_evidence": "Visible shirt"}, 422),
+    ({"jewelry_item": {"products": []}}, 503),
+])
+def test_jewelry_inventory_cannot_bypass_failed_eligibility(monkeypatch, fallback_result, status):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    inventory_only = {"jewelry_item": {"products": [{"category": "necklace", "item_count": 1}]}}
+    with patch("app.core.image_processing.content_validation.httpx.Client") as vision, patch(
+        "app.api.studio_routes.process_garment_pipeline"
+    ) as pipeline:
+        post = vision.return_value.__enter__.return_value.post
+        post.return_value.json.side_effect = [
+            {"choices": [{"message": {"content": json.dumps(result)}}]}
+            for result in (inventory_only, fallback_result)
+        ]
+        response = TestClient(app).post("/api/generate-jewelry", files={
+            "file": ("upload.png", photo_bytes(), "image/png"),
+        })
+
+    assert response.status_code == status
+    assert post.call_count == 2
+    pipeline.assert_not_called()
 
 
 def test_cloth_api_rejects_jewelry_upload_and_category(monkeypatch):

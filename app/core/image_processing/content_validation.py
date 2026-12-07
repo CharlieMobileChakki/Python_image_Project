@@ -12,6 +12,10 @@ from PIL import Image, ImageOps
 logger = logging.getLogger(__name__)
 
 
+class _RecognitionResponseError(ValueError):
+    """An eligibility field was missing or had the wrong type."""
+
+
 def validate_image_subject(
     source: bytes | Image.Image,
     expected: str = "product",
@@ -92,6 +96,14 @@ def validate_image_subject(
             "object as the classification fields. Keep the classification fields in every response.\n"
             + prompt_instruction
         )
+        if expected == "jewelry":
+            instruction += (
+                "\nThe JSON root must always contain subject (string), face_visible (boolean), "
+                "excluded_subject (boolean), confidence (number from 0 to 1), and product_evidence (string). "
+                "For eligible jewelry also include jewelry_item at the root. The inventory template describes "
+                "only that field. Do not nest any of the five classification fields inside jewelry_item."
+            )
+    result = None
     try:
         with httpx.Client(timeout=60.0 if prompt_instruction else 35.0) as client:
             response = client.post(
@@ -113,27 +125,38 @@ def validate_image_subject(
             )
             response.raise_for_status()
             result = json.loads(response.json()["choices"][0]["message"]["content"])
-            if not isinstance(result, dict) or not isinstance(result.get("face_visible"), bool):
-                raise ValueError("Invalid recognition response")
+            if not isinstance(result, dict):
+                raise _RecognitionResponseError("response is not an object")
+            if not isinstance(result.get("face_visible"), bool):
+                raise _RecognitionResponseError("missing or invalid face_visible")
             if expected == "photo_portrait":
                 if result["face_visible"] and result.get("face_medium") not in (
                     "photographic", "illustrated", "uncertain",
                 ):
-                    raise ValueError("Missing face medium")
+                    raise _RecognitionResponseError("missing or invalid face_medium")
             else:
                 if result.get("subject") not in {"garment", "jewelry", "accessory", "portrait", "unsupported", "uncertain"}:
-                    raise ValueError("Invalid recognition subject")
+                    raise _RecognitionResponseError("missing or invalid subject")
                 if not isinstance(result.get("excluded_subject"), bool):
-                    raise ValueError("Missing exclusion decision")
+                    raise _RecognitionResponseError("missing or invalid excluded_subject")
                 confidence = result.get("confidence")
                 if isinstance(confidence, bool) or not isinstance(confidence, (int, float)) or not 0 <= confidence <= 1:
-                    raise ValueError("Invalid recognition confidence")
+                    raise _RecognitionResponseError("missing or invalid confidence")
                 if not isinstance(result.get("product_evidence"), str):
-                    raise ValueError("Missing product evidence")
+                    raise _RecognitionResponseError("missing or invalid product_evidence")
     except Exception as exc:
         status_code = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
-        logger.warning("Image recognition failed | expected=%s status=%s error=%s",
-                       expected, status_code, type(exc).__name__)
+        response_error = isinstance(exc, (ValueError, KeyError, IndexError, TypeError))
+        reason = str(exc) if isinstance(exc, _RecognitionResponseError) else (
+            "invalid provider response" if response_error else "provider request failed"
+        )
+        logger.warning("Image recognition failed | expected=%s status=%s error=%s reason=%s",
+                       expected, status_code, type(exc).__name__, reason)
+        if expected == "jewelry" and prompt_instruction and response_error:
+            eligibility = validate_image_subject(source, expected="jewelry")
+            if isinstance(result, dict) and isinstance(result.get("jewelry_item"), dict):
+                eligibility["jewelry_item"] = result["jewelry_item"]
+            return eligibility
         raise HTTPException(503, "Image recognition could not be completed. Please retry; no image was generated.") from exc
     if expected == "photo_portrait":
         accepted = result["face_visible"] and result.get("face_medium") == "photographic"
