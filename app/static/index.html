@@ -591,7 +591,8 @@
         <div class="control-group">
           <div class="setting-item">
             <label for="avatarStyleSelect">Portrait Style:</label>
-            <select id="avatarStyleSelect" class="studio-select" style="min-width: 170px;">
+            <select id="avatarStyleSelect" class="studio-select" style="min-width: 170px;"
+              onchange="document.getElementById('avatarCustomPrompt').disabled = this.value === 'realistic'">
               <option value="realistic" selected>Realistic Studio Portrait</option>
               <option value="vector_art">✨ Illustrated Portrait</option>
               <option value="digital_illustration">🖌️ Digital Painting</option>
@@ -626,7 +627,7 @@
 
           <div class="setting-item">
             <label for="avatarCustomPrompt">Styling Note:</label>
-            <input id="avatarCustomPrompt" type="text" class="tryon-text-input" placeholder="Optional background note, e.g. a softer pink halo" />
+            <input id="avatarCustomPrompt" type="text" class="tryon-text-input" placeholder="Background note for illustrated styles" disabled />
           </div>
         </div>
 
@@ -2215,20 +2216,25 @@
 
       const fd = new FormData();
       fd.append('file', avatarState.file);
-      fd.append('style', document.getElementById('avatarStyleSelect').value);
+      const selectedStyle = document.getElementById('avatarStyleSelect').value;
+      fd.append('style', selectedStyle);
       fd.append('quality', 'high');
       fd.append('halo_color', document.getElementById('avatarHaloSelect').value);
       fd.append('doodle_accent', document.getElementById('avatarDoodleSelect').value);
       const customPrompt = document.getElementById('avatarCustomPrompt').value.trim();
-      if (customPrompt) fd.append('custom_prompt', customPrompt);
+      if (selectedStyle !== 'realistic' && customPrompt) fd.append('custom_prompt', customPrompt);
 
       try {
-        const res = await fetch('/api/generate-avatar', {
+        const endpoint = selectedStyle === 'realistic' ? '/api/generate-avatar/photo' : '/api/generate-avatar';
+        const res = await fetch(endpoint, {
           method: 'POST',
           body: fd,
         });
 
         if (!res.ok) {
+          if (selectedStyle === 'realistic' && res.status === 404) {
+            throw new Error('The photo-preserving avatar update is not active on this server yet.');
+          }
           const errData = await res.json().catch(() => ({}));
           throw new Error(errData.detail || `Server error (${res.status})`);
         }

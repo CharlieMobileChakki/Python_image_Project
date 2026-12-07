@@ -1,12 +1,4 @@
-"""End-to-end AI Stylized Avatar Profile Picture Pipeline.
-
-Orchestrates:
-1. Intelligent bust-up portrait cropping via YuNet neural face detection.
-2. Forensic facial and outfit analysis via ChatGPT Vision (with deterministic fallback).
-3. Prompt synthesis for the selected portrait style with optional doodle accents.
-4. Conditioned image generation through Seedream via Flux1.ai.
-5. High-definition native PNG persistence and response serialization.
-"""
+"""Generate photographic and illustrated studio avatars, then save the result as PNG."""
 from __future__ import annotations
 
 import logging
@@ -20,9 +12,10 @@ from app.core.avatar.avatar_cropper import crop_bust_up_portrait
 from app.core.avatar.avatar_stylist import (
     analyze_avatar_identity,
     build_avatar_stylized_prompt,
-    check_realistic_avatar,
     normalize_avatar_style,
+    resolve_avatar_decoration,
 )
+from app.core.avatar.photo_avatar import compose_photo_avatar
 from app.core.ai_generation.flux1_client import FLUX1_MODEL_LABEL, generate_image_via_flux1
 from app.core.image_processing import image_to_base64_data_uri, load_image_bytes
 from app.core.pipeline.pipeline_config import OUTPUT_DIR
@@ -63,28 +56,25 @@ def process_avatar_pipeline(
 
     # 3. Crop centered bust-up portrait reference using YuNet / Vision coordinates
     face_box_2d = avatar_info.get("face_box_2d")
-    cropped_ref = crop_bust_up_portrait(raw_img, face_box_2d=face_box_2d, target_size=1536)
-
-    # 4. Synthesize stylized prompt with halo badge and doodle accents
-    prompt, resolved_halo, resolved_doodle = build_avatar_stylized_prompt(
-        avatar_info=avatar_info,
-        style=style,
-        halo_color=halo_color,
-        doodle_accent=doodle_accent,
-        custom_prompt=custom_prompt,
-    )
-
-    logger.info(
-        "Generated avatar prompt | job_id=%s halo=%s doodle=%s prompt_len=%d",
-        job_id,
-        resolved_halo,
-        resolved_doodle,
-        len(prompt),
+    cropped_ref = crop_bust_up_portrait(
+        raw_img, face_box_2d=face_box_2d, target_size=1536, enhance=style != "realistic",
     )
 
     size = 2048 if quality.strip().lower() in ("high", "ultra") else 1536
-
-    for attempt in (1, 2):
+    if style == "realistic":
+        halo, resolved_doodle = resolve_avatar_decoration(avatar_info, halo_color, doodle_accent)
+        resolved_halo = halo["name"]
+        generated_img = compose_photo_avatar(cropped_ref, size, halo["hex"], resolved_doodle)
+        diagnostics = {"engine": "Original Photo Composite", "source_photo_preserved": True}
+        prompt = None
+    else:
+        prompt, resolved_halo, resolved_doodle = build_avatar_stylized_prompt(
+            avatar_info=avatar_info,
+            style=style,
+            halo_color=halo_color,
+            doodle_accent=doodle_accent,
+            custom_prompt=custom_prompt,
+        )
         try:
             generated_img, diagnostics = generate_image_via_flux1(
                 reference_image=cropped_ref,
@@ -96,23 +86,7 @@ def process_avatar_pipeline(
             logger.error("Avatar synthesis failed | job_id=%s error=%s", job_id, exc)
             raise RuntimeError(f"Avatar synthesis failed: {exc}") from exc
 
-        if style != "realistic":
-            break
-        rejection_reason = check_realistic_avatar(cropped_ref, generated_img)
-        if rejection_reason is None:
-            diagnostics = {**diagnostics, "portrait_style_verified": True, "generation_attempts": attempt}
-            break
-
-        logger.info("Realistic avatar rejected | job_id=%s attempt=%s reason=%s", job_id, attempt, rejection_reason)
-        if attempt == 2:
-            raise RuntimeError("Avatar Studio could not produce a photographic portrait that preserves the source expression.")
-        prompt += (
-            "\nCorrection for this render: keep the person as the original photographic foreground. Keep the source head "
-            "angle, gaze, eyelids, mouth posture and lighting. Preserve the original skin and hair texture. Make only "
-            "framing and background changes. Follow the halo and background decoration instructions above."
-        )
-
-    # 6. Save generated PNG to outputs directory
+    # Save the composed or generated PNG.
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     out_filename = f"{job_id}_avatar.png"
     out_path = OUTPUT_DIR / out_filename

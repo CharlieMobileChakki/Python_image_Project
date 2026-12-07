@@ -26,6 +26,12 @@ avatar_router = APIRouter(tags=["Avatar Studio"])
 
 
 @avatar_router.post(
+    "/generate-avatar/photo",
+    response_model=AvatarGenerationResponse,
+    response_model_exclude_none=True,
+    summary="Create an avatar from the original photo",
+)
+@avatar_router.post(
     "/generate-avatar",
     response_model=AvatarGenerationResponse,
     response_model_exclude_none=True,
@@ -45,11 +51,11 @@ async def generate_avatar_endpoint(
     quality: str = Form("standard", description="Quality: 'standard' (1536x1536) or 'high' (2048x2048)"),
     response_format: str = Form("json", description="'json' (default for API / UI) or 'image_direct' for binary PNG stream"),
     include_base64: bool = Form(False, description="Include Base64 data URI in JSON"),
-    custom_prompt: str | None = Form(None, description="Optional extra custom creative direction"),
+    custom_prompt: str | None = Form(None, description="Optional background direction for illustrated styles"),
 ) -> Any:
     """Generate a photographic or illustrated profile portrait from a user photo."""
     try:
-        style = normalize_avatar_style(style)
+        style = "realistic" if request.url.path.endswith("/photo") else normalize_avatar_style(style)
         image_bytes = await validate_and_read_image(file, expected="portrait")
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

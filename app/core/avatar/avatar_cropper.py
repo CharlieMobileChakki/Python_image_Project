@@ -6,7 +6,9 @@ using the YuNet neural network face detector with robust portrait fallback.
 from __future__ import annotations
 
 import logging
+import math
 from pathlib import Path
+from threading import Lock
 
 import numpy as np
 from PIL import Image, ImageEnhance, ImageStat
@@ -16,6 +18,7 @@ logger = logging.getLogger(__name__)
 ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
 YUNET_ONNX_PATH = ASSETS_DIR / "face_detection_yunet_2023mar.onnx"
 _avatar_face_detector = None
+_face_detector_lock = Lock()
 
 try:
     if YUNET_ONNX_PATH.exists():
@@ -28,35 +31,56 @@ except Exception as _avatar_init_err:
     logger.debug("YuNet avatar pre-init skipped: %s", _avatar_init_err)
 
 
-def detect_face_bbox_yunet(img_rgb: Image.Image) -> tuple[int, int, int, int] | None:
-    """Detect primary face box ``(x1, y1, x2, y2)`` using OpenCV YuNet ONNX model."""
-    w, h = img_rgb.size
+def _detect_primary_face(img_rgb: Image.Image) -> np.ndarray | None:
     try:
         import cv2
 
         if _avatar_face_detector is not None:
             bgr = cv2.cvtColor(np.array(img_rgb), cv2.COLOR_RGB2BGR)
             bgr_320 = cv2.resize(bgr, (320, 320), interpolation=cv2.INTER_LINEAR)
-            _, faces = _avatar_face_detector.detect(bgr_320)
+            with _face_detector_lock:
+                _, faces = _avatar_face_detector.detect(bgr_320)
             if faces is not None and len(faces) > 0:
-                best = max(faces, key=lambda f: float(f[2]) * float(f[3]))
-                sx, sy = w / 320.0, h / 320.0
-                x, y, fw, fh = float(best[0]) * sx, float(best[1]) * sy, float(best[2]) * sx, float(best[3]) * sy
-                return (
-                    max(0, int(x)),
-                    max(0, int(y)),
-                    min(w, int(x + fw)),
-                    min(h, int(y + fh)),
-                )
+                return max(faces, key=lambda face: float(face[2]) * float(face[3]))
     except Exception as exc:
         logger.debug("YuNet face detection skipped: %s", exc)
     return None
+
+
+def detect_face_bbox_yunet(img_rgb: Image.Image) -> tuple[int, int, int, int] | None:
+    """Detect the largest face box in source pixel coordinates."""
+    face = _detect_primary_face(img_rgb)
+    if face is None:
+        return None
+    width, height = img_rgb.size
+    x, y, face_width, face_height = face[:4]
+    return (
+        max(0, int(x * width / 320)),
+        max(0, int(y * height / 320)),
+        min(width, int((x + face_width) * width / 320)),
+        min(height, int((y + face_height) * height / 320)),
+    )
+
+
+def portrait_level_angle(img_rgb: Image.Image) -> float:
+    """Find a modest whole-photo rotation from the eye line, with no facial warping."""
+    face = _detect_primary_face(img_rgb)
+    if face is None:
+        return 0.0
+    left_eye, right_eye = sorted((face[4:6], face[6:8]), key=lambda eye: eye[0])
+    dx, dy = right_eye - left_eye
+    if dx < face[2] * 0.25:
+        return 0.0
+    angle = math.degrees(math.atan2(dy * img_rgb.height, dx * img_rgb.width))
+    return angle if 2.0 <= abs(angle) <= 15.0 else 0.0
 
 
 def crop_bust_up_portrait(
     avatar_rgb: Image.Image,
     face_box_2d: list[int] | None = None,
     target_size: int = 1024,
+    *,
+    enhance: bool = True,
 ) -> Image.Image:
     """Extract a balanced, centered bust-up portrait suitable for avatar stylization.
     
@@ -131,15 +155,13 @@ def crop_bust_up_portrait(
         cropped = avatar_rgb.crop((ix1, iy1, ix2, iy2))
 
     # Gentle lighting lift for underexposed / dark images
-    try:
+    if enhance:
         luma = float(ImageStat.Stat(cropped.convert("L")).mean[0])
         if 15.0 < luma < 80.0:
             lift = min(1.22, 92.0 / luma)
             cropped = ImageEnhance.Brightness(cropped).enhance(lift)
         if min(cropped.size) < 500:
             cropped = ImageEnhance.Sharpness(cropped).enhance(1.15)
-    except Exception:
-        pass
 
     # Resize cleanly to target dimension
     cropped_resized = cropped.copy()

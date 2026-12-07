@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from app.core.avatar import (
     analyze_avatar_identity,
@@ -20,6 +20,7 @@ from app.core.avatar import (
     resolve_halo_and_doodle,
 )
 from app.main import STATIC_DIR, app as main_app
+from app.core.avatar.photo_avatar import compose_photo_avatar
 from app.schemas import AvatarGenerationResponse, AvatarIdentityFeatures
 
 
@@ -341,47 +342,44 @@ class TestAvatarStudio(unittest.TestCase):
         post_op = paths["/api/generate-avatar"].get("post", {})
         self.assertEqual(post_op.get("summary"), "Generate Avatar Profile Picture")
 
-    def test_realistic_avatar_retries_only_when_visual_review_rejects_it(self):
-        accepted = {"face_rendering": "photographic", "face_and_expression_preserved": True}
-        illustrated = {"face_rendering": "illustrated", "face_and_expression_preserved": True}
-        changed_expression = {"face_rendering": "photographic", "face_and_expression_preserved": False}
+    def test_realistic_endpoints_use_original_photo_without_seedream(self):
         source = _image_to_jpeg_bytes(_create_synthetic_test_photo())
-        for reviews, raises in (
-            ([accepted], False),
-            ([illustrated, accepted], False),
-            ([changed_expression, illustrated], True),
-            ([{"face_rendering": "photographic"}], True),
+        with (
+            TemporaryDirectory() as temp_path,
+            patch("app.api.avatar.validate_and_read_image", return_value=source),
+            patch("app.core.avatar.avatar_pipeline.OUTPUT_DIR", Path(temp_path)),
+            patch("app.core.avatar.avatar_pipeline.analyze_avatar_identity", return_value={}),
+            patch("app.core.avatar.photo_avatar.portrait_alpha_mask",
+                  side_effect=lambda photo: Image.new("L", photo.size, 255)),
+            patch("app.core.avatar.avatar_pipeline.generate_image_via_flux1") as generate,
+            TestClient(main_app) as client,
         ):
-            with self.subTest(reviews=reviews), TemporaryDirectory() as temp_path:
-                output_dir = Path(temp_path)
-                candidates = [Image.new("RGB", (1536, 1536), color) for color in ("red", "blue")]
-                with (
-                    patch.dict("os.environ", {"OPENAI_API_KEY": "test-key"}),
-                    patch("app.core.avatar.avatar_pipeline.OUTPUT_DIR", output_dir),
-                    patch("app.core.avatar.avatar_pipeline.analyze_avatar_identity", return_value={}),
-                    patch("app.core.avatar.avatar_pipeline.generate_image_via_flux1",
-                          side_effect=[(candidate, {}) for candidate in candidates]) as generate,
-                    patch("app.core.ai_generation.tryon_stylist._call_openai_json", side_effect=reviews) as review,
-                ):
-                    if raises:
-                        with self.assertRaises(RuntimeError):
-                            process_avatar_pipeline(source, style="realistic", job_id="review")
-                        self.assertEqual(list(output_dir.iterdir()), [])
-                    else:
-                        result = process_avatar_pipeline(source, style="realistic", job_id="review")
-                        self.assertTrue(result["diagnostics"]["portrait_style_verified"])
-                        self.assertEqual(result["diagnostics"]["generation_attempts"], len(reviews))
-                        with Image.open(output_dir / "review_avatar.png") as saved:
-                            self.assertEqual(saved.getpixel((0, 0)), candidates[len(reviews) - 1].getpixel((0, 0)))
+            for endpoint, data in (
+                ("/api/generate-avatar", {}),
+                ("/api/generate-avatar/photo", {"style": "vector_art", "doodle_accent": "crown"}),
+            ):
+                response = client.post(endpoint, data=data, files={"file": ("photo.jpg", source, "image/jpeg")})
+                self.assertEqual(response.status_code, 200, response.text)
+                result = response.json()
+                self.assertEqual(result["style"], "realistic")
+                self.assertEqual(result["doodle_accent"], "none")
+                self.assertTrue(result["diagnostics"]["source_photo_preserved"])
+                self.assertNotIn("prompt_used", result)
+                self.assertTrue((Path(temp_path) / Path(result["avatar_url"]).name).exists())
+            generate.assert_not_called()
 
-                self.assertEqual(generate.call_count, len(reviews))
-                self.assertEqual(review.call_count, len(reviews))
-                self.assertEqual([part["type"] for part in review.call_args.args[1]],
-                                 ["text", "image_url", "text", "image_url"])
-                if len(reviews) == 2:
-                    first, correction = [call.kwargs for call in generate.call_args_list]
-                    self.assertIs(correction["reference_image"], first["reference_image"])
-                    self.assertIn("Correction for this render", correction["prompt"])
+    def test_photo_composite_keeps_opaque_face_pixels_and_replaces_the_background(self):
+        photo = Image.new("RGB", (100, 100), "orange")
+        mask = Image.new("L", photo.size)
+        ImageDraw.Draw(mask).ellipse((20, 12, 80, 99), fill=255)
+        photo.putpixel((50, 50), (48, 83, 151))
+        with (
+            patch("app.core.avatar.photo_avatar.portrait_alpha_mask", return_value=mask),
+            patch("app.core.avatar.photo_avatar.portrait_level_angle", return_value=0),
+        ):
+            result = compose_photo_avatar(photo, 93, "#D4E6FA", "none")
+        self.assertEqual(result.getpixel((46, 43)), (48, 83, 151))
+        self.assertEqual(result.getpixel((0, 0)), (250, 248, 245))
 
     def test_frontend_ui_avatar_studio_tab_integration(self):
         """Verify Avatar Studio workspace, controls, and script are integrated into Web UI."""
