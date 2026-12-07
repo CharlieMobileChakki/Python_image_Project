@@ -41,7 +41,7 @@ async def generate_avatar_endpoint(
     file: UploadFile = File(..., description="User photo (portrait, selfie, or full photo)"),
     style: str = Form("realistic", description="Style: 'realistic', 'vector_art', 'digital_illustration', 'anime_portrait'"),
     halo_color: str = Form("auto", description="Pastel halo badge color: 'auto', 'soft_blue', 'periwinkle', 'lavender', 'blush_pink', 'mint_green', 'warm_amber'"),
-    doodle_accent: str = Form("auto", description="Doodle accent: 'auto', 'crown', 'heart', 'sparks', 'stars', 'none'"),
+    doodle_accent: str = Form("none", description="Doodle accent: 'none', 'auto', 'heart', 'sparks', 'stars'"),
     quality: str = Form("standard", description="Quality: 'standard' (1536x1536) or 'high' (2048x2048)"),
     response_format: str = Form("json", description="'json' (default for API / UI) or 'image_direct' for binary PNG stream"),
     include_base64: bool = Form(False, description="Include Base64 data URI in JSON"),
@@ -114,7 +114,7 @@ async def generate_avatar_endpoint(
                 headers={
                     "X-Avatar-Style": result.get("style", style),
                     "X-Avatar-Halo": result.get("halo_color", "soft_blue"),
-                    "X-Avatar-Doodle": result.get("doodle_accent", "crown"),
+                    "X-Avatar-Doodle": result.get("doodle_accent", "none"),
                     "X-Execution-Time-Ms": str(result.get("execution_time_ms", 0)),
                     "X-Canvas-Size": result["resolution"],
                 },

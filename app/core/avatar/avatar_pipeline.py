@@ -35,7 +35,7 @@ def process_avatar_pipeline(
     image_bytes: bytes,
     style: str = "realistic",
     halo_color: str = "auto",
-    doodle_accent: str = "auto",
+    doodle_accent: str = "none",
     quality: str = "standard",
     include_base64: bool = False,
     custom_prompt: str | None = None,
@@ -109,7 +109,7 @@ def process_avatar_pipeline(
         prompt += (
             "\nCorrection for this render: keep the person as the original photographic foreground. Keep the source head "
             "angle, gaze, eyelids, mouth posture and lighting. Preserve the original skin and hair texture. Make only "
-            "framing and background changes. Put the chosen halo and accent behind the photographed person."
+            "framing and background changes. Follow the halo and background decoration instructions above."
         )
 
     # 6. Save generated PNG to outputs directory

@@ -68,10 +68,6 @@ HALO_PALETTE: dict[str, dict[str, str]] = {
 }
 
 DOODLE_STYLES: dict[str, str] = {
-    "crown": (
-        "a cute minimalist hand-drawn outlined 3-point king/queen crown doodle floating playfully above the hair "
-        "near the top-left, accompanied by two delicate radiating action dashes"
-    ),
     "heart": (
         "a cute minimalist hand-drawn outlined heart doodle floating playfully beside the character on the circular badge, "
         "accompanied by two delicate accent dashes"
@@ -95,7 +91,7 @@ Inspect the person's photo with extreme forensic precision:
    - true ONLY if teeth are genuinely parted, exposed, and visibly seen in the photograph!
    - false if the mouth is closed, lips are touching/shut, or if it is a closed-mouth/closed-lip smile with NO teeth visible!
    - ABSOLUTELY NEVER hallucinate or assume teeth if the lips are closed!
-4. `hair_details`: Exact hair style, texture, volume, parting, bangs/fringe, color, and maturity (e.g., "cropped salt-and-pepper hair with receding hairline, natural volume on sides and crown, realistic grey and black strands", "thick voluminous textured dark hair with styled fringe").
+4. `hair_details`: Exact hair style, texture, volume, parting, bangs/fringe, color, and maturity (e.g., "cropped salt-and-pepper hair with receding hairline, natural volume on the sides and top, realistic grey and black strands", "thick voluminous textured dark hair with styled fringe").
 5. `eyewear_on_face`: true only when frames and lenses are visibly worn over the eyes; false when absent;
    null when you cannot tell. Frames on the head, collar or in a hand do not qualify.
    `eyewear`: description of confirmed eyewear worn on the face, otherwise null.
@@ -107,7 +103,7 @@ Inspect the person's photo with extreme forensic precision:
 8. `upper_garment`: Exact description of upper clothing (e.g., "light sky-blue and white botanical foliage leaf print button-down shirt with spread collar", "dark navy suit jacket with white shirt and red tie").
 9. `distinctive_features`: Small bindi, forehead lines, laugh lines, earrings, necklace, or null.
 10. `recommended_halo_color`: Best complementary pastel halo color from ("soft_blue", "periwinkle", "lavender", "blush_pink", "mint_green", "warm_amber").
-11. `recommended_doodle`: "crown" (for regal/confident/men), "heart" (for warm/charming/women), or "sparks".
+11. `recommended_doodle`: "none", "heart", "sparks", or "stars". Prefer "none" for a clean halo.
 12. `face_box_2d`: [ymin, xmin, ymax, xmax] integers scaled 0 to 1000 tightly around the face and hair.
 
 Return STRICTLY valid JSON:
@@ -124,7 +120,7 @@ Return STRICTLY valid JSON:
   "upper_garment": "...",
   "distinctive_features": null,
   "recommended_halo_color": "soft_blue",
-  "recommended_doodle": "crown",
+  "recommended_doodle": "none",
   "face_box_2d": [120, 280, 520, 720]
 }"""
 
@@ -144,7 +140,7 @@ def _build_fallback_identity() -> dict[str, Any]:
         "upper_garment": "stylish upper garment faithfully matching the uploaded photo",
         "distinctive_features": None,
         "recommended_halo_color": "soft_blue",
-        "recommended_doodle": "crown",
+        "recommended_doodle": "none",
         "face_box_2d": None,
     }
 
@@ -185,9 +181,9 @@ def analyze_avatar_identity(
         if halo not in HALO_PALETTE:
             halo = "soft_blue"
 
-        doodle = str(parsed.get("recommended_doodle") or ("heart" if gender == "female" else "crown")).strip().lower()
+        doodle = str(parsed.get("recommended_doodle") or "none").strip().lower()
         if doodle not in DOODLE_STYLES:
-            doodle = "heart" if gender == "female" else "crown"
+            doodle = "none"
 
         on_face = parsed.get("eyewear_on_face")
         on_face = on_face if isinstance(on_face, bool) else None
@@ -237,24 +233,30 @@ def analyze_avatar_identity(
         return _build_fallback_identity()
 
 
-def resolve_halo_and_doodle(
+def _resolve_avatar_decoration(
     avatar_info: dict[str, Any],
-    requested_halo: str = "auto",
-    requested_doodle: str = "auto",
+    requested_halo: str,
+    requested_doodle: str,
 ) -> tuple[dict[str, str], str]:
-    """Resolve halo color palette entry and doodle description."""
     halo_key = (requested_halo or "auto").strip().lower()
     if halo_key == "auto":
         halo_key = avatar_info.get("recommended_halo_color", "soft_blue")
     halo_entry = HALO_PALETTE.get(halo_key, HALO_PALETTE["soft_blue"])
 
-    doodle_key = (requested_doodle or "auto").strip().lower()
+    doodle_key = (requested_doodle or "none").strip().lower()
     if doodle_key == "auto":
-        gender = avatar_info.get("gender", "unspecified")
-        doodle_key = avatar_info.get("recommended_doodle") or ("heart" if gender == "female" else "crown")
-    doodle_desc = DOODLE_STYLES.get(doodle_key, DOODLE_STYLES["crown"])
+        doodle_key = str(avatar_info.get("recommended_doodle") or "none").strip().lower()
+    return halo_entry, doodle_key if doodle_key in DOODLE_STYLES else "none"
 
-    return halo_entry, doodle_desc
+
+def resolve_halo_and_doodle(
+    avatar_info: dict[str, Any],
+    requested_halo: str = "auto",
+    requested_doodle: str = "none",
+) -> tuple[dict[str, str], str]:
+    """Resolve halo color palette entry and doodle description."""
+    halo_entry, doodle_key = _resolve_avatar_decoration(avatar_info, requested_halo, requested_doodle)
+    return halo_entry, DOODLE_STYLES[doodle_key]
 
 
 def check_realistic_avatar(source: Image.Image, generated: Image.Image) -> str | None:
@@ -299,20 +301,16 @@ def build_avatar_stylized_prompt(
     avatar_info: dict[str, Any],
     style: str = "realistic",
     halo_color: str = "auto",
-    doodle_accent: str = "auto",
+    doodle_accent: str = "none",
     custom_prompt: str | None = None,
 ) -> tuple[str, str, str]:
     """Construct the generation prompt for the selected avatar style.
     
     Returns (prompt, resolved_halo_name, resolved_doodle_name).
     """
-    halo_entry, doodle_desc = resolve_halo_and_doodle(avatar_info, halo_color, doodle_accent)
+    halo_entry, doodle_key = _resolve_avatar_decoration(avatar_info, halo_color, doodle_accent)
+    doodle_desc = DOODLE_STYLES[doodle_key]
     resolved_halo_name = halo_entry["name"]
-
-    doodle_key = (doodle_accent or "auto").strip().lower()
-    if doodle_key == "auto":
-        gender = avatar_info.get("gender", "unspecified")
-        doodle_key = avatar_info.get("recommended_doodle") or ("heart" if gender == "female" else "crown")
     resolved_doodle_name = doodle_key
 
     style_norm = normalize_avatar_style(style)
@@ -368,7 +366,8 @@ def build_avatar_stylized_prompt(
             "and fine detail. "
             f"Replace the background with solid off-white (#FAF8F5) and a {halo_entry['desc']} behind the person. "
             f"{accent}{background_direction} "
-            "Keep decorative styling behind the person. Leave the face, hair and clothing free of drawn outlines, "
+            "Keep decorative styling behind the person. Keep the backdrop free of crown icons and royal emblems. "
+            "Leave the face, hair and clothing free of drawn outlines, "
             "smoothing, beauty retouching or painted shading. If a pose adjustment would change the person's facial "
             "features or expression, keep the source pose and adjust only the crop, lighting and backdrop."
         )
@@ -416,7 +415,7 @@ def build_avatar_stylized_prompt(
             "drawn in charming, clean, delicate minimalist vector lines."
         )
     else:
-        doodle_clause = "DOODLE ACCENTS: Minimalist, clean graphic styling."
+        doodle_clause = "Keep the circle and the surrounding background plain and undecorated."
 
     skin_desc = avatar_info.get("skin_tone_and_complexion") or "natural authentic skin tone matching <image1>"
     hair_desc = avatar_info.get("hair_details") or "authentically styled hair"
@@ -493,6 +492,7 @@ def build_avatar_stylized_prompt(
 
     if custom_prompt and custom_prompt.strip():
         sections.append(f"Additional creative direction for background and presentation only: {custom_prompt.strip()}")
+    sections.append("Keep the backdrop free of crown icons and royal emblems.")
 
     full_prompt = " ".join(sections)
     return full_prompt, resolved_halo_name, resolved_doodle_name

@@ -61,13 +61,15 @@ class TestAvatarStudio(unittest.TestCase):
 
     def test_resolve_halo_and_doodle(self):
         """Verify halo color and doodle accent resolution logic."""
-        halo, doodle = resolve_halo_and_doodle({"gender": "female", "recommended_halo_color": "lavender"}, "auto", "auto")
+        halo, doodle = resolve_halo_and_doodle(
+            {"gender": "female", "recommended_halo_color": "lavender", "recommended_doodle": "heart"}, "auto", "auto",
+        )
         self.assertEqual(halo["name"], "lavender")
         self.assertIn("heart", doodle)
 
         halo_m, doodle_m = resolve_halo_and_doodle({"gender": "male", "recommended_halo_color": "soft_blue"}, "auto", "auto")
         self.assertEqual(halo_m["name"], "soft_blue")
-        self.assertIn("crown", doodle_m)
+        self.assertEqual(doodle_m, "")
 
         halo_exp, doodle_exp = resolve_halo_and_doodle({"gender": "female"}, "mint_green", "sparks")
         self.assertEqual(halo_exp["name"], "mint_green")
@@ -85,7 +87,7 @@ class TestAvatarStudio(unittest.TestCase):
         self.assertEqual(cropped.getpixel((599, 799)), (255, 0, 0))
 
     def test_build_avatar_stylized_prompt_male_suit_glasses(self):
-        """Verify prompt construction for masculine avatar with suit, tie, glasses, and crown."""
+        """Verify prompt construction for an avatar with suit, tie, glasses and sparks."""
         avatar_info = {
             "gender": "male",
             "expression": "confident subtle smile",
@@ -95,24 +97,24 @@ class TestAvatarStudio(unittest.TestCase):
             "upper_garment": "black tailored suit blazer, white collared shirt, vibrant red necktie, and pocket square",
             "distinctive_features": None,
             "recommended_halo_color": "soft_blue",
-            "recommended_doodle": "crown",
+            "recommended_doodle": "sparks",
         }
         prompt, halo, doodle = build_avatar_stylized_prompt(
             avatar_info=avatar_info,
             style="vector_art",
             halo_color="soft_blue",
-            doodle_accent="crown",
+            doodle_accent="sparks",
         )
 
         self.assertEqual(halo, "soft_blue")
-        self.assertEqual(doodle, "crown")
+        self.assertEqual(doodle, "sparks")
         self.assertIn("AVATAR PORTRAIT", prompt)
         self.assertIn("EXACT FACIAL LIKENESS MANDATE", prompt)
         self.assertIn("MANDATORY EYEWEAR LOCK", prompt)
         self.assertIn("thin rectangular wireframe eyeglasses", prompt)
         self.assertIn("red necktie", prompt)
         self.assertIn("circular disc badge", prompt)
-        self.assertIn("crown doodle", prompt)
+        self.assertIn("sparkle star doodles", prompt)
         self.assertIn("ABSOLUTELY NO ARTIFICIAL FACIAL SLIMMING", prompt)
         self.assertIn("clear iris, hair, eyebrow and facial detail", prompt)
 
@@ -148,6 +150,7 @@ class TestAvatarStudio(unittest.TestCase):
     def test_realistic_avatar_allows_gentle_pose_and_lighting_edits_with_expression_lock(self):
         prompt, halo, doodle = build_avatar_stylized_prompt(
             {"gender": "female", "recommended_halo_color": "blush_pink", "recommended_doodle": "heart"},
+            doodle_accent="auto",
             custom_prompt="use a softer halo",
         )
         self.assertEqual((halo, doodle), ("blush_pink", "heart"))
@@ -163,6 +166,20 @@ class TestAvatarStudio(unittest.TestCase):
         self.assertIn("Keep decorative styling behind the person", prompt)
         for cue in ("digital strokes", "vector lines", "character portrait", "CLOSED-LIP MOUTH LOCK"):
             self.assertNotIn(cue, prompt)
+
+    def test_crown_requests_and_legacy_auto_recommendations_use_plain_halo(self):
+        for style in ("realistic", "vector_art"):
+            for selection in ("crown", "auto", "none"):
+                with self.subTest(style=style, selection=selection):
+                    prompt, halo, accent = build_avatar_stylized_prompt(
+                        {"recommended_halo_color": "soft_blue", "recommended_doodle": "crown"},
+                        style=style,
+                        doodle_accent=selection,
+                    )
+                    self.assertEqual((halo, accent), ("soft_blue", "none"))
+                    self.assertIn("plain and undecorated", prompt)
+                    self.assertIn("backdrop free of crown icons", prompt)
+        self.assertEqual(build_avatar_stylized_prompt({"recommended_doodle": "heart"})[2], "none")
 
     @patch("app.api.avatar.validate_and_read_image")
     def test_avatar_api_rejects_unknown_style_before_recognition(self, validate_image):
@@ -261,7 +278,7 @@ class TestAvatarStudio(unittest.TestCase):
             avatar_url="https://example.com/outputs/avatar_test123_avatar.png",
             style="vector_art",
             halo_color="soft_blue",
-            doodle_accent="crown",
+            doodle_accent="none",
             identity_features=identity,
             resolution="1024x1024",
             processing_time_sec=1.45,
@@ -313,7 +330,7 @@ class TestAvatarStudio(unittest.TestCase):
         self.assertEqual(result["resolution"], "2048x2048")
         self.assertEqual(mock_gpu.call_args.kwargs["width"], 2048)
         self.assertEqual(result["halo_color"], "soft_blue")
-        self.assertEqual(result["doodle_accent"], "crown")
+        self.assertEqual(result["doodle_accent"], "none")
         mock_gpu.assert_called_once()
 
     def test_routes_registered_in_fastapi_openapi(self):
@@ -374,6 +391,8 @@ class TestAvatarStudio(unittest.TestCase):
         self.assertIn("avatarStyleSelect", index_html)
         self.assertIn("avatarHaloSelect", index_html)
         self.assertIn("avatarDoodleSelect", index_html)
+        self.assertIn('<option value="none" selected>Clean Halo Only</option>', index_html)
+        self.assertNotIn('<option value="crown">', index_html)
         self.assertIn("generateStylizedAvatar()", index_html)
         self.assertIn("/api/generate-avatar", index_html)
         self.assertIn("switchAvatarOutputView", index_html)

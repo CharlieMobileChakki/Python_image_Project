@@ -28,7 +28,7 @@ class AvatarGenerationResponse(BaseModel):
     avatar_base64: str | None = Field(default=None, description="Base64 data URI if requested")
     style: str = Field(default="vector_art", description="Artistic style used (vector_art, digital_illustration, etc.)")
     halo_color: str = Field(default="soft_blue", description="Pastel circular backdrop halo color")
-    doodle_accent: str = Field(default="crown", description="Minimalist doodle accent (crown, heart, sparks, none)")
+    doodle_accent: str = Field(default="none", description="Doodle accent (none, heart, sparks, stars)")
     identity_features: AvatarIdentityFeatures | None = Field(default=None, description="Extracted visual and outfit identity features")
     resolution: str = Field(default="1536x1536", description="Output resolution")
     processing_time_sec: float = Field(default=0.0, description="Total pipeline latency in seconds")

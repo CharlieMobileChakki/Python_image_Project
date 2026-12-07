@@ -616,12 +616,11 @@
           <div class="setting-item">
             <label for="avatarDoodleSelect">Doodle Accent:</label>
             <select id="avatarDoodleSelect" class="studio-select" style="min-width: 140px;">
-              <option value="auto" selected>⚡ Auto (Crown/Heart)</option>
-              <option value="crown">👑 Crown Doodle</option>
+              <option value="none" selected>Clean Halo Only</option>
+              <option value="auto">Auto</option>
               <option value="heart">♡ Outlined Heart</option>
               <option value="sparks">✨ Sparks &amp; Dashes</option>
               <option value="stars">⭐ Twinkle Stars</option>
-              <option value="none">Clean Halo Only</option>
             </select>
           </div>
 
@@ -2250,7 +2249,7 @@
           <span class="telemetry-item">Resolution: <strong>${data.resolution || ''}</strong></span>
           <span class="telemetry-item">Style: <strong>${data.style || 'realistic'}</strong></span>
           <span class="telemetry-item">Halo: <strong>${data.halo_color || 'soft_blue'}</strong></span>
-          <span class="telemetry-item">Doodle: <strong>${data.doodle_accent || 'crown'}</strong></span>
+          <span class="telemetry-item">Doodle: <strong>${data.doodle_accent || 'none'}</strong></span>
           <span class="telemetry-item">Time: <strong>${data.processing_time_sec || ((performance.now() - tStart) / 1000).toFixed(1)}s</strong></span>
           <span class="telemetry-item">Engine: <strong>${data.gpu_name || data.engine || 'Seedream 5.0 Flash'}</strong></span>
         `;
