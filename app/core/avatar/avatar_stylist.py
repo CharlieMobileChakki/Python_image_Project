@@ -1,8 +1,4 @@
-"""Styling and prompt engineering engine for AI Stylized Avatar Profile Pictures.
-
-Specialized for generating modern 2D digital vector art avatar profile cards
-with circular pastel halo backdrops and cute minimalist hand-drawn doodle accents.
-"""
+"""Portrait analysis and styling for photographic and illustrated avatars."""
 from __future__ import annotations
 
 import json
@@ -14,6 +10,16 @@ from typing import Any
 from PIL import Image
 
 logger = logging.getLogger(__name__)
+
+AVATAR_STYLES = ("realistic", "vector_art", "digital_illustration", "anime_portrait")
+
+
+def normalize_avatar_style(style: str) -> str:
+    style = (style or "").strip().lower() or "realistic"
+    if style not in AVATAR_STYLES:
+        raise ValueError(f"Unsupported avatar style. Choose one of {', '.join(AVATAR_STYLES)}.")
+    return style
+
 
 # Standard pastel halo color palette
 HALO_PALETTE: dict[str, dict[str, str]] = {
@@ -79,7 +85,7 @@ DOODLE_STYLES: dict[str, str] = {
     "none": "",
 }
 
-AVATAR_VISION_PROMPT = """You are a master digital portrait painter and character artist analyzing ONE user photo to transform it into a premium semi-realistic digital art avatar profile picture (as seen in high-end character illustration lookbooks).
+AVATAR_VISION_PROMPT = """Analyze ONE user portrait. Report observable details of the source photo without proposing edits.
 
 Inspect the person's photo with extreme forensic precision:
 1. `gender`: "female" | "male" | "unspecified"
@@ -123,9 +129,8 @@ Return STRICTLY valid JSON:
 }"""
 
 
-def _build_fallback_identity(avatar_img: Image.Image) -> dict[str, Any]:
+def _build_fallback_identity() -> dict[str, Any]:
     """Deterministic fallback identity analysis when OpenAI API is unconfigured."""
-    w, h = avatar_img.size
     return {
         "gender": "unspecified",
         "expression": "natural subtle smile with closed lips",
@@ -140,7 +145,7 @@ def _build_fallback_identity(avatar_img: Image.Image) -> dict[str, Any]:
         "distinctive_features": None,
         "recommended_halo_color": "soft_blue",
         "recommended_doodle": "crown",
-        "face_box_2d": [int(100 * h / max(1, h)), int(200 * w / max(1, w)), int(550 * h / max(1, h)), int(800 * w / max(1, w))],
+        "face_box_2d": None,
     }
 
 
@@ -154,7 +159,7 @@ def analyze_avatar_identity(
     key = (api_key or os.getenv("OPENAI_API_KEY", "")).strip()
     if not key or key == "none":
         logger.info("OPENAI_API_KEY not configured; using deterministic avatar analysis fallback.")
-        return _build_fallback_identity(avatar_img)
+        return _build_fallback_identity()
 
     try:
         from app.core.ai_generation.tryon_stylist import _call_openai_json, _vision_message_for_image
@@ -162,7 +167,7 @@ def analyze_avatar_identity(
         parsed = _call_openai_json(
             AVATAR_VISION_PROMPT,
             _vision_message_for_image(
-                "Analyze this portrait to create an exact semi-realistic digital art avatar portrait. Audit mouth/teeth meticulously.",
+                "Describe this portrait as it appears in the source image. Check mouth posture and visible teeth.",
                 avatar_img,
                 max_edge=1536,
             ),
@@ -229,7 +234,7 @@ def analyze_avatar_identity(
         }
     except Exception as exc:
         logger.warning("Avatar Vision analysis failed (%s); using fallback.", exc)
-        return _build_fallback_identity(avatar_img)
+        return _build_fallback_identity()
 
 
 def resolve_halo_and_doodle(
@@ -259,7 +264,7 @@ def build_avatar_stylized_prompt(
     doodle_accent: str = "auto",
     custom_prompt: str | None = None,
 ) -> tuple[str, str, str]:
-    """Construct the specialized Qwen prompt for 2D stylized avatar profile illustration.
+    """Construct the generation prompt for the selected avatar style.
     
     Returns (prompt, resolved_halo_name, resolved_doodle_name).
     """
@@ -272,34 +277,7 @@ def build_avatar_stylized_prompt(
         doodle_key = avatar_info.get("recommended_doodle") or ("heart" if gender == "female" else "crown")
     resolved_doodle_name = doodle_key
 
-    # Style descriptor - SEMI-REALISTIC DIGITAL ART PORTRAIT (matching high-end character illustration)
-    style_norm = (style or "realistic").strip().lower()
-    if style_norm == "realistic":
-        style_direction = (
-            "Photorealistic studio profile photograph. Preserve natural skin microtexture, age lines and individual hairs. "
-            "Keep eyes crisply in focus, with believable catchlights, soft neutral lighting and no skin smoothing."
-        )
-    elif style_norm == "digital_illustration":
-        style_direction = (
-            "Premium semi-realistic digital art character portrait painting, rich digital brushwork, "
-            "realistic anatomical lighting and three-dimensional facial volume, soft skin tones, "
-            "delicate fine outlines, polished character concept art aesthetic."
-        )
-    elif style_norm == "anime_portrait":
-        style_direction = (
-            "Masterpiece high-end webtoon/manhwa hero digital character portrait, semi-realistic anime aesthetics, "
-            "expressive realistic facial bone structure, delicate line art, smooth realistic skin shading."
-        )
-    else:  # default: vector_art / digital art portrait
-        style_direction = (
-            "Masterpiece semi-realistic stylized digital portrait illustration, high-end digital character art, "
-            "smooth dimensional facial shading with soft volumetric lighting, delicate micro-fine contours (NOT heavy cartoon lines), "
-            "natural skin tones with lifelike depth, polished modern avatar profile card aesthetic."
-        )
-
-    # Gender noun
-    gender = avatar_info.get("gender", "unspecified")
-    gender_noun = "woman" if gender == "female" else ("man" if gender == "male" else "person")
+    style_norm = normalize_avatar_style(style)
 
     # Eyewear handling - STRICT WORN-ON-FACE VERIFICATION
     eyewear = avatar_info.get("eyewear")
@@ -312,7 +290,7 @@ def build_avatar_stylized_prompt(
 
     if avatar_info.get("eyewear_on_face") is not False and eyewear and "no glass" not in eyewear.lower():
         glasses_clause = (
-            f"MANDATORY EYEWEAR LOCK: The character MUST wear identical eyeglasses exactly matching <image1> "
+            f"MANDATORY EYEWEAR LOCK: The person MUST wear identical eyeglasses exactly matching <image1> "
             f"({eyewear}) directly over their eyes. Reproduce the frame geometry, thickness, color and lens tint visible in the reference."
         )
     else:
@@ -328,6 +306,48 @@ def build_avatar_stylized_prompt(
                 "Use <image1> to determine whether eyewear is worn over the eyes. "
                 "Keep the face clear of frames whenever they are absent from the face or obscured in <image1>."
             )
+
+    if style_norm == "realistic":
+        accent = (
+            f"Place a small {doodle_key} accent on the circle, fully clear of the person's silhouette."
+            if doodle_desc else "Keep the circle plain and undecorated."
+        )
+        background_note = custom_prompt.strip()[:1000] if custom_prompt else ""
+        background_direction = f" Optional background preference: {background_note}." if background_note else ""
+        prompt = (
+            "Photorealistic studio profile photograph. Edit the supplied photo <image1> as a background replacement. "
+            "Keep the photographed person intact. Preserve facial proportions, original eye size and shape, gaze, "
+            "expression and mouth posture, skin texture and tone, hair strands, facial hair, jewelry and clothing. "
+            "Keep the original skin detail and natural lighting on the person. "
+            f"{glasses_clause} "
+            "Frame the person from the head through the upper chest in a square canvas, with the full hairline visible. "
+            f"Replace the background with solid off-white (#FAF8F5) and a {halo_entry['desc']} behind the person. "
+            f"{accent}{background_direction} "
+            "Apply all styling exclusively behind the person. Preserve their original photographic appearance and "
+            "leave the face, hair and clothing free of drawn outlines, smoothing, retouching or painted shading."
+        )
+        return prompt, resolved_halo_name, resolved_doodle_name
+
+    if style_norm == "digital_illustration":
+        style_direction = (
+            "Premium semi-realistic digital art character portrait painting, rich digital brushwork, "
+            "realistic anatomical lighting and three-dimensional facial volume, soft skin tones, "
+            "delicate fine outlines, polished character concept art aesthetic."
+        )
+    elif style_norm == "anime_portrait":
+        style_direction = (
+            "Masterpiece high-end webtoon/manhwa hero digital character portrait, semi-realistic anime aesthetics, "
+            "expressive realistic facial bone structure, delicate line art, smooth realistic skin shading."
+        )
+    else:
+        style_direction = (
+            "Masterpiece semi-realistic stylized digital portrait illustration, high-end digital character art, "
+            "smooth dimensional facial shading with soft volumetric lighting, delicate micro-fine contours (NOT heavy cartoon lines), "
+            "natural skin tones with lifelike depth, polished modern avatar profile card aesthetic."
+        )
+
+    gender = avatar_info.get("gender", "unspecified")
+    gender_noun = "woman" if gender == "female" else ("man" if gender == "male" else "person")
 
     # Facial hair clause
     facial_hair = avatar_info.get("facial_hair")

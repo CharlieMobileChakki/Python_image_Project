@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 from io import BytesIO
-from pathlib import Path
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
+from fastapi.testclient import TestClient
 import numpy as np
 from PIL import Image
 
@@ -71,6 +71,17 @@ class TestAvatarStudio(unittest.TestCase):
         self.assertEqual(halo_exp["name"], "mint_green")
         self.assertIn("sparkle", doodle_exp)
 
+    @patch("app.core.avatar.avatar_cropper.detect_face_bbox_yunet", return_value=None)
+    def test_invalid_face_box_keeps_full_source_when_detection_fails(self, detect_face):
+        image = _create_synthetic_test_photo(600, 800)
+        image.putpixel((599, 799), (255, 0, 0))
+
+        cropped = crop_bust_up_portrait(image, face_box_2d=[100, "200", 550, 800])
+
+        detect_face.assert_called_once_with(image)
+        self.assertEqual(cropped.size, image.size)
+        self.assertEqual(cropped.getpixel((599, 799)), (255, 0, 0))
+
     def test_build_avatar_stylized_prompt_male_suit_glasses(self):
         """Verify prompt construction for masculine avatar with suit, tie, glasses, and crown."""
         avatar_info = {
@@ -132,6 +143,32 @@ class TestAvatarStudio(unittest.TestCase):
         self.assertIn("unobstructed eyes and a bare nose bridge", prompt)
         self.assertNotIn("wireframe glasses", prompt)
 
+    def test_realistic_avatar_styles_only_the_background(self):
+        prompt, halo, doodle = build_avatar_stylized_prompt(
+            {"gender": "female", "recommended_halo_color": "blush_pink", "recommended_doodle": "heart"},
+            custom_prompt="use a softer halo",
+        )
+        self.assertEqual((halo, doodle), ("blush_pink", "heart"))
+        self.assertIn("Edit the supplied photo <image1> as a background replacement", prompt)
+        self.assertIn("original eye size and shape", prompt)
+        self.assertIn("small heart accent on the circle", prompt)
+        self.assertIn("Optional background preference: use a softer halo", prompt)
+        self.assertIn("Apply all styling exclusively behind the person", prompt)
+        for cue in ("digital strokes", "vector lines", "character portrait", "CLOSED-LIP MOUTH LOCK"):
+            self.assertNotIn(cue, prompt)
+
+    @patch("app.api.avatar.validate_and_read_image")
+    def test_avatar_api_rejects_unknown_style_before_recognition(self, validate_image):
+        with TestClient(main_app) as client:
+            response = client.post(
+                "/api/generate-avatar",
+                files={"file": ("portrait.jpg", _image_to_jpeg_bytes(_create_synthetic_test_photo()), "image/jpeg")},
+                data={"style": "photo"},
+            )
+        self.assertEqual(response.status_code, 422)
+        self.assertIn("Unsupported avatar style", response.json()["detail"])
+        validate_image.assert_not_called()
+
     def test_build_avatar_stylized_prompt_female_floral_dress(self):
         """Verify prompt construction for feminine avatar with floral dress, bindi, and heart doodle."""
         avatar_info = {
@@ -172,7 +209,7 @@ class TestAvatarStudio(unittest.TestCase):
             "upper_garment": "black tailored suit with red tie",
             "distinctive_features": None,
         }
-        prompt, halo, doodle = build_avatar_stylized_prompt(avatar_info)
+        prompt, halo, doodle = build_avatar_stylized_prompt(avatar_info, style="vector_art")
         self.assertIn("STRICT CLOSED-LIP MOUTH LOCK (ABSOLUTELY ZERO TEETH VISIBLE)", prompt)
         self.assertIn("CRITICAL MANDATE: The character's mouth MUST BE CLOSED with lips resting naturally together!", prompt)
         self.assertIn("ABSOLUTELY DO NOT open the mouth, DO NOT expose teeth", prompt)
@@ -192,7 +229,7 @@ class TestAvatarStudio(unittest.TestCase):
             "upper_garment": "navy blue floral dress",
             "distinctive_features": None,
         }
-        prompt, halo, doodle = build_avatar_stylized_prompt(avatar_info)
+        prompt, halo, doodle = build_avatar_stylized_prompt(avatar_info, style="vector_art")
         self.assertIn("MOUTH & TEETH: The person in <image1> has an open smile showing teeth", prompt)
         self.assertNotIn("STRICT CLOSED-LIP MOUTH LOCK", prompt)
         self.assertNotIn("NO exposed teeth", prompt)

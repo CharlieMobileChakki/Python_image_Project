@@ -3,7 +3,7 @@
 Orchestrates:
 1. Intelligent bust-up portrait cropping via YuNet neural face detection.
 2. Forensic facial and outfit analysis via ChatGPT Vision (with deterministic fallback).
-3. 2D vector art prompt synthesis with pastel circular halo badge and minimalist doodles.
+3. Prompt synthesis for the selected portrait style with optional doodle accents.
 4. Conditioned image generation through Seedream via Flux1.ai.
 5. High-definition native PNG persistence and response serialization.
 """
@@ -20,6 +20,7 @@ from app.core.avatar.avatar_cropper import crop_bust_up_portrait
 from app.core.avatar.avatar_stylist import (
     analyze_avatar_identity,
     build_avatar_stylized_prompt,
+    normalize_avatar_style,
 )
 from app.core.ai_generation.flux1_client import FLUX1_MODEL_LABEL, generate_image_via_flux1
 from app.core.image_processing import image_to_base64_data_uri, load_image_bytes
@@ -40,6 +41,7 @@ def process_avatar_pipeline(
     job_id: str | None = None,
 ) -> dict[str, Any]:
     """Execute the complete stylized avatar generation pipeline for a user photo."""
+    style = normalize_avatar_style(style)
     t_start = time.perf_counter()
     job_id = job_id or f"avatar_{uuid.uuid4().hex[:12]}"
 

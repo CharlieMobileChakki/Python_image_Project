@@ -6,9 +6,7 @@ using the YuNet neural network face detector with robust portrait fallback.
 from __future__ import annotations
 
 import logging
-import os
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 from PIL import Image, ImageEnhance, ImageStat
@@ -73,7 +71,11 @@ def crop_bust_up_portrait(
     has_face = False
 
     # 1. Check Vision face_box_2d [ymin, xmin, ymax, xmax] (0..1000 scale)
-    if face_box_2d and len(face_box_2d) == 4:
+    if (
+        isinstance(face_box_2d, (list, tuple))
+        and len(face_box_2d) == 4
+        and all(type(coordinate) is int and 0 <= coordinate <= 1000 for coordinate in face_box_2d)
+    ):
         ymin, xmin, ymax, xmax = face_box_2d
         fx1 = max(0, int(xmin * w / 1000.0))
         fy1 = max(0, int(ymin * h / 1000.0))
@@ -90,28 +92,24 @@ def crop_bust_up_portrait(
             if fx2 - fx1 >= 32 and fy2 - fy1 >= 32:
                 has_face = True
 
-    # 3. Fallback: Upper-center portrait crop
+    # Keep the full reference when the face position is unknown.
     if not has_face:
-        fx1 = int(w * 0.25)
-        fy1 = int(h * 0.10)
-        fx2 = int(w * 0.75)
-        fy2 = int(h * 0.55)
+        reference = avatar_rgb.copy()
+        reference.thumbnail((target_size, target_size), Image.Resampling.LANCZOS)
+        return reference
 
-    fw = max(1.0, float(fx2 - fx1))
-    fh = max(1.0, float(fy2 - fy1))
+    fh = float(fy2 - fy1)
     cx = (fx1 + fx2) / 2.0
-    cy = (fy1 + fy2) / 2.0
 
     # Expand to bust-up framing:
     # - Top: include full hair volume + comfortable headroom (0.65 * fh above face top)
     # - Bottom: include neck, collar, shoulders, and upper chest (1.80 * fh below face bottom)
-    # - Sides: include shoulders and hair sides (1.40 * fw on each side of face center)
     crop_top = max(0.0, fy1 - 0.65 * fh)
     crop_bottom = min(float(h), fy2 + 1.80 * fh)
     crop_height = crop_bottom - crop_top
 
     # Make width roughly proportional for bust-up avatar (near square 1:1 or 4:5)
-    desired_width = crop_height * 0.95
+    desired_width = max(crop_height * 0.95, fx2 - fx1)
     crop_left = max(0.0, cx - desired_width / 2.0)
     crop_right = min(float(w), cx + desired_width / 2.0)
 

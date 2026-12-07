@@ -16,6 +16,7 @@ from app.api.studio_routes import (
     validate_and_read_image,
 )
 from app.core.avatar import process_avatar_pipeline
+from app.core.avatar.avatar_stylist import normalize_avatar_style
 from app.core.pipeline import OUTPUT_DIR
 from app.schemas import AvatarGenerationResponse
 
@@ -46,9 +47,12 @@ async def generate_avatar_endpoint(
     include_base64: bool = Form(False, description="Include Base64 data URI in JSON"),
     custom_prompt: str | None = Form(None, description="Optional extra custom creative direction"),
 ) -> Any:
-    """Direct API to generate a stylized vector avatar profile card from a user photo."""
+    """Generate a photographic or illustrated profile portrait from a user photo."""
     try:
+        style = normalize_avatar_style(style)
         image_bytes = await validate_and_read_image(file, expected="portrait")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     finally:
         await file.close()
 
@@ -108,7 +112,7 @@ async def generate_avatar_endpoint(
                 media_type="image/png",
                 filename=png_path.name,
                 headers={
-                    "X-Avatar-Style": result.get("style", "vector_art"),
+                    "X-Avatar-Style": result.get("style", style),
                     "X-Avatar-Halo": result.get("halo_color", "soft_blue"),
                     "X-Avatar-Doodle": result.get("doodle_accent", "crown"),
                     "X-Execution-Time-Ms": str(result.get("execution_time_ms", 0)),
