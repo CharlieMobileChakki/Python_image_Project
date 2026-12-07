@@ -19,7 +19,7 @@ from app.core.ai_generation import (
     is_jewelry_domain,
 )
 from app.core.ai_generation.flux1_client import FLUX1_MODEL_LABEL, FLUX1_PARALLEL_JOBS, generate_image_via_flux1, generate_jewelry_via_flux1
-from app.core.ai_generation.prompt_generator import APPAREL_ONLY_CATEGORIES
+from app.core.ai_generation.prompt_generator import APPAREL_ONLY_CATEGORIES, review_jewelry_source_design
 from app.core.image_processing import (
     calibrate_product_colors,
     image_to_base64_data_uri,
@@ -868,6 +868,9 @@ def execute_jewelry_studio_pipeline(
     gpu_time_ms = round((time.perf_counter() - t_gpu_start) * 1000, 2)
     if generated.size != canvas_size:
         raise RuntimeError("Flux1.ai did not return a native 2048x2048 jewelry image.")
+    if jewelry_plan.get("review_source_design"):
+        reference = references if isinstance(references, Image.Image) else references[0]
+        review_jewelry_source_design(reference, generated, jewelry_plan)
 
     out_filename = f"{job_id}_jewelry_{cat}.png"
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)

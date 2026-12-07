@@ -128,8 +128,10 @@ def test_studio_routes_extract_the_requested_products_from_the_same_worn_photo(m
     jewelry = {
         **recognition, "subject": "jewelry", "product_evidence": "Bridal necklace and earrings plus a ring",
         "jewelry_item": {"item_count": 7, "products": [
-            {"category": "jewelry_set", "recognized_label": "Bridal necklace and earrings", "item_count": 3,
-             "visible_piece_types": ["necklace", "earrings"], "box_2d": None, "source_position": "ears and neck"},
+            {"category": "necklace", "recognized_label": "Bridal necklace", "item_count": 1,
+             "visible_piece_types": ["necklace"], "box_2d": None, "source_position": "around the neck"},
+            {"category": "earrings", "recognized_label": "Bridal earring pair", "item_count": 2,
+             "visible_piece_types": ["earrings"], "box_2d": None, "source_position": "at both ears"},
             {"category": "ring", "recognized_label": "Floral ring", "item_count": 1,
              "box_2d": [600, 300, 850, 500], "source_position": "image-left hand"},
             {"category": "blouse", "recognized_label": "Embroidered blouse", "item_count": 1},
@@ -148,6 +150,8 @@ def test_studio_routes_extract_the_requested_products_from_the_same_worn_photo(m
         if "The requested subject is jewelry" in system_prompt:
             assert "fabric-bound embroidery" in system_prompt
             result = jewelry
+        elif system_prompt.startswith("Compare two photos for catalog jewelry fidelity"):
+            result = {"status": "match"}
         elif "The requested subject is wearable clothing" in system_prompt:
             assert "even if the jewelry is larger or more prominent" in system_prompt
             result = cloth
@@ -176,10 +180,10 @@ def test_studio_routes_extract_the_requested_products_from_the_same_worn_photo(m
 
     assert jewelry_response.status_code == 200, jewelry_response.text
     assert cloth_response.status_code == 200, cloth_response.text
-    assert [item["category"] for item in jewelry_response.json()["garments"]] == ["jewelry_set", "ring"]
+    assert [item["category"] for item in jewelry_response.json()["garments"]] == ["necklace", "earrings", "ring"]
     assert [item["category"] for item in cloth_response.json()["garments"]] == ["upper_clothes"]
-    assert jewelry_generation.call_count == 2
-    assert "ears and neck" in jewelry_generation.call_args_list[0].kwargs["prompt"]
+    assert jewelry_generation.call_count == 3
+    assert "around the neck" in jewelry_generation.call_args_list[0].kwargs["prompt"]
     assert "Remove the wearer, clothing" in jewelry_generation.call_args_list[0].kwargs["prompt"]
     cloth_generation.assert_called_once()
     assert "Remove body-worn jewelry" in cloth_generation.call_args.kwargs["prompt"]

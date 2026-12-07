@@ -2886,6 +2886,7 @@ with an aggregate count, a description of the whole photo, or a list of jewelry 
         "visible_piece_types": [],
         "piece_descriptor": "",
         "jewelry_description": "",
+        "visible_design_details": [],
         "source_position": "",
         "source_angle": "",
         "box_2d": null
@@ -2893,14 +2894,19 @@ with an aggregate count, a description of the whole photo, or a list of jewelry 
     ]
   }
 }
-Fill the template from the photo and repeat the entry for every identified product. Before returning, check whether
-the forehead ornament, nose ornament, each wrist stack or each visible ring was missed. Within products, create one entry per
-standalone item, matching pair, or coordinated set. A necklace with its matching earrings is one jewelry_set.
-An unrelated necklace and matching earring pair are two products. Look for shared motifs, settings and fringe
-to recognize a set. Proximity and metal color alone are insufficient. Every visible piece belongs to just one
-product. Keep a coordinated stack of bangles together. Use a positive integer item_count when the visible pieces
-can be counted and null when the exact count is obscured. Do not add unseen pieces. Describe rings and rigid
-bangles in ring_construction or bangle_construction when useful. Give tight [ymin, xmin, ymax, xmax] bounds in
+Fill the template from the photo and repeat the entry for every identified product. Check the forehead, nose,
+neck, ears, both wrists, and fingers for missed ornaments. A matching necklace and earring pair are TWO
+products: one necklace entry and one earrings entry. Never group different types into a jewelry_set even if
+they were sold together or share the same motifs. Keep both visible matching earrings together in ONE entry
+with item_count 2 and bounds covering both. If only one earring is visible, record one and do not infer a second.
+Keep a coordinated stack of bangles together. List independently worn necklaces and distinct earring pairs
+separately. Every visible piece belongs to just one product. Use a positive integer item_count when the pieces
+can be counted and null when the exact count is obscured. Do not add unseen pieces. Describe only verified
+features of each target in visible_design_details: visible stone shapes, number and arrangement, alternating
+links, pendant and drop layout, settings, cutouts, asymmetry, and surface decoration as applicable. Omit exact
+counts for details that cannot be counted. Follow the source's order from left to right or top to bottom.
+Describe rings and rigid bangles in ring_construction or bangle_construction when useful.
+Give tight [ymin, xmin, ymax, xmax] bounds in
 0–1000 coordinates for each product, or null if it cannot be boxed reliably. Always give an observed source_position
 to distinguish nearby products. Category hints are secondary to the photo.
 """.strip()
@@ -2964,6 +2970,24 @@ def _jewelry_stand_kinds(jewelry_data: dict[str, Any]) -> list[str]:
         if jewelry_data.get("bangle_construction") or _RIGID_WRIST_PIECE.search(evidence):
             return ["bangle"]
     return ["other"]
+
+
+def _jewelry_product_types(product: dict[str, Any]) -> set[str]:
+    visible = product.get("visible_piece_types")
+    category = str(product.get("category") or "").replace("_and_", " and ")
+    entries = visible if isinstance(visible, list) and visible else re.split(r"\s+and\s+|[+&,/]", category.lower())
+    types = set()
+    for entry in entries:
+        if isinstance(entry, str):
+            normalized = re.sub(r"[^a-z0-9]+", "_", entry.lower()).strip("_")
+            if normalized not in {"", "auto", "jewelry", "jewellery", "jewelry_set", "jewellery_set", "other", "unknown"}:
+                types.add(_jewelry_stand_kind(normalized) or normalized)
+    return types
+
+
+def _is_mixed_jewelry_product(product: dict[str, Any]) -> bool:
+    category = re.sub(r"[^a-z0-9]+", "_", str(product.get("category", "")).lower()).strip("_")
+    return category in {"jewelry_set", "jewellery_set"} or len(_jewelry_product_types(product)) > 1
 
 
 def _jewelry_stand_instructions(kinds: list[str]) -> list[str]:
@@ -3039,6 +3063,19 @@ def _build_final_jewelry_prompt(jewelry_data: dict[str, Any], custom_prompt: str
         if position := jewelry_data.get("source_position"):
             scope += f" Find it at this source position: {position}."
         sections.insert(0, scope + " Keep its listed pieces together and omit ornaments that belong to another product.")
+    if jewelry_data.get("review_source_design"):
+        details = jewelry_data.get("visible_design_details")
+        details = [value.strip()[:300] for value in details[:12]
+                   if isinstance(value, str) and value.strip()] if isinstance(details, list) else []
+        sections.insert(int(bool(jewelry_data.get("isolate_product"))), (
+            "Edit the reference photograph. Use its visible jewelry as the design master. Preserve the exact "
+            "sequence and spacing of visible stones, links and drops, the original size of the center motif, "
+            "the decoration within each setting and any visible asymmetry. Keep these details sharp and "
+            "individually legible with soft studio light. Never add, delete, duplicate or rearrange a motif, "
+            "gem, connector, or ornament. Keep areas with unknown design out of view. If a written detail "
+            "disagrees with the photo, follow the photo."
+            + (" Visible details to retain: " + " | ".join(details) if details else "")
+        ))
     count = jewelry_data.get("item_count")
     if type(count) is int and count > 0:
         quantity = "one jewelry piece" if count == 1 else f"{count} jewelry pieces"
@@ -3112,6 +3149,38 @@ def _jewelry_vision(instruction: str, request: str, *images: Image.Image) -> dic
     if not isinstance(result, dict):
         raise ValueError("Jewelry Vision did not return an object.")
     return result
+
+
+def review_jewelry_source_design(
+    source: Image.Image, generated: Image.Image, product: dict[str, Any],
+) -> None:
+    """Reject clearly changed or unverifiable designs before publishing a product image."""
+    target = product.get("recognized_label") or product["category"]
+    count = product.get("item_count")
+    position = product.get("source_position") or "not specified"
+    try:
+        review = _jewelry_vision(
+            "Compare two photos for catalog jewelry fidelity. Image 1 is the source crop or full source. "
+            "Image 2 is the rendered product. Inspect only the named product in the source. Confirm the render "
+            "contains only that product and keeps the visible piece count, silhouette, stone shapes, arrangement, "
+            "links, pendants, drops, gaps, and distinctive decoration. Reject clear additions, omissions or "
+            "changes, including a duplicate unseen earring. Ignore differences caused by lighting, background, "
+            "stand, scale and permitted presentation angle. Do not require details that are hidden in the "
+            "source. Return only JSON with status 'match', 'mismatch', or 'unclear'. Use 'unclear' if there "
+            "is too little visual evidence to compare the product's main visible design.",
+            f"Target: {target}. Source position: {position}. Visible piece count: {count or 'obscured'}. "
+            "Check the source against the render.",
+            source, generated,
+        )
+    except (httpx.HTTPError, RuntimeError, ValueError, KeyError, IndexError, TypeError) as exc:
+        raise RuntimeError("Jewelry design review is temporarily unavailable. Please retry.") from exc
+    status = review.get("status")
+    if status == "mismatch":
+        raise ValueError(f"The generated {target} changed the visible design. Please retry with a clear close-up.")
+    if status == "unclear":
+        raise ValueError(f"Could not verify the visible design of {target}. Upload a clearer photo or close-up.")
+    if status != "match":
+        raise RuntimeError("Jewelry design review did not return a valid result. Please retry.")
 
 
 def _finalize_jewelry_plan(plan: dict[str, Any], custom_prompt: str | None) -> dict[str, Any]:
@@ -3245,6 +3314,40 @@ def analyze_jewelry_and_build_prompts(
             parsed = {}
 
     inventory = parsed.get("jewelry_item", {} if validate_upload else parsed)
+    needs_separation_review = False
+    if group_products and isinstance(inventory, dict):
+        products = inventory.get("products")
+        candidates = products if isinstance(products, list) and products else [inventory]
+        candidates = [product for product in candidates if isinstance(product, dict)]
+        single_earrings = sum(
+            product.get("item_count") == 1 and _jewelry_product_types(product) == {"earrings"}
+            for product in candidates
+        )
+        needs_separation_review = any(map(_is_mixed_jewelry_product, candidates)) or single_earrings > 1
+    if needs_separation_review:
+        observed_types = set().union(*(
+            _jewelry_product_types(product) for product in candidates
+            if str(product.get("category", "")).strip().lower() not in APPAREL_ONLY_CATEGORIES
+        ))
+        try:
+            inspected = _jewelry_vision(
+                instruction,
+                "Return the populated jewelry_item.products array. Recheck product boundaries in the original "
+                "photo. Separate different jewelry types even if their designs match. Check any individual "
+                "earrings for a visible counterpart with the same design. Keep both matching earrings in "
+                "one row, and retain any distinct visible products.",
+                image,
+            )
+        except (httpx.HTTPError, RuntimeError, ValueError, KeyError, IndexError, TypeError) as exc:
+            raise RuntimeError("Jewelry product separation is temporarily unavailable. Please retry.") from exc
+        recovered = inspected.get("jewelry_item", inspected)
+        products = recovered.get("products") if isinstance(recovered, dict) else None
+        if not isinstance(products, list) or not products or any(
+            not isinstance(product, dict) or _is_mixed_jewelry_product(product) for product in products
+        ) or not observed_types.issubset(set().union(*(_jewelry_product_types(product) for product in products))):
+            raise ValueError("Could not separate all visible jewelry products. Upload a clearer photo or close-ups.")
+        inventory = recovered
+
     product_inventory_missing = group_products and isinstance(inventory, dict) and (
         type(inventory.get("item_count")) is not int or inventory["item_count"] != 1
     ) and not inventory.get("products")
@@ -3282,7 +3385,7 @@ def analyze_jewelry_and_build_prompts(
         count = plan.get("item_count")
         products = plan.get("products")
         if products or type(count) is not int or count != 1:
-            grouping_error = "Could not identify the jewelry products or sets. Upload a clearer photo or close-ups."
+            grouping_error = "Could not identify separate jewelry products. Upload a clearer photo or close-ups."
             if not isinstance(products, list) or not products:
                 raise ValueError(grouping_error)
             product_plans = []
@@ -3291,7 +3394,7 @@ def analyze_jewelry_and_build_prompts(
             if not products:
                 raise ValueError("No jewelry product was identified in the photo.")
             for product in products:
-                if not isinstance(product, dict):
+                if not isinstance(product, dict) or _is_mixed_jewelry_product(product):
                     raise ValueError(grouping_error)
                 if not product.get("category") or not product.get("recognized_label"):
                     raise ValueError(grouping_error)
@@ -3301,6 +3404,7 @@ def analyze_jewelry_and_build_prompts(
                 product_plans.append(_finalize_jewelry_plan({
                     **product,
                     "isolate_product": len(products) > 1,
+                    "review_source_design": True,
                     "preserve_source_angle": preserve_source_angle,
                     "source_angle": str(product.get("source_angle") or "").strip()[:240] if preserve_source_angle else None,
                     "prompt_source": "openai_vision",
@@ -3309,6 +3413,9 @@ def analyze_jewelry_and_build_prompts(
 
         if str(plan.get("category", "")).strip().lower() in APPAREL_ONLY_CATEGORIES:
             raise ValueError("No jewelry product was identified in the photo.")
+        if _is_mixed_jewelry_product(plan):
+            raise ValueError("Could not separate all visible jewelry products. Upload a clearer photo or close-ups.")
+        plan["review_source_design"] = True
 
     if preserve_source_angle:
         if not plan.get("box_2d") or not plan.get("source_angle"):

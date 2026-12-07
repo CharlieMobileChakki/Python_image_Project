@@ -8,11 +8,11 @@ Local URL `http://127.0.0.1:8000/api/generate-jewelry`. In production, replace t
 
 ## Description
 
-Generates one **2048 × 2048 studio PNG** per standalone item, matching pair, or coordinated set. A necklace and its matching earrings produce one PNG together. A necklace and an unrelated earring pair produce two PNGs. Each uploaded photo contributes its own results, in upload order. The API validates all photos before starting generation.
+Generates one **2048 × 2048 studio PNG** per visible jewelry product. A necklace and two matching earrings produce two PNGs: one for the necklace and one containing both earrings. A single visible earring produces a PNG with one earring. Each uploaded photo contributes its own results, in upload order. The API validates all photos before starting generation.
 
 Photos of people wearing jewelry are supported. The API extracts the visible jewelry and removes the wearer and clothing from the product image. For overlapping ornaments, it can use the source photo and the product's observed position when a tight crop is unavailable.
 
-Standalone earrings use an ivory velvet T-bar with a visible post and base. Matching earrings shown with their necklace are mounted together on the neck bust.
+Earrings use an ivory velvet T-bar with a visible post and base. The standard product flow compares each generated image with the source before returning results. A clear design mismatch or a source too unclear to verify returns HTTP 422.
 
 For two to five angles of the same piece or matching set, use `upload_mode=same_product_views`. The API checks that the photos belong to the same product, chooses the hero reference, and sends the angles to Seedream for one catalog PNG. The original views return in an angle gallery with their source resolution and no generative edits.
 
@@ -40,8 +40,9 @@ import { readFile } from 'node:fs/promises';
 
 const baseUrl = process.env.JEWELRY_API_BASE_URL ?? 'http://127.0.0.1:8000';
 const form = new FormData();
-const photo = await readFile('./necklace.jpg');
-form.append('file', new Blob([photo], { type: 'image/jpeg' }), 'necklace.jpg');
+const photo = await readFile('./necklace-and-earrings.jpg');
+form.append('file', new Blob([photo], { type: 'image/jpeg' }), 'necklace-and-earrings.jpg');
+form.append('response_format', 'json');
 
 const response = await fetch(new URL('/api/generate-jewelry', baseUrl), {
   method: 'POST',
@@ -73,15 +74,24 @@ for (const item of result.garments) {
   "status": "success",
   "success": true,
   "job_id": "f6e5d4c3b2",
-  "total_garments": 1,
+  "total_garments": 2,
   "garments": [
     {
       "garment_id": "jewelry_001",
       "category": "necklace",
       "title": "Gold Necklace",
-      "output_png_url": "http://127.0.0.1:8000/api/outputs/f6e5d4c3b2_jewelry_necklace.png",
+      "output_png_url": "http://127.0.0.1:8000/api/outputs/f6e5d4c3b2_001_jewelry_necklace.png",
       "resolution": "2048x2048",
       "detected_item_count": 1,
+      "source_upload_index": 0
+    },
+    {
+      "garment_id": "jewelry_002",
+      "category": "earrings",
+      "title": "Matching Earring Pair",
+      "output_png_url": "http://127.0.0.1:8000/api/outputs/f6e5d4c3b2_002_jewelry_earrings.png",
+      "resolution": "2048x2048",
+      "detected_item_count": 2,
       "source_upload_index": 0
     }
   ]
@@ -93,9 +103,9 @@ for (const item of result.garments) {
 | `status`, `success` | Set to `"success"` and `true` when generation completes. |
 | `job_id` | ID of the generation request. |
 | `total_garments` | Number of generated jewelry images. |
-| `garments` | One result per standalone jewelry item, matching pair, or coordinated set in each photo, or one hero result in `same_product_views`. |
+| `garments` | One result per visible jewelry product in each photo. Both matching earrings share one result. `same_product_views` returns one hero result. |
 | `garments[].garment_id` | ID of the result within the request. |
-| `garments[].category` | Detected jewelry category. A matching set can return `jewelry_set`. |
+| `garments[].category` | Detected jewelry category. A matching set analyzed in `same_product_views` can return `jewelry_set`. |
 | `garments[].title` | Human-readable jewelry label. |
 | `garments[].output_png_url` | Download URL for the generated image. |
 | `garments[].resolution` | Output dimensions in pixels. |
@@ -116,6 +126,6 @@ Errors return a JSON `detail` field.
 | `400` | Missing or empty upload, invalid angle count, or raw PNG requested for multiple outputs. |
 | `413` | A photo exceeds the upload limit. |
 | `415` | Unsupported image MIME type. |
-| `422` | The photo lacks clear, supported jewelry, or a form field is invalid. |
-| `503` | Image recognition or GPU generation could not complete. |
+| `422` | The photo lacks clear jewelry, the products could not be separated, the render failed design review, or a form field is invalid. |
+| `503` | Image recognition, generation, or design review could not complete. |
 | `500` | Unexpected processing error. |

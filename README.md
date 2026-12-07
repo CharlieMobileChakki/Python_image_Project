@@ -31,7 +31,7 @@ eligible. This check adds one recognition request per uploaded image, including
 custom-prompt and direct catalogue requests, and requires OPENAI_API_KEY.
 
 - `POST /api/generate-cloth` — **Cloth-only** 2048×2048 studio generator (`json` response with `url`, or `response_format=image_direct` binary PNG; strictly rejects jewelry uploads with HTTP 422)
-- `POST /api/generate-jewelry` — **Jewelry-only** studio generator with one `2048×2048` image per standalone item, matching pair, or coordinated set in each uploaded photo. Use `same_product_views` for one hero image from several angles of the same product.
+- `POST /api/generate-jewelry` — **Jewelry-only** studio generator with one `2048×2048` image per visible product. A matching earring pair shares one image and its matching necklace gets a separate image. Use `same_product_views` for one hero image from several angles of the same product.
 - `POST /api/virtual-tryon` — Multi-garment & accessory virtual try-on (`avatar` + `garments`/`tops`/`bottoms` + optional `accessories` ➔ curated outfit combinations on user avatar)
 - `POST /api/qwen-image` — Direct single-image **Cloth-only** PNG response endpoint
 - `POST /api/forward-downstream` — Forward generated job PNGs in a single multipart request to an external API
