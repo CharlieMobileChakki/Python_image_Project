@@ -174,7 +174,7 @@ class TestAvatarStudio(unittest.TestCase):
             self.assertEqual(review.call_count, 2)
             self.assertIs(review.call_args.args[0], generate.call_args.kwargs["reference_image"])
 
-    def test_rejected_seedream_avatar_uses_photo_fallback_without_another_generation(self):
+    def test_seedream_review_selects_the_file_displayed_without_another_generation(self):
         source = _image_to_jpeg_bytes(_create_synthetic_test_photo())
         rejected = Image.new("RGB", (1536, 1536), "red")
         fallback = Image.new("RGB", (1536, 1536), "blue")
@@ -189,8 +189,11 @@ class TestAvatarStudio(unittest.TestCase):
             patch("app.core.ai_generation.tryon_stylist._call_openai_json") as review,
         ):
             for reply, reason in (
-                ({"photographic": False, "features_and_expression_preserved": True}, "non_photographic_face"),
-                ({"photographic": True, "features_and_expression_preserved": False}, "face_or_expression_changed"),
+                ({"decision": "accepted"}, "accepted"),
+                ({"decision": "non_photographic_face"}, "non_photographic_face"),
+                ({"decision": "face_changed"}, "face_changed"),
+                ({"decision": "expression_changed"}, "expression_changed"),
+                ({"decision": "uncertain"}, "uncertain"),
                 ({}, "review_unavailable"),
             ):
                 with self.subTest(reason=reason):
@@ -199,12 +202,17 @@ class TestAvatarStudio(unittest.TestCase):
                     review.return_value = reply
                     result = process_avatar_pipeline(source)
                     self.assertTrue(result["diagnostics"]["seedream_attempted"])
-                    self.assertTrue(result["diagnostics"]["source_photo_preserved"])
                     self.assertEqual(result["diagnostics"]["seedream_review"], reason)
+                    expected = rejected if reason == "accepted" else fallback
                     with Image.open(Path(temp_path) / Path(result["avatar_url"]).name) as saved:
-                        self.assertEqual(saved.getpixel((0, 0)), fallback.getpixel((0, 0)))
+                        self.assertEqual(saved.getpixel((0, 0)), expected.getpixel((0, 0)))
                     generate.assert_called_once()
-                    compose.assert_called_once()
+                    if reason == "accepted":
+                        self.assertTrue(result["diagnostics"]["portrait_style_verified"])
+                        compose.assert_not_called()
+                    else:
+                        self.assertTrue(result["diagnostics"]["source_photo_preserved"])
+                        compose.assert_called_once()
 
     def test_photo_composite_keeps_opaque_face_pixels_and_replaces_the_background(self):
         photo = Image.new("RGB", (100, 100), "orange")
@@ -231,6 +239,7 @@ class TestAvatarStudio(unittest.TestCase):
         self.assertNotIn('<option value="crown">', index_html)
         self.assertIn("generateStylizedAvatar()", index_html)
         self.assertIn("fetch('/api/generate-avatar/photo'", index_html)
+        self.assertIn("avatarReviewStatus", index_html)
         self.assertIn("switchAvatarOutputView", index_html)
 
 

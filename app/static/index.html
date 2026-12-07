@@ -683,6 +683,7 @@
               </div>
 
               <div class="telemetry-row" id="avatarTelemetryRow"></div>
+              <p id="avatarReviewStatus" role="status" style="display: none; color: var(--text-secondary); font-size: 12px;"></p>
               <div id="avatarIdentityCard" class="tryon-stylist-card" style="display: none;"></div>
             </div>
 
@@ -2243,6 +2244,20 @@
           <span class="telemetry-item">Time: <strong>${data.processing_time_sec || ((performance.now() - tStart) / 1000).toFixed(1)}s</strong></span>
           <span class="telemetry-item">Engine: <strong>${data.gpu_name || data.engine || 'Seedream 5.0 Flash'}</strong></span>
         `;
+
+        const reviewStatus = document.getElementById('avatarReviewStatus');
+        const fallbackReasons = {
+          non_photographic_face: 'The Seedream face looked illustrated.',
+          face_changed: 'The Seedream render changed the face.',
+          expression_changed: 'The Seedream render substantially changed the expression.',
+          face_or_expression_changed: 'The Seedream render changed the face or expression.',
+          uncertain: 'The face in the Seedream render was unclear.',
+          review_unavailable: 'The Seedream render could not be reviewed.'
+        };
+        reviewStatus.style.display = data.diagnostics.source_photo_preserved ? 'block' : 'none';
+        reviewStatus.textContent = data.diagnostics.source_photo_preserved
+          ? `Showing the original-photo avatar. ${fallbackReasons[data.diagnostics.seedream_review] || 'The Seedream render did not pass review.'}`
+          : '';
 
         // Render Identity Breakdown Card
         const idCard = document.getElementById('avatarIdentityCard');
