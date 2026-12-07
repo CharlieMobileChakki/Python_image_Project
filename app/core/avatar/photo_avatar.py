@@ -33,7 +33,7 @@ def portrait_alpha_mask(photo: Image.Image) -> Image.Image:
 
     if not np.isfinite(scores).all() or scores.max() < 0.5:
         raise RuntimeError("Avatar Studio could not separate the portrait from the background.")
-    alpha = np.clip((scores - 0.08) / 0.84, 0, 1)
+    alpha = np.clip((scores - 0.20) / 0.60, 0, 1)
     return Image.fromarray(np.rint(alpha * 255).astype(np.uint8)).resize(photo.size, Image.Resampling.LANCZOS)
 
 
