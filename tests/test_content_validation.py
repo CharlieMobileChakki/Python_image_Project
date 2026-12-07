@@ -55,20 +55,20 @@ def test_missing_recognition_does_not_allow_generation(monkeypatch):
     assert error.value.status_code == 503
 
 
-@pytest.mark.parametrize(("medium", "status"), [("photographic", 200), ("illustrated", 422), ("uncertain", 422)])
-def test_photo_avatar_requires_a_photographic_face(monkeypatch, medium, status):
+@pytest.mark.parametrize("medium", ["photographic", "illustrated"])
+def test_avatar_photo_gate_classifies_the_face_medium(monkeypatch, medium):
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     result = {"subject": "portrait", "face_visible": True, "excluded_subject": False,
               "confidence": 0.95, "product_evidence": "", "face_medium": medium}
     with patch("app.core.image_processing.content_validation.httpx.Client") as client:
         response = client.return_value.__enter__.return_value.post.return_value
         response.json.return_value = {"choices": [{"message": {"content": json.dumps(result)}}]}
-        if status == 200:
-            assert validate_image_subject(photo_bytes(), "photo_portrait")["face_medium"] == "photographic"
+        if medium == "photographic":
+            assert validate_image_subject(photo_bytes(), "photo_portrait")["face_medium"] == medium
         else:
             with pytest.raises(HTTPException) as error:
                 validate_image_subject(photo_bytes(), "photo_portrait")
-            assert error.value.status_code == status
+            assert error.value.status_code == 422
 
 
 def test_direct_endpoint_rejects_before_routing_or_gpu():

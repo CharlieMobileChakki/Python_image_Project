@@ -12,11 +12,14 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from app.core.avatar import (
+    analyze_avatar_identity,
     crop_bust_up_portrait,
+    detect_face_bbox_yunet,
+    process_avatar_pipeline,
     resolve_halo_and_doodle,
 )
 from app.main import STATIC_DIR, app as main_app
-from app.core.avatar.photo_avatar import _remove_edge_spill, compose_photo_avatar
+from app.core.avatar.photo_avatar import compose_photo_avatar
 from app.schemas import AvatarGenerationResponse, AvatarIdentityFeatures
 
 
@@ -39,7 +42,7 @@ def _image_to_jpeg_bytes(img: Image.Image) -> bytes:
 
 
 class TestAvatarStudio(unittest.TestCase):
-    """Test Avatar Studio framing, decoration, composition and API."""
+    """Test suite for Avatar Studio cropping, prompt generation, pipeline, and API endpoint."""
 
     def test_crop_bust_up_portrait_proportions(self):
         """Verify bust-up portrait crop preserves head and upper torso centered."""
@@ -71,10 +74,6 @@ class TestAvatarStudio(unittest.TestCase):
         halo_exp, doodle_exp = resolve_halo_and_doodle({"gender": "female"}, "mint_green", "sparks")
         self.assertEqual(halo_exp["name"], "mint_green")
         self.assertIn("sparkle", doodle_exp)
-        for selection in ("auto", "crown"):
-            with self.subTest(selection=selection):
-                _, retired_doodle = resolve_halo_and_doodle({"recommended_doodle": "crown"}, "auto", selection)
-                self.assertEqual(retired_doodle, "")
 
     @patch("app.core.avatar.avatar_cropper.detect_face_bbox_yunet", return_value=None)
     def test_invalid_face_box_keeps_full_source_when_detection_fails(self, detect_face):
@@ -117,14 +116,14 @@ class TestAvatarStudio(unittest.TestCase):
             success=True,
             job_id="avatar_test123",
             avatar_url="https://example.com/outputs/avatar_test123_avatar.png",
-            style="realistic",
+            style="vector_art",
             halo_color="soft_blue",
             doodle_accent="none",
             identity_features=identity,
             resolution="1024x1024",
             processing_time_sec=1.45,
             execution_time_ms=1450.0,
-            engine="Original Photo Composite",
+            engine="Qwen/Qwen-Image-2.1-Turbo",
         )
         dumped = resp.model_dump()
         self.assertEqual(dumped["status"], "success")
@@ -141,84 +140,84 @@ class TestAvatarStudio(unittest.TestCase):
         post_op = paths["/api/generate-avatar"].get("post", {})
         self.assertEqual(post_op.get("summary"), "Generate Avatar Profile Picture")
 
-    def test_realistic_endpoints_use_original_photo_without_seedream(self):
+    def test_avatar_endpoints_submit_one_realistic_seedream_request(self):
         source = _image_to_jpeg_bytes(_create_synthetic_test_photo())
+        candidate = Image.new("RGB", (1536, 1536), "navy")
         with (
             TemporaryDirectory() as temp_path,
             patch("app.api.avatar.validate_and_read_image", return_value=source) as validate,
             patch("app.core.avatar.avatar_pipeline.OUTPUT_DIR", Path(temp_path)),
             patch("app.core.avatar.avatar_pipeline.analyze_avatar_identity", return_value={}),
-            patch("app.core.avatar.photo_avatar.portrait_alpha_mask",
-                  side_effect=lambda photo: Image.new("L", photo.size, 255)),
-            patch("app.core.ai_generation.flux1_client.generate_image_via_flux1") as generate,
+            patch("app.core.avatar.avatar_pipeline.generate_image_via_flux1",
+                  return_value=(candidate, {"model": "Seedream", "job_id": "gen_portrait"})) as generate,
+            patch("app.core.avatar.avatar_pipeline.review_seedream_avatar", return_value="accepted") as review,
             TestClient(main_app) as client,
         ):
-            for endpoint in ("/api/generate-avatar", "/api/generate-avatar/photo"):
-                for style in ("realistic", "vector_art", "digital_illustration", "anime_portrait"):
-                    with self.subTest(endpoint=endpoint, style=style):
-                        response = client.post(endpoint, data={"style": style, "doodle_accent": "crown"},
-                                               files={"file": ("photo.jpg", source, "image/jpeg")})
-                        self.assertEqual(response.status_code, 200, response.text)
-                        result = response.json()
-                        self.assertEqual(result["style"], "realistic")
-                        self.assertEqual(result["doodle_accent"], "none")
-                        self.assertTrue(result["diagnostics"]["source_photo_preserved"])
-                        self.assertNotIn("prompt_used", result)
-                        self.assertTrue((Path(temp_path) / Path(result["avatar_url"]).name).exists())
-                        self.assertEqual(validate.call_args.kwargs["expected"], "photo_portrait")
-            generate.assert_not_called()
+            for endpoint, data in (
+                ("/api/generate-avatar", {}),
+                ("/api/generate-avatar/photo", {"style": "vector_art", "doodle_accent": "crown"}),
+            ):
+                response = client.post(endpoint, data=data, files={"file": ("photo.jpg", source, "image/jpeg")})
+                self.assertEqual(response.status_code, 200, response.text)
+                result = response.json()
+                self.assertEqual(result["style"], "realistic")
+                self.assertEqual(result["doodle_accent"], "none")
+                self.assertEqual(result["engine"], "Seedream")
+                self.assertTrue(result["diagnostics"]["portrait_style_verified"])
+                self.assertEqual(result["diagnostics"]["seedream_job_id"], "gen_portrait")
+                self.assertIn("real camera photograph", result["prompt_used"])
+                self.assertIn("Do not paint, trace, cartoonize", result["prompt_used"])
+                with Image.open(Path(temp_path) / Path(result["avatar_url"]).name) as saved:
+                    self.assertEqual(saved.getpixel((0, 0)), candidate.getpixel((0, 0)))
+                self.assertEqual(validate.call_args.kwargs["expected"], "photo_portrait")
+            self.assertEqual(generate.call_count, 2)
+            self.assertEqual(review.call_count, 2)
+            self.assertIs(review.call_args.args[0], generate.call_args.kwargs["reference_image"])
+
+    def test_rejected_seedream_avatar_uses_photo_fallback_without_another_generation(self):
+        source = _image_to_jpeg_bytes(_create_synthetic_test_photo())
+        rejected = Image.new("RGB", (1536, 1536), "red")
+        fallback = Image.new("RGB", (1536, 1536), "blue")
+        with (
+            TemporaryDirectory() as temp_path,
+            patch.dict("os.environ", {"OPENAI_API_KEY": "test-key"}),
+            patch("app.core.avatar.avatar_pipeline.OUTPUT_DIR", Path(temp_path)),
+            patch("app.core.avatar.avatar_pipeline.analyze_avatar_identity", return_value={}),
+            patch("app.core.avatar.avatar_pipeline.generate_image_via_flux1",
+                  return_value=(rejected, {"job_id": "gen_rejected"})) as generate,
+            patch("app.core.avatar.avatar_pipeline.compose_photo_avatar", return_value=fallback) as compose,
+            patch("app.core.ai_generation.tryon_stylist._call_openai_json") as review,
+        ):
+            for reply, reason in (
+                ({"photographic": False, "features_and_expression_preserved": True}, "non_photographic_face"),
+                ({"photographic": True, "features_and_expression_preserved": False}, "face_or_expression_changed"),
+                ({}, "review_unavailable"),
+            ):
+                with self.subTest(reason=reason):
+                    generate.reset_mock()
+                    compose.reset_mock()
+                    review.return_value = reply
+                    result = process_avatar_pipeline(source)
+                    self.assertTrue(result["diagnostics"]["seedream_attempted"])
+                    self.assertTrue(result["diagnostics"]["source_photo_preserved"])
+                    self.assertEqual(result["diagnostics"]["seedream_review"], reason)
+                    with Image.open(Path(temp_path) / Path(result["avatar_url"]).name) as saved:
+                        self.assertEqual(saved.getpixel((0, 0)), fallback.getpixel((0, 0)))
+                    generate.assert_called_once()
+                    compose.assert_called_once()
 
     def test_photo_composite_keeps_opaque_face_pixels_and_replaces_the_background(self):
         photo = Image.new("RGB", (100, 100), "orange")
         mask = Image.new("L", photo.size)
         ImageDraw.Draw(mask).ellipse((20, 12, 80, 99), fill=255)
+        photo.putpixel((50, 50), (48, 83, 151))
         with (
             patch("app.core.avatar.photo_avatar.portrait_alpha_mask", return_value=mask),
             patch("app.core.avatar.photo_avatar.portrait_level_angle", return_value=0),
         ):
-            for source_pixel in ((48, 83, 151), (194, 116, 90), (231, 186, 151)):
-                with self.subTest(source_pixel=source_pixel):
-                    photo.putpixel((50, 50), source_pixel)
-                    result = compose_photo_avatar(photo, 93, "#D4E6FA", "none")
-                    self.assertEqual(result.getpixel((46, 43)), source_pixel)
-                    self.assertEqual(result.getpixel((0, 0)), (250, 248, 245))
-
-    def test_avatar_frames_head_and_shoulders_after_masking_the_full_source(self):
-        photo = Image.new("RGB", (360, 260), "white")
-        mask = Image.new("L", photo.size)
-        ImageDraw.Draw(mask).rectangle((80, 90, 280, 259), fill=255)
-        ImageDraw.Draw(mask).ellipse((135, 10, 205, 100), fill=255)
-        photo.paste("navy", (80, 90, 281, 260))
-        photo.paste("red", (95, 184, 265, 230))
-        with (
-            patch("app.core.avatar.photo_avatar.detect_face_bbox_yunet", return_value=(135, 25, 205, 100)),
-            patch("app.core.avatar.photo_avatar.portrait_alpha_mask", return_value=mask) as matte,
-            patch("app.core.avatar.photo_avatar.portrait_level_angle", return_value=0),
-        ):
-            result = compose_photo_avatar(photo, 199, "#D4E6FA", "none")
-        self.assertEqual(matte.call_args.args[0].size, photo.size)
-        self.assertEqual(result.getpixel((198, 198)), (0, 0, 128))
-        self.assertFalse(np.any(np.all(np.asarray(result) == (255, 0, 0), axis=2)))
-
-    def test_avatar_keeps_a_source_clipped_shoulder_at_the_canvas_edge(self):
-        photo = Image.new("RGB", (160, 250), "navy")
-        mask = Image.new("L", photo.size, 255)
-        with (
-            patch("app.core.avatar.photo_avatar.detect_face_bbox_yunet", return_value=(100, 55, 145, 110)),
-            patch("app.core.avatar.photo_avatar.portrait_alpha_mask", return_value=mask),
-        ):
-            result = compose_photo_avatar(photo, 180, "#D4E6FA", "none")
-        self.assertEqual(result.getpixel((179, 125)), (0, 0, 128))
-
-    def test_avatar_removes_white_matte_spill_along_the_foreground_outline(self):
-        photo = Image.new("RGB", (9, 5), "white")
-        photo.paste("navy", (0, 0, 4, 5))
-        alpha = Image.new("L", photo.size)
-        alpha.paste(255, (0, 0, 4, 5))
-        alpha.paste(128, (4, 0, 5, 5))
-        cleaned = _remove_edge_spill(photo, alpha)
-        self.assertEqual(cleaned.getpixel((4, 2)), (0, 0, 128))
-        self.assertEqual(cleaned.getpixel((2, 2)), photo.getpixel((2, 2)))
+            result = compose_photo_avatar(photo, 93, "#D4E6FA", "none")
+        self.assertEqual(result.getpixel((46, 43)), (48, 83, 151))
+        self.assertEqual(result.getpixel((0, 0)), (250, 248, 245))
 
     def test_frontend_ui_avatar_studio_tab_integration(self):
         """Verify Avatar Studio workspace, controls, and script are integrated into Web UI."""

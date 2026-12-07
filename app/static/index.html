@@ -579,7 +579,7 @@
           <div class="banner-icon">🎨</div>
           <div class="banner-details">
             <h3>AI Avatar Studio</h3>
-            <p>Upload an original portrait or selfie. Your face and expression are preserved against a pastel halo.</p>
+            <p>Upload a portrait or selfie for a realistic Seedream avatar with a pastel halo.</p>
           </div>
         </div>
         <div class="banner-tags">
@@ -667,7 +667,7 @@
             <div id="avatarPlaceholder" style="text-align: center; color: var(--text-muted);">
               <div style="font-size: 38px; margin-bottom: 8px; opacity: 0.45;">🎨</div>
               <p style="font-size: 13px; font-weight: 500;">Upload a user photo and click "Generate Avatar".</p>
-              <p style="font-size: 11px; color: var(--text-dim); margin-top: 4px;">Create a studio avatar from your original photo.</p>
+              <p style="font-size: 11px; color: var(--text-dim); margin-top: 4px;">Create a realistic studio avatar from your original photo.</p>
             </div>
 
             <div id="avatarResultContainer" style="display: none; width: 100%; flex-direction: column; align-items: center;">
@@ -2213,15 +2213,16 @@
 
         if (!res.ok) {
           if (res.status === 404) {
-            throw new Error('The photo-preserving avatar update is not active on this server yet.');
+            throw new Error('The realistic Seedream avatar update is not active on this server yet.');
           }
           const errData = await res.json().catch(() => ({}));
           throw new Error(errData.detail || `Server error (${res.status})`);
         }
 
         const data = await res.json();
-        if (data.diagnostics?.source_photo_preserved !== true) {
-          throw new Error('The server did not return a photo-preserving avatar.');
+        if (data.diagnostics?.seedream_attempted !== true ||
+            (data.diagnostics.portrait_style_verified !== true && data.diagnostics.source_photo_preserved !== true)) {
+          throw new Error('The server did not return a checked Seedream avatar or an original-photo fallback.');
         }
         avatarState.result = data;
 
@@ -2236,9 +2237,11 @@
         const telemetryRow = document.getElementById('avatarTelemetryRow');
         telemetryRow.innerHTML = `
           <span class="telemetry-item">Resolution: <strong>${data.resolution || ''}</strong></span>
+          <span class="telemetry-item">Style: <strong>${data.style || 'realistic'}</strong></span>
           <span class="telemetry-item">Halo: <strong>${data.halo_color || 'soft_blue'}</strong></span>
           <span class="telemetry-item">Doodle: <strong>${data.doodle_accent || 'none'}</strong></span>
           <span class="telemetry-item">Time: <strong>${data.processing_time_sec || ((performance.now() - tStart) / 1000).toFixed(1)}s</strong></span>
+          <span class="telemetry-item">Engine: <strong>${data.gpu_name || data.engine || 'Seedream 5.0 Flash'}</strong></span>
         `;
 
         // Render Identity Breakdown Card

@@ -29,7 +29,7 @@ avatar_router = APIRouter(tags=["Avatar Studio"])
     "/generate-avatar/photo",
     response_model=AvatarGenerationResponse,
     response_model_exclude_none=True,
-    summary="Create an avatar from the original photo",
+    summary="Generate a realistic Seedream avatar",
 )
 @avatar_router.post(
     "/generate-avatar",
@@ -37,8 +37,8 @@ avatar_router = APIRouter(tags=["Avatar Studio"])
     response_model_exclude_none=True,
     summary="Generate Avatar Profile Picture",
     description=(
-        "Compose a profile picture from the original photograph with a pastel halo and optional backdrop accents. "
-        "Every supported style value preserves the source face."
+        "Generate a realistic Seedream profile picture with a pastel halo, and review the face and expression "
+        "against the original photograph before returning it."
     ),
 )
 async def generate_avatar_endpoint(
@@ -52,7 +52,7 @@ async def generate_avatar_endpoint(
     include_base64: bool = Form(False, description="Include Base64 data URI in JSON"),
     custom_prompt: str | None = Form(None, description="Legacy field retained for compatibility"),
 ) -> Any:
-    """Compose a photographic avatar on either supported route."""
+    """Generate a reviewed photographic avatar on either supported route."""
     try:
         style = normalize_avatar_style(style)
         image_bytes = await validate_and_read_image(file, expected="photo_portrait")

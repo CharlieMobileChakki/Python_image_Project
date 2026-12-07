@@ -77,10 +77,9 @@ def validate_image_subject(
         )
     elif expected == "photo_portrait":
         instruction += (
-            ' Avatar Studio requires a photograph. Return "face_medium" as "photographic", "illustrated", or '
-            '"uncertain". Judge the visible face itself. Real skin texture with mild photo filters, soft focus, '
-            "makeup or studio lighting can be photographic. Drawn contours, painted skin and cartoon or CGI "
-            "features are illustrated. Ignore decorations and artwork outside the face."
+            ' For Avatar Studio, also return "face_medium" as "photographic", "illustrated" or "uncertain". '
+            "Judge the face itself. Photos with studio lighting or ordinary filters can be photographic. Drawn "
+            "contours, painted skin and cartoon or CGI features are illustrated. Ignore backdrop decorations."
         )
     if prompt_instruction:
         instruction += (
@@ -126,7 +125,7 @@ def validate_image_subject(
         raise HTTPException(503, "Image recognition could not be completed. Please retry; no image was generated.") from exc
     if expected == "photo_portrait":
         accepted = result["face_visible"] and result["face_medium"] == "photographic"
-        message = "Please upload the original portrait photograph or selfie. Avatar Studio requires a visible photographic face."
+        message = "Please upload an original photograph or selfie with a clear photographic face."
     elif expected == "portrait":
         accepted = result["face_visible"]
         message = "No clear face detected. Please upload a clear portrait or selfie."

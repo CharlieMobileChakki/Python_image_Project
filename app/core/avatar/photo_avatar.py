@@ -6,10 +6,9 @@ from threading import Lock
 
 import cv2
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter, ImageOps
+from PIL import Image, ImageDraw, ImageOps
 
-from app.core.avatar.avatar_cropper import detect_face_bbox_yunet, portrait_level_angle
-from app.core.image_processing.image_utils import reference_box_pixels
+from app.core.avatar.avatar_cropper import portrait_level_angle
 
 _MASK_MODEL = Path(__file__).resolve().parent.parent / "assets" / "u2netp.onnx"
 _mask_network = None
@@ -34,7 +33,7 @@ def portrait_alpha_mask(photo: Image.Image) -> Image.Image:
 
     if not np.isfinite(scores).all() or scores.max() < 0.5:
         raise RuntimeError("Avatar Studio could not separate the portrait from the background.")
-    alpha = np.clip((scores - 0.27) / 0.55, 0, 1)
+    alpha = np.clip((scores - 0.20) / 0.60, 0, 1)
     return Image.fromarray(np.rint(alpha * 255).astype(np.uint8)).resize(photo.size, Image.Resampling.LANCZOS)
 
 
@@ -62,80 +61,16 @@ def _draw_background(size: int, halo_color: str, doodle: str) -> Image.Image:
     return canvas
 
 
-def _remove_edge_spill(photo: Image.Image, alpha: Image.Image) -> Image.Image:
-    """Use nearby foreground colors on the translucent outline to remove background-colored fringes."""
-    opacity = np.asarray(alpha)
-    solid = opacity >= 248
-    if not solid.any() or solid.all():
-        return photo
-
-    radius = max(2, round(max(photo.size) / 200))
-    near_background = cv2.dilate((opacity <= 24).astype(np.uint8), np.ones((2 * radius + 1,) * 2, np.uint8))
-    distance, labels = cv2.distanceTransformWithLabels(
-        (~solid).astype(np.uint8), cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL,
-    )
-    edge = (opacity > 0) & ~solid & (near_background > 0) & (distance <= radius)
-    if not edge.any():
-        return photo
-
-    rgb = np.array(photo)
-    colors = np.empty((int(labels.max()) + 1, 3), dtype=np.uint8)
-    colors[labels[solid]] = rgb[solid]
-    rgb[edge] = colors[labels[edge]]
-    return Image.fromarray(rgb)
-
-
-def compose_photo_avatar(
-    photo: Image.Image, size: int, halo_color: str, doodle: str, *, face_box_2d: list[int] | None = None,
-) -> Image.Image:
+def compose_photo_avatar(photo: Image.Image, size: int, halo_color: str, doodle: str) -> Image.Image:
     """Level and frame the original portrait, then composite it onto the selected backdrop."""
-    photo = photo.copy()
-    photo.thumbnail((1536, 1536), Image.Resampling.LANCZOS)
-    face = detect_face_bbox_yunet(photo) or reference_box_pixels(photo, face_box_2d)
-    alpha = portrait_alpha_mask(photo)
-    bounds = alpha.point(lambda value: 255 if value >= 32 else 0).getbbox()
+    foreground = photo.copy()
+    foreground.putalpha(portrait_alpha_mask(photo))
+    if angle := portrait_level_angle(photo):
+        foreground = foreground.rotate(angle, Image.Resampling.BICUBIC, expand=True)
+    bounds = foreground.getchannel("A").point(lambda value: 255 if value >= 32 else 0).getbbox()
     if bounds is None:
         raise RuntimeError("Avatar Studio could not separate the portrait from the background.")
-
-    foreground = _remove_edge_spill(photo, alpha).convert("RGBA")
-    foreground.putalpha(alpha)
-    canvas = _draw_background(size, halo_color, doodle)
-    if face:
-        x1, y1, x2, y2 = face
-        face_height = y2 - y1
-        center_x, center_y = (x1 + x2) / 2, (y1 + y2) / 2
-        side = max(round(face_height * 2.65), round((x2 - x1) * 2.75))
-        top = round(y1 - face_height * 0.66)
-        # Keep a clipped source shoulder at the canvas edge, instead of exposing its cut inside the avatar.
-        visible = alpha.crop((0, top, photo.width, top + side))
-        left_clipped = visible.crop((0, 0, 1, side)).getextrema()[1] >= 128
-        right_clipped = visible.crop((photo.width - 1, 0, photo.width, side)).getextrema()[1] >= 128
-        if left_clipped or right_clipped:
-            side = min(side, photo.width)
-        left = round(center_x - side / 2)
-        if left_clipped:
-            left = max(0, left)
-        if right_clipped:
-            left = min(photo.width - side, left)
-        top_clipped = top < 0 and alpha.crop((left, 0, left + side, 1)).getextrema()[1] >= 128
-        bottom_clipped = (
-            top + side > photo.height
-            and alpha.crop((left, photo.height - 1, left + side, photo.height)).getextrema()[1] >= 128
-        )
-        if top_clipped and bottom_clipped:
-            side = min(side, photo.height)
-        if top_clipped:
-            top = max(0, top)
-        if bottom_clipped:
-            top = min(photo.height - side, top)
-        if not (left_clipped or right_clipped or top_clipped or bottom_clipped):
-            if angle := portrait_level_angle(photo):
-                foreground = foreground.rotate(angle, Image.Resampling.BICUBIC, center=(center_x, center_y))
-        crop = foreground.crop((left, top, left + side, top + side))
-        framed = crop.resize((size, size), Image.Resampling.LANCZOS)
-        canvas.paste(framed, (0, 0), framed)
-        return canvas.filter(ImageFilter.UnsharpMask(radius=0.7, percent=45, threshold=4)) if size > side * 2 else canvas
-
     framed = ImageOps.contain(foreground.crop(bounds), (size, round(size * 0.95)), Image.Resampling.LANCZOS)
+    canvas = _draw_background(size, halo_color, doodle)
     canvas.paste(framed, ((size - framed.width) // 2, size - framed.height), framed)
     return canvas
