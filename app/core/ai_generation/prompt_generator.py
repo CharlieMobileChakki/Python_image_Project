@@ -17,6 +17,8 @@ from typing import Any
 import httpx
 from PIL import Image
 
+from app.core.image_processing.image_utils import reference_box_pixels
+
 logger = logging.getLogger(__name__)
 
 # Fixed backend studio rules (empty 3D invisible ghost-mannequin product shot, Myntra/Meesho style)
@@ -2026,6 +2028,8 @@ def _build_final_prompt(
 def _fallback_garment_plan(target_garment: str = "all", studio_styling: str = "") -> list[dict[str, Any]]:
     """Deterministic fallback prompt if OpenAI API key is absent or unavailable."""
     t = (target_garment or "all").strip().lower()
+    if t == "tie":
+        raise RuntimeError("Cloth Studio could not verify whether a tie is visible. Please retry.")
     mapping = {
         "upper_clothes": (
             "upper_clothes",
@@ -2308,6 +2312,8 @@ def analyze_garment_and_build_prompts(
             "CRITICAL COLOR & FABRIC FIDELITY: Identify the EXACT real-world dye wash, darkness, and saturation level without altering the color. "
             "CRITICAL POSE STRAIGHTENING (E-COMMERCE CATALOG STANDARD): In e-commerce ghost mannequin catalog shots, the pant MUST NOT have bent knees or tilted legs! Explicitly command both legs to be straightened out completely to hang vertically parallel to each other side-by-side with zero knee bend and zero walking tilt, with horizontally level waistband across the top and level ankle cuffs, while preserving the exact original fabric, color, pockets, and stitching ('dress wahi rehna chahiye')."
         )
+    elif target_norm == "tie":
+        user_instruction = "Inventory only visibly identifiable standalone neckties or bow ties."
     elif target_norm in ("dress", "saree", "lehenga"):
         user_instruction = (
             f"Analyze the full {target_norm} in this image. "
@@ -2322,14 +2328,10 @@ def analyze_garment_and_build_prompts(
             "CRITICAL DOMAIN DISCRIMINATION & 85% PROMINENCE RULE (APPAREL vs JEWELRY): "
             "1. PRIMARY APPAREL & ACCESSORIES LOCK: If the photo shows a model or person wearing APPAREL (dress, kurta, top, suit, shirt, pants, saree, lehenga, tie), "
             "   extract the clothing and apparel accessory items! "
-            "   CRITICAL SUIT EXTRACTION MANDATE: For formal suits/blazers worn with an inner shirt and necktie/bowtie, "
-            "   extract EVERY visibly identifiable independent garment separately; the following are examples, not a fixed count: "
-            "     - Entry 1: category 'upper_clothes', recognized_label: 'Formal Black Suit Jacket' (or 'Studio Blazer'). "
-            "     - Entry 2: category 'upper_clothes', recognized_label: 'White Dress Shirt'. "
-            "     - Entry 3: category 'tie', recognized_label: 'Red Silk Necktie' (or 'Red Tie'). "
-            "   Also extract a visible waistcoat as its own upper_clothes item and visible trousers as pants. "
-            "   A three-piece suit means jacket, waistcoat and trousers; a visible shirt and tie are additional items. "
-            "   Never invent an unseen waistcoat, shirt, tie or trousers merely because a suit is present. "
+            "   FORMALWEAR INVENTORY: A visible coat, shirt and trousers give three entries. A visibly identifiable "
+            "   standalone necktie or bow tie adds a fourth entry. Inventory a visible waistcoat independently as well. "
+            "   Base the count on visible pieces, including identifiable partly covered layers. Describe only the "
+            "   selected garment in each entry and use its own tight box. "
             "   CRITICAL ETHNIC SUIT / SINGLE OUTFIT EXTRACTION MANDATE: "
             "   - CASE A (Single One-Piece Outfit with Draped Dupatta — e.g. Floor-Length Anarkali Gown / Maxi Dress + Dupatta with NO separate pants/palazzo/salwar/skirt): "
             "     Emit ONE SINGLE entry ONLY: category 'dress', includes_dupatta: true, is_part_of_ensemble: false, box_2d framing BOTH the entire full-length outfit AND draped dupatta together! Describe both the gown/dress and the draped dupatta in garment_description. "
@@ -2378,6 +2380,14 @@ def analyze_garment_and_build_prompts(
         "Give every item its own tight box_2d and detailed description. Inventory all visible components "
         "before writing descriptions so later layers are not omitted."
     )
+    if not allow_jewelry and target_norm in {"all", "tie"}:
+        user_instruction += (
+            ' For tie verification, return a top-level boolean "tie_visible". Set it true only if you can see a distinct '
+            "necktie knot or blade, or the actual loops of a bow tie. An open collar, shirt placket, lapel shadow, "
+            "pocket square or fabric permanently attached to the garment does not qualify. Set it false when the tie "
+            "is absent, fully hidden or ambiguous. Only when true, include one category 'tie' entry per visible tie "
+            "with a tight box around the observed tie fabric. Never include a tie in the description of other pieces."
+        )
     if (target_garment or "all").strip().lower() == "all":
         user_instruction += (
             ' For catalog reference preparation, add a top-level "wearer_exclusion_boxes" array. '
@@ -2425,6 +2435,21 @@ def analyze_garment_and_build_prompts(
         raw_content = data["choices"][0]["message"]["content"]
         parsed = json.loads(raw_content)
         items = parsed.get("garments", [])
+        if not allow_jewelry and target_norm in {"all", "tie"} and isinstance(items, list):
+            confirmed_items = []
+            seen_tie_bounds = set()
+            for item in items:
+                category = str(item.get("category", "")).strip().lower().replace("_", " ")
+                if category in {"tie", "necktie", "bowtie", "neck tie", "bow tie", "bow-tie"}:
+                    bounds = reference_box_pixels(image_rgb, item.get("box_2d"), min_size=8)
+                    if parsed.get("tie_visible") is not True or bounds is None or bounds in seen_tie_bounds:
+                        continue
+                    seen_tie_bounds.add(bounds)
+                    item = {**item, "category": "tie"}
+                confirmed_items.append(item)
+            if (target_norm == "tie" and not seen_tie_bounds) or (items and not confirmed_items):
+                raise ValueError("Could not identify a visible standalone necktie or bow tie in this photo.")
+            items = confirmed_items
         if not isinstance(items, list) or not items:
             logger.warning("ChatGPT Vision returned empty garments list; falling back.")
             return _fallback_garment_plan(target_garment, studio_styling)

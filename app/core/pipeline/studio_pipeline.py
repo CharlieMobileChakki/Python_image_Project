@@ -541,7 +541,7 @@ def prepare_cloth_reference(image: Image.Image, plan: dict[str, Any], total_item
     category = plan.get("category", "dress")
     box = plan.get("box_2d")
     if category in _SEPARATE_CROP_CATEGORIES:
-        if bounds := reference_box_pixels(image, box, min_size=30):
+        if bounds := reference_box_pixels(image, box, min_size=8 if category == "tie" else 30):
             return _fit_square_white_canvas(image.crop(bounds), category, target_square=1536)
     return get_optimal_item_reference_crop(image, category, box_2d=box, total_items=total_items)
 
@@ -633,7 +633,7 @@ def execute_studio_generation(
         parent_outfit = create_parent_outfit_from_items(job_id=job_id, garment_items=planned_garments)
         if parent_outfit:
             categories = {plan["category"] for plan in planned_garments}
-            if parent_outfit.outfit_category == "three_piece_suit" or (
+            if "tie" in categories or parent_outfit.outfit_category == "three_piece_suit" or (
                 parent_outfit.outfit_category == "co_ord_set"
                 and categories & _UPPER_SEPARATES
                 and categories & (_TROUSER_SEPARATES | {"skirt"})

@@ -411,18 +411,19 @@ def classify_image_processing_route(
                 estimated_item_count=multi_cnt,
                 scene_type="studio_multi_piece",
             )
-        return RouteClassification(
-            route=ProcessingRoute.ROUTE_A_ISOLATED_CATALOGUE,
-            confidence=0.99,
-            reason="Already isolated catalogue garment on clean white background. Preserving original pixels directly.",
-            is_already_isolated=True,
-            has_human_wearer=False,
-            face_detected=False,
-            face_confidence=None,
-            background_is_clean_white=True,
-            estimated_item_count=1,
-            scene_type="isolated_flat_lay",
-        )
+        if (target_garment or "all").strip().lower() != "tie":
+            return RouteClassification(
+                route=ProcessingRoute.ROUTE_A_ISOLATED_CATALOGUE,
+                confidence=0.99,
+                reason="Already isolated catalogue garment on clean white background. Preserving original pixels directly.",
+                is_already_isolated=True,
+                has_human_wearer=False,
+                face_detected=False,
+                face_confidence=None,
+                background_is_clean_white=True,
+                estimated_item_count=1,
+                scene_type="isolated_flat_lay",
+            )
 
     # Route C: Garment worn by a human model
     if has_human:

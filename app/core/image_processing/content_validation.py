@@ -70,7 +70,9 @@ def validate_image_subject(
             "Base confidence, evidence and exclusion on the fabric garment. Ignore the person and every separate "
             "ornament, including bridal sets, bangles, necklaces and rings. Preserve fixed garment embroidery, "
             "beading, borders and fasteners as garment details. Return requires_extraction as a boolean. Set it "
-            "true if clothing is worn by a person or other objects such as jewelry need to be removed."
+            "true if clothing is worn by a person, other objects such as jewelry need to be removed, or more than "
+            "one independently wearable garment is visible. Count a coat, visible inner shirt, trousers and any "
+            "visible tie separately even on a plain white background or a mannequin."
         )
     if prompt_instruction:
         instruction += (
