@@ -143,17 +143,22 @@ class TestAvatarStudio(unittest.TestCase):
         self.assertIn("unobstructed eyes and a bare nose bridge", prompt)
         self.assertNotIn("wireframe glasses", prompt)
 
-    def test_realistic_avatar_styles_only_the_background(self):
+    def test_realistic_avatar_allows_gentle_pose_and_lighting_edits_with_expression_lock(self):
         prompt, halo, doodle = build_avatar_stylized_prompt(
             {"gender": "female", "recommended_halo_color": "blush_pink", "recommended_doodle": "heart"},
             custom_prompt="use a softer halo",
         )
         self.assertEqual((halo, doodle), ("blush_pink", "heart"))
-        self.assertIn("Edit the supplied photo <image1> as a background replacement", prompt)
+        self.assertIn("Use <image1> as the authority for the person's face and expression", prompt)
         self.assertIn("original eye size and shape", prompt)
+        self.assertIn("lip position and tooth visibility exactly as photographed", prompt)
+        self.assertIn("gently level the framing and make the shoulders more upright", prompt)
+        self.assertIn("natural slight shoulder turn", prompt)
+        self.assertIn("soft directional portrait lighting", prompt)
+        self.assertIn("keep the source pose", prompt)
         self.assertIn("small heart accent on the circle", prompt)
         self.assertIn("Optional background preference: use a softer halo", prompt)
-        self.assertIn("Apply all styling exclusively behind the person", prompt)
+        self.assertIn("Keep decorative styling behind the person", prompt)
         for cue in ("digital strokes", "vector lines", "character portrait", "CLOSED-LIP MOUTH LOCK"):
             self.assertNotIn(cue, prompt)
 
