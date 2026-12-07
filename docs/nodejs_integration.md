@@ -12,11 +12,11 @@ Generates one **2048 × 2048 studio PNG** per visible jewelry product. A necklac
 
 Photos of people wearing jewelry are supported. The API extracts the visible jewelry and removes the wearer and clothing from the product image. For overlapping ornaments, it can use the source photo and the product's observed position when a tight crop is unavailable.
 
-Earrings use an ivory velvet T-bar with a visible post and base. The standard product flow compares each generated image with the source before returning results. A clear design mismatch or a source too unclear to verify returns HTTP 422.
+In the standard product flow, earring PNGs use cutouts of the original earrings placed on an ivory T-bar. Source earrings must be separately visible and clear enough to isolate. Each product image is compared with the source before it is returned. A clear design mismatch, failed isolation, or a source too unclear to verify returns HTTP 422.
 
 For two to five angles of the same piece or matching set, use `upload_mode=same_product_views`. The API checks that the photos belong to the same product, chooses the hero reference, and sends the angles to Seedream for one catalog PNG. The original views return in an angle gallery with their source resolution and no generative edits.
 
-The default `upload_mode=source_angles` uses each product's visible side and orientation in its source photo. Seedream selects a display by jewelry type and can lightly level the jewelry on the support. The older `separate_products` value uses the same behavior. Select `catalog_stand` to allow a new camera angle or pose.
+The default `upload_mode=source_angles` uses each product's visible side and orientation in its source photo. The older `separate_products` value uses the same behavior. `catalog_stand` allows a new camera angle or pose for Seedream renders. Earring cutouts keep the original visible side in either mode.
 
 ## Request
 

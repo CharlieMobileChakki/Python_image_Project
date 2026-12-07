@@ -15,7 +15,7 @@ import re
 from typing import Any
 
 import httpx
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from app.core.image_processing.image_utils import reference_box_pixels
 
@@ -2889,7 +2889,8 @@ with an aggregate count, a description of the whole photo, or a list of jewelry 
         "visible_design_details": [],
         "source_position": "",
         "source_angle": "",
-        "box_2d": null
+        "box_2d": null,
+        "earring_boxes": null
       }
     ]
   }
@@ -2899,6 +2900,9 @@ neck, ears, both wrists, and fingers for missed ornaments. A matching necklace a
 products: one necklace entry and one earrings entry. Never group different types into a jewelry_set even if
 they were sold together or share the same motifs. Keep both visible matching earrings together in ONE entry
 with item_count 2 and bounds covering both. If only one earring is visible, record one and do not infer a second.
+For an earring product also provide earring_boxes, one [ymin, xmin, ymax, xmax] box on a 0 to 1000 scale
+for each actual visible earring. Each box must include the entire stud, body, and lowest drop with a small
+margin and exclude the necklace, other ornaments, and the other earring. Use null if they cannot be isolated.
 Keep a coordinated stack of bangles together. List independently worn necklaces and distinct earring pairs
 separately. Every visible piece belongs to just one product. Use a positive integer item_count when the pieces
 can be counted and null when the exact count is obscured. Do not add unseen pieces. Describe only verified
@@ -2941,6 +2945,8 @@ def _jewelry_stand_kind(category: str) -> str | None:
     normalized = category.strip().lower().replace("_", " ").replace("-", " ")
     if _RIGID_WRIST_PIECE.search(normalized):
         return "bangle"
+    if re.search(r"\b(?:earrings?|jhumkas?)$", normalized):
+        return "earrings"
     return JEWELRY_STAND_KINDS.get(normalized)
 
 
@@ -2975,14 +2981,23 @@ def _jewelry_stand_kinds(jewelry_data: dict[str, Any]) -> list[str]:
 def _jewelry_product_types(product: dict[str, Any]) -> set[str]:
     visible = product.get("visible_piece_types")
     category = str(product.get("category") or "").replace("_and_", " and ")
-    entries = visible if isinstance(visible, list) and visible else re.split(r"\s+and\s+|[+&,/]", category.lower())
-    types = set()
+    generic = {"", "auto", "jewelry", "jewellery", "jewelry_set", "jewellery_set", "other", "unknown"}
+    categories = {re.sub(r"[^a-z0-9]+", "_", entry).strip("_")
+                  for entry in re.split(r"\s+and\s+|[+&,/]", category.lower())} - generic
+    types = {kind for entry in categories if (kind := _jewelry_stand_kind(entry))}
+    if len(categories) > 1:
+        types.update(_jewelry_stand_kind(entry) or entry for entry in categories)
+    entries = visible if isinstance(visible, list) else []
     for entry in entries:
         if isinstance(entry, str):
             normalized = re.sub(r"[^a-z0-9]+", "_", entry.lower()).strip("_")
-            if normalized not in {"", "auto", "jewelry", "jewellery", "jewelry_set", "jewellery_set", "other", "unknown"}:
-                types.add(_jewelry_stand_kind(normalized) or normalized)
-    return types
+            if normalized not in generic:
+                kind = _jewelry_stand_kind(normalized)
+                if categories and normalized in {"chain", "pendant"}:
+                    continue
+                if kind or not categories:
+                    types.add(kind or normalized)
+    return types or categories
 
 
 def _is_mixed_jewelry_product(product: dict[str, Any]) -> bool:
@@ -3139,7 +3154,7 @@ def _jewelry_vision(instruction: str, request: str, *images: Image.Image) -> dic
                 "max_tokens": 2000,
                 "response_format": {"type": "json_object"},
                 "messages": [
-                    {"role": "system", "content": instruction},
+                    {"role": "system", "content": instruction + "\nReturn a JSON object."},
                     {"role": "user", "content": content},
                 ],
             },
@@ -3151,15 +3166,46 @@ def _jewelry_vision(instruction: str, request: str, *images: Image.Image) -> dic
     return result
 
 
+def locate_source_earrings(source: Image.Image, product: dict[str, Any]) -> list | None:
+    guide = source.convert("RGB")
+    guide.thumbnail((1200, 1200), Image.Resampling.LANCZOS)
+    grid = ImageDraw.Draw(guide, "RGBA")
+    for coordinate in range(50, 1000, 50):
+        x, y = round(coordinate * guide.width / 1000), round(coordinate * guide.height / 1000)
+        grid.line((x, 0, x, guide.height), fill=(80, 210, 255, 95), width=1)
+        grid.line((0, y, guide.width, y), fill=(80, 210, 255, 95), width=1)
+        if coordinate % 100 == 0:
+            grid.text((x + 2, 10), str(coordinate), fill="white", stroke_width=2, stroke_fill="black")
+            grid.text((10, y + 2), str(coordinate), fill="white", stroke_width=2, stroke_fill="black")
+    try:
+        result = _jewelry_vision(
+            "Locate the actual earrings in image 1. Image 2 shows the same photo with a coordinate grid: "
+            "x increases to the right, y down, numbered every 100 with a halfway line at each 50. Read the "
+            "grid where the earrings actually lie and estimate each of the four boundaries. Return JSON "
+            "with earring_boxes, an array of one "
+            "[ymin, xmin, ymax, xmax] box per visible earring at 0 to 1000 scale, or null if uncertain. "
+            "Each box must contain that entire earring, including its stud and lowest drop, with a small "
+            "margin. Exclude adjacent ornaments and necklace links, even if their metal and stones match. "
+            "Do not infer the location of a second earring if only one is visible.",
+            f"Product: {product.get('recognized_label') or 'earrings'}. "
+            f"Source position: {product.get('source_position') or 'find the earrings in the source'}.",
+            source, guide,
+        )
+    except (httpx.HTTPError, RuntimeError, ValueError, KeyError, IndexError, TypeError) as exc:
+        raise RuntimeError("Earring localization is temporarily unavailable. Please retry.") from exc
+    return result.get("earring_boxes")
+
+
 def review_jewelry_source_design(
-    source: Image.Image, generated: Image.Image, product: dict[str, Any],
+    source: Image.Image, generated: Image.Image, product: dict[str, Any], *, source_context: Image.Image | None = None,
 ) -> None:
     """Reject clearly changed or unverifiable designs before publishing a product image."""
     target = product.get("recognized_label") or product["category"]
     count = product.get("item_count")
     position = product.get("source_position") or "not specified"
-    try:
-        review = _jewelry_vision(
+    images = (source, generated)
+    if source_context is None:
+        instruction = (
             "Compare two photos for catalog jewelry fidelity. Image 1 is the source crop or full source. "
             "Image 2 is the rendered product. Inspect only the named product in the source. Confirm the render "
             "contains only that product and keeps the visible piece count, silhouette, stone shapes, arrangement, "
@@ -3167,11 +3213,25 @@ def review_jewelry_source_design(
             "changes, including a duplicate unseen earring. Ignore differences caused by lighting, background, "
             "stand, scale and permitted presentation angle. Do not require details that are hidden in the "
             "source. Return only JSON with status 'match', 'mismatch', or 'unclear'. Use 'unclear' if there "
-            "is too little visual evidence to compare the product's main visible design.",
-            f"Target: {target}. Source position: {position}. Visible piece count: {count or 'obscured'}. "
-            "Check the source against the render.",
-            source, generated,
+            "is too little visual evidence to compare the product's main visible design."
         )
+        request = (f"Target: {target}. Source position: {position}. Visible piece count: {count or 'obscured'}. "
+                   "Check the source against the render.")
+    else:
+        images += (source_context,)
+        instruction = (
+            "Compare two photos for catalog jewelry fidelity. Image 1 is a detail crop of the original. "
+            "Image 2 contains the cutouts placed on a different stand. Image 3 is the complete original. "
+            "Verify that the crop shows the actual standalone earrings in the complete photo and contains "
+            "no necklace fragments. Compare each earring in the crop and cutout individually from the top "
+            "stud through the lowest drop. Count the stones and check their arrangement, links and openings. "
+            "Ignore differences in stand, scale and spacing between earrings. Return JSON with a short reason "
+            "and status equal to 'match' for the same complete designs, 'mismatch' for wrong or clipped "
+            "earrings or visible alterations, or 'unclear' when the evidence is insufficient."
+        )
+        request = f"Do the crop and cutout show the same {count} complete earrings from the original photo?"
+    try:
+        review = _jewelry_vision(instruction, request, *images)
     except (httpx.HTTPError, RuntimeError, ValueError, KeyError, IndexError, TypeError) as exc:
         raise RuntimeError("Jewelry design review is temporarily unavailable. Please retry.") from exc
     status = review.get("status")

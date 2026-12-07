@@ -132,7 +132,8 @@ def test_studio_routes_extract_the_requested_products_from_the_same_worn_photo(m
             {"category": "necklace", "recognized_label": "Bridal necklace", "item_count": 1,
              "visible_piece_types": ["necklace"], "box_2d": None, "source_position": "around the neck"},
             {"category": "earrings", "recognized_label": "Bridal earring pair", "item_count": 2,
-             "visible_piece_types": ["earrings"], "box_2d": None, "source_position": "at both ears"},
+             "visible_piece_types": ["earrings"], "box_2d": None, "source_position": "at both ears",
+             "earring_boxes": [[160, 100, 450, 350], [160, 550, 450, 800]]},
             {"category": "ring", "recognized_label": "Floral ring", "item_count": 1,
              "box_2d": [600, 300, 850, 500], "source_position": "image-left hand"},
             {"category": "blouse", "recognized_label": "Embroidered blouse", "item_count": 1},
@@ -169,6 +170,7 @@ def test_studio_routes_extract_the_requested_products_from_the_same_worn_photo(m
 
     generated = (Image.new("RGB", (2048, 2048), "white"), {"model": "mock"})
     monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(studio_pipeline, "compose_source_earrings", lambda *_: generated[0])
     monkeypatch.setattr(studio_pipeline, "classify_image_processing_route", lambda *args, **kwargs: RouteClassification(
         route=ProcessingRoute.ROUTE_A_ISOLATED_CATALOGUE, confidence=1, reason="simulated routing miss",
     ))
@@ -179,7 +181,9 @@ def test_studio_routes_extract_the_requested_products_from_the_same_worn_photo(m
     ) as cloth_generation:
         vision.return_value.__enter__.return_value.post.side_effect = vision_response
         client = TestClient(app)
-        upload = {"file": ("bridal-portrait.png", photo_bytes(), "image/png")}
+        photo = io.BytesIO()
+        Image.new("RGB", (128, 128)).save(photo, format="PNG")
+        upload = {"file": ("bridal-portrait.png", photo.getvalue(), "image/png")}
         jewelry_response = client.post("/api/generate-jewelry", files=upload)
         cloth_response = client.post("/api/generate-cloth", files=upload)
 
@@ -187,7 +191,7 @@ def test_studio_routes_extract_the_requested_products_from_the_same_worn_photo(m
     assert cloth_response.status_code == 200, cloth_response.text
     assert [item["category"] for item in jewelry_response.json()["garments"]] == ["necklace", "earrings", "ring"]
     assert [item["category"] for item in cloth_response.json()["garments"]] == ["upper_clothes"]
-    assert jewelry_generation.call_count == 3
+    assert jewelry_generation.call_count == 2
     assert "around the neck" in jewelry_generation.call_args_list[0].kwargs["prompt"]
     assert "Remove the wearer, clothing" in jewelry_generation.call_args_list[0].kwargs["prompt"]
     cloth_generation.assert_called_once()

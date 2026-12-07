@@ -19,7 +19,11 @@ from app.core.ai_generation import (
     is_jewelry_domain,
 )
 from app.core.ai_generation.flux1_client import FLUX1_MODEL_LABEL, FLUX1_PARALLEL_JOBS, generate_image_via_flux1, generate_jewelry_via_flux1
-from app.core.ai_generation.prompt_generator import APPAREL_ONLY_CATEGORIES, review_jewelry_source_design
+from app.core.ai_generation.prompt_generator import (
+    APPAREL_ONLY_CATEGORIES,
+    locate_source_earrings,
+    review_jewelry_source_design,
+)
 from app.core.image_processing import (
     calibrate_product_colors,
     image_to_base64_data_uri,
@@ -27,6 +31,11 @@ from app.core.image_processing import (
     validate_product_output,
 )
 from app.core.pipeline.pipeline_config import CLOTH_CANVAS_SIZE, CLOTH_RESOLUTION, OUTPUT_DIR
+from app.core.pipeline.earring_compositor import (
+    compose_source_earrings,
+    earring_source_bounds,
+    find_high_contrast_earring_pair,
+)
 from app.core.image_processing.image_utils import reference_box_pixels
 from app.core.image_processing.smart_router import (
     ProcessingRoute,
@@ -792,6 +801,33 @@ def _crop_jewelry_reference(image: Image.Image, box: Any, *, min_size: int = 16)
     ))
 
 
+def _render_verified_source_earrings(
+    image: Image.Image, plan: dict[str, Any], expected_count: int | None,
+) -> tuple[Image.Image, int]:
+    attempts = ("high_contrast", "inventory") if plan.get("isolate_product") else ("inventory", "high_contrast")
+    for attempt in (*attempts, "localization"):
+        if attempt == "inventory":
+            bounds = earring_source_bounds(image, plan.get("earring_boxes"), expected_count)
+        elif attempt == "high_contrast":
+            bounds = find_high_contrast_earring_pair(image) if expected_count == 2 else None
+        else:
+            bounds = earring_source_bounds(image, locate_source_earrings(image, plan), expected_count)
+        if bounds is None:
+            continue
+        try:
+            rendered = compose_source_earrings(image, bounds)
+            detail = image.crop((
+                min(box[0] for box in bounds), min(box[1] for box in bounds),
+                max(box[2] for box in bounds), max(box[3] for box in bounds),
+            ))
+            review_jewelry_source_design(detail, rendered, {**plan, "item_count": len(bounds)}, source_context=image)
+            return rendered, len(bounds)
+        except ValueError:
+            if attempt == "localization":
+                raise
+    raise ValueError("Could not isolate each earring separately. Upload a clear close-up showing the whole pair.")
+
+
 def execute_jewelry_studio_pipeline(
     image_rgb: Image.Image,
     job_id: str,
@@ -803,7 +839,7 @@ def execute_jewelry_studio_pipeline(
     jewelry_plan: dict[str, Any] | None = None,
     angle_images: list[Image.Image] | None = None,
 ) -> dict[str, Any]:
-    """Generate one high-resolution Seedream studio image of a jewelry product."""
+    """Create one high-resolution studio image of a jewelry product."""
     if t_start is None:
         t_start = time.perf_counter()
 
@@ -860,15 +896,21 @@ def execute_jewelry_studio_pipeline(
             "invisible or cropped post, cropped base, leaning bar, earrings touching the base"
         )
         negative_prompt = f"{negative_prompt}, {stand_exclusions}" if negative_prompt else stand_exclusions
-    generated, gpu_meta = generate_jewelry_via_flux1(
-        reference_image=references,
-        prompt=prompt,
-        negative_prompt=negative_prompt,
-    )
+    use_source_earrings = stand == "earring_holder" and jewelry_plan.get("review_source_design")
+    if use_source_earrings:
+        generated, visible_count = _render_verified_source_earrings(image_rgb, jewelry_plan, expected_count)
+        gpu_meta = {"model": "Original Photo Earring Cutout"}
+        jewelry_plan = {**jewelry_plan, "item_count": visible_count}
+    else:
+        generated, gpu_meta = generate_jewelry_via_flux1(
+            reference_image=references,
+            prompt=prompt,
+            negative_prompt=negative_prompt,
+        )
     gpu_time_ms = round((time.perf_counter() - t_gpu_start) * 1000, 2)
     if generated.size != canvas_size:
         raise RuntimeError("Flux1.ai did not return a native 2048x2048 jewelry image.")
-    if jewelry_plan.get("review_source_design"):
+    if jewelry_plan.get("review_source_design") and not use_source_earrings:
         reference = references if isinstance(references, Image.Image) else references[0]
         review_jewelry_source_design(reference, generated, jewelry_plan)
 

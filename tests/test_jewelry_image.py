@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 import httpx
 from fastapi.testclient import TestClient
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from app.core.ai_generation import qwen_client
 from app.core.pipeline import studio_pipeline
@@ -138,7 +138,14 @@ def test_jewelry_endpoint_generates_one_image_per_product(
 ):
     from app.main import app
 
-    reference = Image.new("RGB", (1300, 1000), (171, 117, 68))
+    reference = Image.new("RGB", (1300, 1000), (42, 42, 42))
+    draw = ImageDraw.Draw(reference)
+    for offset in (0, 165):
+        draw.polygon([(366 + offset, 107), (398 + offset, 142), (369 + offset, 174), (338 + offset, 140)],
+                     fill=(235, 191, 70))
+        draw.line((369 + offset, 173, 369 + offset, 211), fill=(235, 191, 70), width=16)
+        draw.ellipse((338 + offset, 202, 400 + offset, 271), fill=(25, 150, 72))
+    draw.ellipse((330, 428, 730, 600), fill=(180, 30, 60))  # Separate necklace, outside the earring boxes.
     output = Image.new("RGB", (2048, 2048), (240, 238, 233))
     generation = Mock(return_value=(output, {
         "model": "Seedream 5.0 Flash (Flux1.ai)",
@@ -155,8 +162,12 @@ def test_jewelry_endpoint_generates_one_image_per_product(
     earrings = {
         "category": "earrings", "recognized_label": "Earring pair", "item_count": 2,
         "visible_piece_types": ["earrings"], "box_2d": [100, 100, 300, 850],
+        "earring_boxes": [[95, 252, 280, 315], [95, 378, 280, 443]],
         "source_angle": "Earrings from the front", "piece_descriptor": "both visible matching earrings",
     }
+    if inventory_shape == "split_pair":
+        earrings["earring_boxes"] = [earrings["earring_boxes"][0]] * 2
+        earrings["visible_piece_types"] = ["stud", "drop"]
     jewelry_set = {
         **necklace, "category": "jewelry_set", "recognized_label": "Matching necklace and earrings",
         "item_count": 3, "visible_piece_types": ["necklace", "earrings"], "box_2d": [100, 100, 800, 850],
@@ -218,25 +229,28 @@ def test_jewelry_endpoint_generates_one_image_per_product(
     assert post.call_count == len(inventories)
     assert post.call_args.args[0].endswith("/chat/completions")
     output_count = len(products) + batch
-    assert generation.call_count == output_count
+    assert generation.call_count == output_count - 1
     assert review.call_count == output_count
-    for call, product in zip(generation.call_args_list[:len(products)], products, strict=True):
+    for call, product in zip(generation.call_args_list[:len(products) - 1], products[1:], strict=True):
         assert call.kwargs["reference_image"].width < reference.width
         if product["item_count"] > 1:
             assert f"Show exactly {product['item_count']} jewelry pieces" in call.kwargs["prompt"]
         if len(products) > 1:
             assert "omit ornaments that belong to another product" in call.kwargs["prompt"]
     necklace_index = 1
-    necklace_prompt = generation.call_args_list[necklace_index].kwargs["prompt"]
+    necklace_prompt = generation.call_args_list[0].kwargs["prompt"]
     assert "Ivory pearl fringe" in necklace_prompt
     assert "Single teardrop below the center square link" in necklace_prompt
     assert "earrings" not in necklace_prompt
-    earring_job = generation.call_args_list[0].kwargs
-    for detail in ("ivory velvet T-bar stand", "centered upright post", "rectangular padded base", "at equal height"):
-        assert detail in earring_job["prompt"]
-    assert "display card" in earring_job["negative_prompt"]
-    assert "cropped base" in earring_job["negative_prompt"]
-    assert review.call_args_list[0].args[:2] == (earring_job["reference_image"], output)
+    earring_review = review.call_args_list[0]
+    assert earring_review.args[0].width < reference.width
+    assert earring_review.args[1] is not output
+    assert earring_review.kwargs["source_context"].size == reference.size
+    left, right = (earring_review.args[1].crop(box) for box in [(0, 0, 1024, 2048), (1024, 0, 2048, 2048)])
+    for half in (left, right):
+        colors = {color for _, color in half.getcolors(100_000)}
+        assert (25, 150, 72) in colors
+        assert (180, 30, 60) not in colors
     payload = response.json()
     assert payload["total_garments"] == output_count
     items = payload["garments"]
@@ -246,6 +260,7 @@ def test_jewelry_endpoint_generates_one_image_per_product(
     assert len({item["garment_id"] for item in items}) == output_count
     assert len({item["output_png_url"] for item in items}) == output_count
     assert [item["detected_item_count"] for item in items] == [product["item_count"] for product in expected_products]
+    assert items[0]["engine"] == "Original Photo Earring Cutout"
     assert items[necklace_index]["stand_type"] == "upright_neck_bust"
     assert items[necklace_index].get("source_angle") == (
         "Necklace from the front" if upload_mode == "source_angles" else None
@@ -687,4 +702,25 @@ def test_jewelry_rejects_non_native_provider_image(monkeypatch, tmp_path):
         studio_pipeline.execute_jewelry_studio_pipeline(
             source, "test-job", jewelry_plan={"category": "ring", "prompt": "Stage the ring."}
         )
+    assert not list(tmp_path.iterdir())
+
+
+def test_earrings_with_overlapping_source_boxes_never_get_redrawn(monkeypatch, tmp_path):
+    same_box = [200, 200, 800, 800]
+    locate = Mock(return_value=[same_box, same_box])
+    generate = Mock()
+    monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(studio_pipeline, "locate_source_earrings", locate)
+    monkeypatch.setattr(studio_pipeline, "generate_jewelry_via_flux1", generate)
+
+    with pytest.raises(ValueError, match="Could not isolate each earring separately"):
+        studio_pipeline.execute_jewelry_studio_pipeline(
+            Image.new("RGB", (256, 256)), "test-job", jewelry_plan={
+                "category": "earrings", "stand_type": "earring_holder", "prompt": "Earring pair",
+                "review_source_design": True, "item_count": 2, "earring_boxes": [same_box, same_box],
+            },
+        )
+
+    locate.assert_called_once()
+    generate.assert_not_called()
     assert not list(tmp_path.iterdir())
