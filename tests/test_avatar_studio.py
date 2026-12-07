@@ -16,7 +16,7 @@ from app.core.avatar import (
     resolve_halo_and_doodle,
 )
 from app.main import STATIC_DIR, app as main_app
-from app.core.avatar.photo_avatar import compose_photo_avatar
+from app.core.avatar.photo_avatar import _remove_edge_spill, compose_photo_avatar
 from app.schemas import AvatarGenerationResponse, AvatarIdentityFeatures
 
 
@@ -182,6 +182,43 @@ class TestAvatarStudio(unittest.TestCase):
                     result = compose_photo_avatar(photo, 93, "#D4E6FA", "none")
                     self.assertEqual(result.getpixel((46, 43)), source_pixel)
                     self.assertEqual(result.getpixel((0, 0)), (250, 248, 245))
+
+    def test_avatar_frames_head_and_shoulders_after_masking_the_full_source(self):
+        photo = Image.new("RGB", (360, 260), "white")
+        mask = Image.new("L", photo.size)
+        ImageDraw.Draw(mask).rectangle((80, 90, 280, 259), fill=255)
+        ImageDraw.Draw(mask).ellipse((135, 10, 205, 100), fill=255)
+        photo.paste("navy", (80, 90, 281, 260))
+        photo.paste("red", (95, 184, 265, 230))
+        with (
+            patch("app.core.avatar.photo_avatar.detect_face_bbox_yunet", return_value=(135, 25, 205, 100)),
+            patch("app.core.avatar.photo_avatar.portrait_alpha_mask", return_value=mask) as matte,
+            patch("app.core.avatar.photo_avatar.portrait_level_angle", return_value=0),
+        ):
+            result = compose_photo_avatar(photo, 199, "#D4E6FA", "none")
+        self.assertEqual(matte.call_args.args[0].size, photo.size)
+        self.assertEqual(result.getpixel((198, 198)), (0, 0, 128))
+        self.assertFalse(np.any(np.all(np.asarray(result) == (255, 0, 0), axis=2)))
+
+    def test_avatar_keeps_a_source_clipped_shoulder_at_the_canvas_edge(self):
+        photo = Image.new("RGB", (160, 250), "navy")
+        mask = Image.new("L", photo.size, 255)
+        with (
+            patch("app.core.avatar.photo_avatar.detect_face_bbox_yunet", return_value=(100, 55, 145, 110)),
+            patch("app.core.avatar.photo_avatar.portrait_alpha_mask", return_value=mask),
+        ):
+            result = compose_photo_avatar(photo, 180, "#D4E6FA", "none")
+        self.assertEqual(result.getpixel((179, 125)), (0, 0, 128))
+
+    def test_avatar_removes_white_matte_spill_along_the_foreground_outline(self):
+        photo = Image.new("RGB", (9, 5), "white")
+        photo.paste("navy", (0, 0, 4, 5))
+        alpha = Image.new("L", photo.size)
+        alpha.paste(255, (0, 0, 4, 5))
+        alpha.paste(128, (4, 0, 5, 5))
+        cleaned = _remove_edge_spill(photo, alpha)
+        self.assertEqual(cleaned.getpixel((4, 2)), (0, 0, 128))
+        self.assertEqual(cleaned.getpixel((2, 2)), photo.getpixel((2, 2)))
 
     def test_frontend_ui_avatar_studio_tab_integration(self):
         """Verify Avatar Studio workspace, controls, and script are integrated into Web UI."""

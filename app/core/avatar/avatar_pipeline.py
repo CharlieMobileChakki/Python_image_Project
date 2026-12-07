@@ -6,7 +6,6 @@ import time
 from typing import Any
 import uuid
 
-from app.core.avatar.avatar_cropper import crop_bust_up_portrait
 from app.core.avatar.avatar_stylist import (
     analyze_avatar_identity,
     normalize_avatar_style,
@@ -50,15 +49,11 @@ def process_avatar_pipeline(
     # 2. Extract visual identity details via ChatGPT Vision
     avatar_info = analyze_avatar_identity(raw_img)
 
-    # 3. Crop centered bust-up portrait reference using YuNet / Vision coordinates
-    face_box_2d = avatar_info.get("face_box_2d")
-    cropped_ref = crop_bust_up_portrait(
-        raw_img, face_box_2d=face_box_2d, target_size=1536, enhance=False,
-    )
-
     size = 2048 if quality.strip().lower() in ("high", "ultra") else 1536
     halo, resolved_doodle = resolve_avatar_decoration(avatar_info, halo_color, doodle_accent)
-    generated_img = compose_photo_avatar(cropped_ref, size, halo["hex"], resolved_doodle)
+    generated_img = compose_photo_avatar(
+        raw_img, size, halo["hex"], resolved_doodle, face_box_2d=avatar_info.get("face_box_2d"),
+    )
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     out_filename = f"{job_id}_avatar.png"
