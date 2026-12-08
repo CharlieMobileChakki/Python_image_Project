@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Arangtik Garment AI · Studio 4.1</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
-  <link rel="stylesheet" href="/static/style.css?v=4.1" />
+  <link rel="stylesheet" href="/static/style.css?v=4.2" />
 </head>
 <body>
   <header>
@@ -251,7 +251,7 @@
           </div>
           <div class="setting-item">
             <label for="jewelryTypeSelect">Jewelry Type:</label>
-            <select id="jewelryTypeSelect" class="studio-select">
+            <select id="jewelryTypeSelect" class="studio-select" onchange="updateJewelryToolbar()">
               <option value="auto">💎 Auto-Detect Jewelry</option>
               <option value="necklace">📿 Necklace / Haar</option>
               <option value="ring">💍 Ring / Angoothi</option>
@@ -262,7 +262,7 @@
 
           <div class="setting-item">
             <label for="jewelryCountOverride">Expected pieces per photo:</label>
-            <select id="jewelryCountOverride" class="studio-select" style="min-width: 95px;">
+            <select id="jewelryCountOverride" class="studio-select" style="min-width: 95px;" onchange="updateJewelryToolbar()">
               <option value="auto" selected>Auto</option>
               <option value="1">1 Piece</option>
               <option value="2">2 Pieces</option>
@@ -359,10 +359,10 @@
             </div>
 
             <div id="jewelryActiveResultContainer" style="display: none; width: 100%; height: 100%; flex-direction: column; align-items: center; justify-content: center;">
-              <label id="jewelryOutputPicker" hidden>
-                Generated product
-                <select id="jewelryOutputSelect" class="studio-select" onchange="selectJewelryOutput(this.value)"></select>
-              </label>
+              <section id="jewelryProducts" class="jewelry-products" aria-labelledby="jewelryProductCount" hidden>
+                <h4 id="jewelryProductCount"></h4>
+                <div id="jewelryOutputPicker" class="jewelry-product-grid"></div>
+              </section>
               <img id="jewelryActiveOutputPreview" class="viewport-img" alt="2048x2048 Jewelry Output" />
 
               <div id="jewelryCompareContainer" class="compare-container" style="display: none;">
@@ -380,7 +380,7 @@
 
             <div id="jewelryProgressContainer" class="progress-card" style="display: none;">
               <div class="pulse-spinner"></div>
-              <h4 style="font-size: 14px; font-weight: 700; color: var(--text-primary);">Generating 2048×2048 Luxury Jewelry Studio...</h4>
+              <h4 style="font-size: 14px; font-weight: 700; color: var(--text-primary);">Processing jewelry products</h4>
               <p id="jewelryProgressSubtitle" style="font-size: 12px; color: var(--text-secondary); margin-top: 4px;">Separating the jewelry and replacing the background with white.</p>
               <span id="jewelryElapsedTimer" style="display: inline-block; margin-top: 12px; font-size: 11px; font-family: monospace; color: var(--accent-primary);">Time: 0.0s</span>
             </div>
@@ -1506,8 +1506,9 @@
       listEl.innerHTML = jewelryQueue.map((item, idx) => {
         const isActive = idx === jewelrySelectedIndex ? 'active' : '';
         const sizeMB = (item.file.size / (1024 * 1024)).toFixed(1);
+        const productCount = item.result?.garments.length || 0;
         const statusBadge = item.status === 'done'
-          ? '<span class="status-badge done">ready</span>'
+          ? `<span class="status-badge done">${productCount} ready</span>`
           : `<span class="status-badge ${item.status}">${item.status}</span>`;
         return `
           <div class="queue-item ${isActive}" onclick="selectJewelryIndex(${idx})">
@@ -1559,6 +1560,17 @@
       return document.getElementById('jewelryUploadMode').value;
     }
 
+    function jewelryRequestSettings(mode = jewelryUploadMode()) {
+      const jewelryType = document.getElementById('jewelryTypeSelect').value;
+      const count = mode === 'same_product_views' ? 'auto' : document.getElementById('jewelryCountOverride').value;
+      return { jewelryType, count, key: JSON.stringify([mode, jewelryType, count]) };
+    }
+
+    function pendingJewelryItems(settingsKey) {
+      return jewelryQueue.filter(item => item.status !== 'done' ||
+        item.result?.settingsKey !== settingsKey || item.result.failureNote);
+    }
+
     function changeJewelryUploadMode() {
       updateJewelryToolbar();
       if (jewelrySelectedIndex >= 0) displaySelectedJewelry(jewelrySelectedIndex);
@@ -1569,18 +1581,20 @@
       const mode = jewelryUploadMode();
       const grouped = mode === 'same_product_views';
       const sameAngles = mode === 'source_angles';
-      const completed = jewelryQueue.filter(i => i.status === 'done' && i.result?.mode === mode).length;
+      const pending = pendingJewelryItems(jewelryRequestSettings(mode).key).length;
+      const completed = jewelryQueue.some(item => item.status === 'done' && item.result?.mode === mode);
       document.getElementById('jewelryUploadMode').disabled = jewelryProcessing;
+      document.getElementById('jewelryTypeSelect').disabled = jewelryProcessing;
       document.getElementById('jewelryAngleHint').hidden = !grouped;
       document.getElementById('jewelryCountOverride').disabled = grouped || jewelryProcessing;
       document.getElementById('jewelryGenerateLabel').textContent = grouped ? 'Process Hero Image' :
-        sameAngles ? 'Process All Photos' : 'Process Selected Photo';
+        sameAngles ? (count && !pending ? 'All Photos Processed' : 'Process Pending Photos') : 'Process Selected Photo';
       document.getElementById('jewelryProcessCurrentBtn').disabled = jewelryProcessing ||
-        (grouped ? count < 2 || count > 5 : jewelrySelectedIndex < 0);
+        (grouped ? count < 2 || count > 5 : sameAngles ? pending === 0 : jewelrySelectedIndex < 0);
       const processAll = document.getElementById('jewelryProcessAllBtn');
       processAll.hidden = grouped || sameAngles;
-      processAll.disabled = grouped || sameAngles || count === 0 || jewelryProcessing || completed === count;
-      document.getElementById('jewelryDownloadAllBtn').disabled = completed === 0;
+      processAll.disabled = grouped || sameAngles || jewelryProcessing || pending === 0;
+      document.getElementById('jewelryDownloadAllBtn').disabled = !completed;
     }
 
     function displaySelectedJewelry(idx) {
@@ -1652,18 +1666,22 @@
     async function processJewelryItems(items, mode = jewelryUploadMode()) {
       if (!items.length || jewelryProcessing) return;
       const grouped = mode === 'same_product_views';
+      const settings = jewelryRequestSettings(mode);
       const fd = new FormData();
       items.forEach(item => {
         fd.append('files', item.file);
         item.status = 'processing';
       });
-      fd.append('jewelry_type', document.getElementById('jewelryTypeSelect').value);
+      fd.append('jewelry_type', settings.jewelryType);
       fd.append('upload_mode', mode);
-      const countVal = document.getElementById('jewelryCountOverride').value;
-      if (countVal !== 'auto' && !grouped) fd.append('item_count_override', countVal);
+      if (settings.count !== 'auto') fd.append('item_count_override', settings.count);
       fd.append('response_format', 'json');
 
       jewelryProcessing = true;
+      if (!items.includes(jewelryQueue[jewelrySelectedIndex])) {
+        jewelrySelectedIndex = jewelryQueue.indexOf(items[0]);
+        displaySelectedJewelry(jewelrySelectedIndex);
+      }
       renderJewelryQueue();
       updateJewelryToolbar();
       startJewelryScanning();
@@ -1702,6 +1720,9 @@
             execution_time_ms: result.execution_time_ms,
             failureNote,
             mode,
+            settingsKey: settings.key,
+            jobId: result.job_id,
+            batchOutputCount: result.total_garments,
           };
           item.status = 'done';
           item.errorMsg = null;
@@ -1721,24 +1742,26 @@
     }
 
     function processCurrentJewelry() {
-      if (jewelryUploadMode() !== 'catalog_stand') return processJewelryItems([...jewelryQueue]);
+      const mode = jewelryUploadMode();
+      if (mode === 'same_product_views') return processJewelryItems([...jewelryQueue], mode);
+      if (mode === 'source_angles') return processAllJewelry();
       const item = jewelryQueue[jewelrySelectedIndex];
-      if (item) return processJewelryItems([item]);
+      if (item) return processJewelryItems([item], mode);
     }
 
     function processAllJewelry() {
       const mode = jewelryUploadMode();
-      return processJewelryItems(jewelryQueue.filter(item => item.status !== 'done' || item.result?.mode !== mode));
+      return processJewelryItems(pendingJewelryItems(jewelryRequestSettings(mode).key), mode);
     }
 
-    function selectJewelryOutput(value) {
+    function selectJewelryOutput(index) {
       const result = jewelryQueue[jewelrySelectedIndex]?.result;
-      if (!result) return;
-      result.selectedPiece = Number(value);
-      renderJewelryOutputResult(result);
+      if (!result?.garments[index]) return;
+      result.selectedPiece = index;
+      renderJewelryOutputResult(result, false);
     }
 
-    function renderJewelryOutputResult(result) {
+    function renderJewelryOutputResult(result, rebuildPicker = true) {
       document.getElementById('jewelryOutputPlaceholder').style.display = 'none';
       document.getElementById('jewelryProgressContainer').style.display = 'none';
       document.getElementById('jewelryActiveResultContainer').style.display = 'flex';
@@ -1746,14 +1769,31 @@
       const items = result.garments || [];
       if (!items.length) return;
       const active = items[result.selectedPiece];
-      document.getElementById('jewelryOutputPicker').hidden = items.length < 2;
-      const picker = document.getElementById('jewelryOutputSelect');
-      picker.replaceChildren(...items.map((item, index) =>
-        new Option(`${index + 1}. ${item.recognized_label || item.category}`, index)
-      ));
-      picker.value = result.selectedPiece;
+      document.getElementById('jewelryProducts').hidden = items.length < 2;
+      document.getElementById('jewelryProductCount').textContent = `${items.length} products ready`;
+      const picker = document.getElementById('jewelryOutputPicker');
+      if (rebuildPicker) {
+        picker.replaceChildren(...items.map((item, index) => {
+          const name = item.recognized_label || item.category;
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'jewelry-product-card';
+          button.title = name;
+          button.addEventListener('click', () => selectJewelryOutput(index));
+          const thumbnail = document.createElement('img');
+          thumbnail.src = item.output_png_url;
+          thumbnail.alt = '';
+          const label = document.createElement('span');
+          label.textContent = name;
+          button.append(thumbnail, label);
+          return button;
+        }));
+      }
+      Array.from(picker.children).forEach((button, index) => {
+        button.setAttribute('aria-pressed', index === result.selectedPiece ? 'true' : 'false');
+      });
       document.getElementById('jewelryResolutionBadge').textContent =
-        active.presentation_mode === 'source_angle' ? '2048×2048 · Same Angle' : '2048×2048 · Stand';
+        `${active.resolution || '2048x2048'} · White Background`;
       document.getElementById('jewelryActiveOutputPreview').src = active.output_png_url;
       const cur = jewelryQueue[jewelrySelectedIndex];
       if (cur) {
@@ -1819,6 +1859,19 @@
     async function downloadAllJewelry() {
       const mode = jewelryUploadMode();
       const done = jewelryQueue.filter(i => i.status === 'done' && i.result?.mode === mode);
+      if (!done.length) return;
+      const { jobId, batchOutputCount } = done[0].result;
+      const outputUrls = new Set(done.flatMap(item => item.result.garments.map(output => output.output_png_url)));
+      if (jobId && outputUrls.size > 1 && outputUrls.size === batchOutputCount &&
+          done.every(item => item.result.jobId === jobId)) {
+        const archive = document.createElement('a');
+        archive.href = `/api/download-batch-zip/${encodeURIComponent(jobId)}`;
+        archive.download = `arangtik_${jobId}_jewelry.zip`;
+        document.body.appendChild(archive);
+        archive.click();
+        archive.remove();
+        return;
+      }
       const seen = new Set();
       for (const item of done) {
         const baseName = item.file.name.replace(/\.[^/.]+$/, '');

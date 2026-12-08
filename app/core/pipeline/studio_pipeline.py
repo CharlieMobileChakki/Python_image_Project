@@ -32,6 +32,7 @@ from app.core.image_processing.jewelry_display import (
     JewelryCutoutError,
     find_high_contrast_jewelry,
     has_jewelry_cutout,
+    jewelry_reference_crop,
     render_jewelry_cutout,
 )
 from app.core.image_processing.smart_router import (
@@ -833,8 +834,11 @@ def execute_jewelry_studio_pipeline(
     composite_time_ms = round((time.perf_counter() - t_composite_start) * 1000, 2)
     reviewed = not supplied_cutout or isolate_product
     if reviewed:
+        comparison_source = source
+        if refined is not None and cat == "earrings":
+            comparison_source = jewelry_reference_crop(source, refined)
         try:
-            review_jewelry_fidelity(source, generated, jewelry_plan)
+            review_jewelry_fidelity(comparison_source, generated, jewelry_plan)
         except JewelryCutoutError:
             if refined is None or bounds is None:
                 raise

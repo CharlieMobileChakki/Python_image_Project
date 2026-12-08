@@ -2984,7 +2984,7 @@ def _jewelry_vision(instruction: str, request: str, *images: Image.Image) -> dic
             headers={"Authorization": f"Bearer {api_key}"},
             json={
                 "model": model,
-                "temperature": 0.1,
+                "temperature": 0,
                 "max_tokens": 2000,
                 "response_format": {"type": "json_object"},
                 "messages": [
@@ -3023,7 +3023,7 @@ def review_jewelry_fidelity(source: Image.Image, output: Image.Image, plan: dict
     count = plan.get("hero_item_count") if "hero_reference_index" in plan else plan.get("item_count")
     try:
         result = _jewelry_vision(
-            "Compare two photos for catalog jewelry fidelity. Image 1 is the original source. Image 2 is "
+            "Compare two photos for catalog jewelry fidelity. Image 1 is the original source or a crop of it. Image 2 is "
             "the cutout on pure white. Judge only the requested product, keeping every visible part of it, "
             "including the posts and drops of each requested earring. Other jewelry in the original must be "
             "absent. Check the number of visible pieces, their outline, engravings, stones, and openings. "

@@ -155,7 +155,7 @@ def find_high_contrast_jewelry(
         "finger" in evidence or "hand" in evidence
     ) and "obscur" in evidence:
         return _neutral_ring_cutout(image, bounds)
-    if category in {"necklace", "earrings"} and plan.get("paired_necklace_and_earrings") and "gold" in evidence:
+    if category in {"necklace", "earrings"} and plan.get("paired_necklace_and_earrings"):
         work = image.copy()
         work.thumbnail((1800, 1800), Image.Resampling.LANCZOS)
         cutout = _dark_display_cutout(work, category)
@@ -164,6 +164,19 @@ def find_high_contrast_jewelry(
             original.putalpha(cutout.getchannel("A").resize(image.size, Image.Resampling.NEAREST))
             return original
     return None
+
+
+def jewelry_reference_crop(source: Image.Image, cutout: Image.Image) -> Image.Image:
+    """Show the original product area with enough surrounding context to spot clipped details."""
+    bounds = cutout.getchannel("A").getbbox() if cutout.size == source.size and cutout.mode == "RGBA" else None
+    if bounds is None:
+        return source
+    left, top, right, bottom = bounds
+    margin = max(2, round(max(right - left, bottom - top) * 0.08))
+    return source.crop((
+        max(0, left - margin), max(0, top - margin),
+        min(source.width, right + margin), min(source.height, bottom + margin),
+    ))
 
 
 def _grabcut(

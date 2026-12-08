@@ -601,7 +601,7 @@ def test_jewelry_segmentation_preserves_source_color_and_opening():
     ("1.jpeg", [
         {"category": "necklace", "recognized_label": "Gold necklace", "item_count": 1,
          "box_2d": [100, 200, 800, 600], "source_position": "center"},
-        {"category": "earrings", "recognized_label": "Gold earring pair", "item_count": 2,
+        {"category": "earrings", "recognized_label": "Earring pair", "item_count": 2,
          "box_2d": [100, 100, 400, 400], "source_position": "top"},
     ], ["necklace", "earrings"]),
     ("WhatsApp Image 2026-12-03 at 4.33.50 PM.jpeg", [
@@ -618,7 +618,8 @@ def test_original_jewelry_jpegs_recover_inaccurate_boxes(monkeypatch, tmp_path, 
         "jewelry_item": {"products": products},
     }))
     monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
-    monkeypatch.setattr(studio_pipeline, "review_jewelry_fidelity", Mock())
+    review = Mock()
+    monkeypatch.setattr(studio_pipeline, "review_jewelry_fidelity", review)
     paid_generation = Mock(side_effect=AssertionError("Jewelry must use original pixels"))
     monkeypatch.setattr(studio_pipeline, "generate_image_via_flux1", paid_generation)
     source = Path(__file__).resolve().parents[1] / "input" / "jwellery" / file_name
@@ -629,6 +630,11 @@ def test_original_jewelry_jpegs_recover_inaccurate_boxes(monkeypatch, tmp_path, 
     result = response.json()
     assert [item["category"] for item in result["garments"]] == expected
     assert result["diagnostics"]["flux1_credits"] == 0
+    if "earrings" in expected:
+        necklace_source, _, _ = review.call_args_list[0].args
+        earrings_source, _, _ = review.call_args_list[1].args
+        assert earrings_source.width < necklace_source.width // 2
+        assert earrings_source.height < necklace_source.height // 2
     for item in result["garments"]:
         assert "stand_type" not in item
         with Image.open(tmp_path / Path(item["output_png_url"]).name) as output:
