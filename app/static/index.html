@@ -1316,6 +1316,16 @@
     // =========================================================================
     let jewelrySourceUrl = null;
     let jewelryProcessing = false;
+    const jewelryJobStorageKey = 'arangtik-jewelry-job';
+
+    function savedJewelryJob(jobId) {
+      try {
+        if (jobId) sessionStorage.setItem(jewelryJobStorageKey, jobId);
+        return sessionStorage.getItem(jewelryJobStorageKey);
+      } catch {
+        return null;
+      }
+    }
 
     function previewJewelryPhoto() {
       const input = document.getElementById('jewelryFileInput');
@@ -1336,8 +1346,9 @@
       const name = product.recognized_label || product.category;
       const card = document.createElement('figure');
       card.className = 'jewelry-result';
+      const url = new URL(product.output_png_url || product.url, window.location.href);
+      const imageUrl = url.pathname.startsWith('/api/outputs/') ? url.pathname + url.search : url.href;
       const image = document.createElement('img');
-      image.src = product.output_png_url;
       image.alt = name;
       const caption = document.createElement('figcaption');
       const title = document.createElement('strong');
@@ -1349,12 +1360,54 @@
         caption.append(stand);
       }
       const link = document.createElement('a');
-      link.href = product.output_png_url;
+      link.href = imageUrl;
       link.download = '';
       link.textContent = 'Download PNG';
       caption.append(link);
+      image.addEventListener('error', () => {
+        const message = document.createElement('p');
+        message.textContent = 'Preview could not load. Use Download PNG to open the saved image.';
+        image.replaceWith(message);
+      }, { once: true });
+      image.src = imageUrl;
       card.append(image, caption);
       return card;
+    }
+
+    async function recoverJewelryOutputs(jobId, results, status, restoring = false) {
+      const response = await fetch(`/api/jewelry-jobs/${encodeURIComponent(jobId)}/outputs`, { cache: 'no-store' });
+      if (!response.ok) return false;
+      const result = await response.json();
+      if (restoring && document.getElementById('jewelryFileInput').files.length) return false;
+      if (!result.garments?.length) return false;
+      results.replaceChildren(...result.garments.map(jewelryResultCard));
+      status.textContent = result.garments.length + (result.garments.length === 1 ? ' saved image ready.' : ' saved images ready.');
+      return true;
+    }
+
+    async function readJewelryProgress(response, onEvent) {
+      const decoder = new TextDecoder();
+      let buffer = '';
+      for await (const chunk of response.body) {
+        buffer += decoder.decode(chunk, { stream: true });
+        let end;
+        while ((end = buffer.indexOf('\n')) !== -1) {
+          const line = buffer.slice(0, end).trim();
+          buffer = buffer.slice(end + 1);
+          if (line) onEvent(JSON.parse(line));
+        }
+      }
+      const lastLine = (buffer + decoder.decode()).trim();
+      if (lastLine) onEvent(JSON.parse(lastLine));
+    }
+
+    const jewelryJobLink = new URLSearchParams(window.location.search).get('jewelry_job');
+    const jewelryRestoreJob = jewelryJobLink || savedJewelryJob();
+    if (/^[a-f0-9]{10}$/.test(jewelryRestoreJob || '')) {
+      if (jewelryJobLink) switchWorkspaceMode('jewelry');
+      recoverJewelryOutputs(
+        jewelryRestoreJob, document.getElementById('jewelryResults'), document.getElementById('jewelryStatus'), true
+      ).catch(() => {});
     }
 
     async function generateJewelry(event) {
@@ -1369,6 +1422,7 @@
       const data = new FormData();
       data.append('file', file);
       data.append('generation_mode', 'seedream');
+      data.append('response_format', 'stream_json');
 
       jewelryProcessing = true;
       input.disabled = true;
@@ -1376,20 +1430,48 @@
       button.textContent = 'Generating...';
       status.textContent = 'Detecting products and generating with Seedream.';
 
+      let jobId;
+      const cards = new Map();
+      const failures = [];
       try {
         const response = await fetch('/api/generate-jewelry', { method: 'POST', body: data });
+        if (response.ok && response.headers.get('content-type')?.includes('application/x-ndjson')) {
+          let finished = false;
+          await readJewelryProgress(response, update => {
+            if (update.event === 'started') {
+              jobId = update.job_id;
+              savedJewelryJob(jobId);
+              status.textContent = 'Generating ' + update.total + (update.total === 1 ? ' product.' : ' products.');
+            } else if (update.event === 'product') {
+              cards.set(update.index, update.garments.map(jewelryResultCard));
+              results.replaceChildren(...[...cards.entries()].sort(([a], [b]) => a - b).flatMap(([, items]) => items));
+              status.textContent = cards.size + (cards.size === 1 ? ' image ready.' : ' images ready.');
+            } else if (update.event === 'failed') {
+              failures.push(update.product + ': ' + update.message);
+            } else if (update.event === 'finished') {
+              finished = true;
+            }
+          });
+          if (!finished) throw new Error('The preview connection ended before processing finished.');
+          if (!cards.size && !failures.length) throw new Error('No jewelry images were returned.');
+          const summary = cards.size ? cards.size + (cards.size === 1 ? ' image ready.' : ' images ready.') : '';
+          status.textContent = [summary, ...failures].filter(Boolean).join(' ');
+          return;
+        }
         const result = await response.json().catch(() => null);
         if (!response.ok) {
           throw new Error(typeof result?.detail === 'string' ? result.detail : 'Generation failed. Try again.');
         }
         if (!result?.garments?.length) throw new Error('No jewelry images were returned.');
+        savedJewelryJob(result.job_id);
         results.replaceChildren(...result.garments.map(jewelryResultCard));
-        const failures = (result.diagnostics?.cutout_failures || [])
+        const responseFailures = (result.diagnostics?.cutout_failures || [])
           .map(failure => failure.product + ': ' + failure.message);
         const count = result.garments.length;
-        status.textContent = [count + (count === 1 ? ' image ready.' : ' images ready.'), ...failures].join(' ');
+        status.textContent = [count + (count === 1 ? ' image ready.' : ' images ready.'), ...responseFailures].join(' ');
       } catch (error) {
-        status.textContent = error.message;
+        const recovered = jobId && !cards.size && await recoverJewelryOutputs(jobId, results, status).catch(() => false);
+        if (!recovered) status.textContent = error.message;
       } finally {
         jewelryProcessing = false;
         input.disabled = false;

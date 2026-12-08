@@ -18,6 +18,8 @@ The browser studio accepts one photo and submits `generation_mode=seedream`. Thi
 
 The full stand fits inside the image. Earring renders show both ends of the velvet T-bar, the upright post and the base, with the earring drops hanging clear. Necklace renders show the bust from its crown through the pedestal.
 
+Rigid circular pieces such as rings and bangles keep the source viewpoint and tilt. The display supports a plain lower or rear edge, leaving original engravings, visible inner decoration, and the band opening clear. Verification compares these views with the original upload.
+
 Seedream jobs run concurrently within the server's `MAX_CONCURRENT_JOBS` limit. Output order still follows the inventory. Diagnostics report inventory time, reference size, provider submission and wait times, download time, and final review time. Jobs using an original photo send a high-quality JPEG reference while retaining the requested 2048 × 2048 output.
 
 For two to five angles of one product, use `upload_mode=same_product_views`. The API checks that the photos belong to the same product and extracts the chosen hero photo. The original views return in an angle gallery at their source resolution.
@@ -39,6 +41,8 @@ Send `multipart/form-data`. Supported formats are JPEG, PNG, and WebP. The defau
 | `include_base64` | Boolean | No | `false` | Set to `true` to include a PNG data URI in each JSON result. |
 | `custom_prompt` | String | No | — | Legacy parameter. The background is fixed to white. |
 | `item_count_override` | Integer | No | — | Optional expected number of physical pieces per photo. A matching earring pair counts as two pieces and produces one image. A mismatch or an obscured count returns HTTP 422 before generation. With the default Auto count, identified products with obscured counts can still generate. Ignored in `same_product_views`. |
+
+The browser uses `response_format=stream_json` for Seedream in separate-product mode. It receives newline-delimited JSON events and shows each verified PNG as soon as it is available. Use `GET /api/jewelry-jobs/{job_id}/outputs` to recover saved images for a known job after a refresh. In the browser, `/ui?jewelry_job={job_id}` opens that job's saved results.
 
 The Node.js example uploads one photo and returns the JSON response. Let `fetch` set the multipart content type and boundary.
 

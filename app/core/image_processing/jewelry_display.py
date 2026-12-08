@@ -179,6 +179,38 @@ def jewelry_reference_crop(source: Image.Image, cutout: Image.Image) -> Image.Im
     ))
 
 
+def silver_ring_axis_change(reference: Image.Image, output: Image.Image) -> float | None:
+    """Measure a visible silver band's rotation when there is one clear elongated component."""
+    axes = []
+    for index, image in enumerate((reference, output)):
+        work = image.convert("RGB")
+        work.thumbnail((512, 512), Image.Resampling.LANCZOS)
+        rgb = np.asarray(work, dtype=np.int16)
+        red, _, blue = np.moveaxis(rgb, -1, 0)
+        peak = rgb.max(axis=2)
+        spread = peak - rgb.min(axis=2)
+        mask = (spread <= 24) & (peak < 225) & (peak > 55) & (red - blue <= 12)
+        _, labels, stats, _ = cv2.connectedComponentsWithStats(_close_mask(mask, 5))
+        if len(stats) < 2:
+            return None
+        ranked = np.argsort(stats[1:, cv2.CC_STAT_AREA])[::-1] + 1
+        component = ranked[0]
+        x, y, width, height, area = stats[component]
+        if (
+            area < work.width * work.height * 0.005
+            or x == 0 or y == 0 or x + width == work.width or y + height == work.height
+            or (len(ranked) > 1 and stats[ranked[1], cv2.CC_STAT_AREA] >= area * 0.5)
+            or (index == 0 and area < np.count_nonzero(rgb.min(axis=2) < 235) * 0.5)
+        ):
+            return None
+        rows, columns = np.where(labels == component)
+        eigenvalues, basis = np.linalg.eigh(np.cov(np.stack((columns, rows))))
+        if eigenvalues[0] <= 0 or eigenvalues[1] / eigenvalues[0] < 4:
+            return None
+        axes.append(float(np.degrees(np.arctan2(basis[1, 1], basis[0, 1]))))
+    return abs((axes[1] - axes[0] + 90) % 180 - 90)
+
+
 def _grabcut(
     image: Image.Image, bounds: tuple[int, int, int, int],
 ) -> tuple[tuple[int, int, int, int], np.ndarray]:

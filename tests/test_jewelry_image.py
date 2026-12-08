@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 from io import BytesIO
 import json
@@ -890,6 +891,80 @@ def test_stand_review_requires_complete_earring_holder(monkeypatch, stand_fully_
     assert "weighted base" in vision.call_args.args[0]
 
 
+@pytest.mark.parametrize(("category", "label", "stand"), [
+    ("ring", "Engraved ring", "ring_display_block"),
+    ("bangle", "Relief bangle", "bangle_rim_cradle"),
+])
+def test_seedream_mounts_rigid_jewelry_in_its_source_pose(monkeypatch, tmp_path, category, label, stand):
+    source = Image.new("RGBA", (120, 120))
+    source.paste((149, 129, 83, 255), (35, 22, 82, 93))
+    output = Image.new("RGB", (2048, 2048), "white")
+    generate = Mock(return_value=(output, {"job_id": "gen_source_pose", "credits": 3}))
+    review = Mock()
+    monkeypatch.setattr(studio_pipeline, "generate_image_via_flux1", generate)
+    monkeypatch.setattr(studio_pipeline, "review_jewelry_fidelity", review)
+    monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
+
+    result = studio_pipeline.execute_jewelry_studio_pipeline(
+        source, "jewelry-pose", jewelry_plan={"category": category, "recognized_label": label, "item_count": 1},
+        use_seedream=True,
+    )
+    assert result["garments"][0]["stand_type"] == stand
+    prompt = generate.call_args.kwargs["prompt"]
+    assert "exact visible source viewpoint and product tilt" in prompt
+    assert "plain outer contact point" in prompt
+    assert "projected opening" in prompt
+    assert "straight on" not in prompt
+    assert review.call_args.args[0] is source
+
+
+@pytest.mark.parametrize(("category", "changed_flag", "message"), [
+    ("ring", "source_view_preserved", "angle changed"),
+    ("bangle", "visible_pattern_unobstructed", "pattern changed or was covered"),
+])
+def test_stand_review_rejects_hidden_details_in_rigid_jewelry(monkeypatch, category, changed_flag, message):
+    from app.core.ai_generation import prompt_generator
+    from app.core.image_processing.jewelry_display import JewelryCutoutError
+
+    answer = {"status": "match", "stand_fully_visible": True,
+              "source_view_preserved": True, "visible_pattern_unobstructed": True}
+    vision = Mock(return_value=answer)
+    monkeypatch.setattr(prompt_generator, "_jewelry_vision", vision)
+    photo = Image.new("RGB", (100, 100))
+    plan = {"category": category, "item_count": 1}
+    _, stand_description = prompt_generator.jewelry_stand_for_product(plan)
+    prompt_generator.review_jewelry_fidelity(photo, photo, plan, expected_stand=stand_description)
+    answer[changed_flag] = False
+    with pytest.raises(JewelryCutoutError, match=message):
+        prompt_generator.review_jewelry_fidelity(photo, photo, plan, expected_stand=stand_description)
+
+
+def test_seedream_rejects_a_rotated_silver_band_before_vision_review(monkeypatch, tmp_path):
+    from PIL import ImageDraw
+
+    source = Image.new("RGBA", (400, 400))
+    ImageDraw.Draw(source).polygon(
+        [(100, 267), (237, 94), (287, 133), (149, 306)], fill=(153, 155, 159, 255),
+    )
+    render = Image.new("RGB", (2048, 2048), "white")
+    draw = ImageDraw.Draw(render)
+    draw.rectangle((610, 1400, 1438, 1700), fill=(226, 215, 192))
+    draw.rectangle((918, 570, 1130, 1430), fill=(151, 153, 157))
+    monkeypatch.setattr(studio_pipeline, "generate_image_via_flux1", Mock(
+        return_value=(render, {"job_id": "gen_rotated_silver", "credits": 3}),
+    ))
+    vision = Mock()
+    monkeypatch.setattr(studio_pipeline, "review_jewelry_fidelity", vision)
+    monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
+
+    with pytest.raises(studio_pipeline.JewelrySeedreamError, match="rotated away from its source tilt"):
+        studio_pipeline.execute_jewelry_studio_pipeline(
+            source, "rotated-band", jewelry_plan={"category": "ring", "item_count": 1}, use_seedream=True,
+        )
+    vision.assert_not_called()
+    assert not list(tmp_path.iterdir())
+
+
 def test_jewelry_seedream_requires_provider_key_before_analyzing_upload(monkeypatch):
     from app.core.image_processing import content_validation
     from app.main import app
@@ -904,3 +979,78 @@ def test_jewelry_seedream_requires_provider_key_before_analyzing_upload(monkeypa
     assert response.status_code == 503
     assert "FLUX1_API_KEY" in response.json()["detail"]
     analyze.assert_not_called()
+
+
+def test_jewelry_stream_yields_ready_earrings_before_necklace_finishes():
+    from app.api.studio_routes import _stream_jewelry_products
+    from app.core.pipeline.studio_pipeline import JewelrySeedreamError
+
+    async def check_progress():
+        release_necklace = asyncio.Event()
+        jobs = [(0, {"category": "necklace"}), (0, {"category": "earrings"})]
+
+        async def run_product(index, upload_index, plan):
+            if plan["category"] == "necklace":
+                await release_necklace.wait()
+                return JewelrySeedreamError("The stand could not be verified.")
+            return {"garments": [{"category": "earrings", "url": "/api/outputs/earrings.png"}]}
+
+        stream = _stream_jewelry_products("0123456789", jobs, run_product)
+        assert json.loads(await anext(stream))["event"] == "started"
+        first_result = json.loads(await asyncio.wait_for(anext(stream), timeout=2))
+        assert first_result["event"] == "product"
+        assert first_result["index"] == 2
+        assert first_result["garments"][0]["output_png_url"] == "/api/outputs/earrings.png"
+        release_necklace.set()
+        failure = json.loads(await anext(stream))
+        assert failure["event"] == "failed"
+        assert failure["product"] == "necklace"
+        assert json.loads(await anext(stream))["event"] == "finished"
+        await stream.aclose()
+
+    asyncio.run(check_progress())
+
+
+def test_jewelry_seedream_upload_can_negotiate_progress_stream(monkeypatch):
+    from app.api import studio_routes
+    from app.main import app
+
+    monkeypatch.setenv("FLUX1_API_KEY", "test-key")
+    monkeypatch.setattr(studio_routes, "analyze_jewelry_and_build_prompts", Mock(return_value={
+        "product_plans": [{"category": "earrings", "recognized_label": "Jhumka pair"}],
+    }))
+    execute = Mock(return_value={
+        "garments": [{"category": "earrings", "output_png_url": "/api/outputs/verified_earrings.png"}],
+    })
+    monkeypatch.setattr(studio_routes, "execute_jewelry_studio_pipeline", execute)
+    response = TestClient(app).post(
+        "/api/generate-jewelry",
+        data={"generation_mode": "seedream", "response_format": "stream_json"},
+        files={"file": ("earrings.png", png(Image.new("RGB", (32, 32))), "image/png")},
+    )
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith("application/x-ndjson")
+    events = [json.loads(line) for line in response.text.splitlines()]
+    assert [event["event"] for event in events] == ["started", "product", "finished"]
+    assert events[1]["garments"][0]["output_png_url"] == "/api/outputs/verified_earrings.png"
+    execute.assert_called_once()
+    assert execute.call_args.kwargs["use_seedream"] is True
+
+
+def test_jewelry_job_recovers_only_published_products_for_that_id(monkeypatch, tmp_path):
+    from app.api import studio_routes
+    from app.main import app
+
+    monkeypatch.setattr(studio_routes, "OUTPUT_DIR", tmp_path)
+    completed = tmp_path / "0123456789_002_jewelry_earrings.png"
+    completed.write_bytes(png(Image.new("RGB", (32, 32), "white")))
+    (tmp_path / "0123456789_001_jewelry_necklace.png.tmp").touch()
+    (tmp_path / "9876543210_001_jewelry_ring.png").touch()
+    client = TestClient(app)
+    response = client.get("/api/jewelry-jobs/0123456789/outputs")
+    assert response.status_code == 200
+    assert response.json()["garments"] == [{
+        "category": "earrings", "output_png_url": f"/api/outputs/{completed.name}",
+    }]
+    assert client.get(response.json()["garments"][0]["output_png_url"]).status_code == 200
+    assert client.get("/api/jewelry-jobs/not-a-job/outputs").status_code == 404

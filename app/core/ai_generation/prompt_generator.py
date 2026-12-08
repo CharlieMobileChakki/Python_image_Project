@@ -2924,8 +2924,8 @@ _JEWELRY_STANDS = {
         "a freestanding matte ivory velvet earring T-bar with both ends of the level crossbar visible, a single "
         "centered upright post, and a fully visible weighted base with subtle brushed gold trim",
     ),
-    "ring": ("ring_display_block", "a low matte ivory ring display block touching only the lower edge"),
-    "bangle": ("bangle_rim_cradle", "a low matte ivory cradle with slim supports at the bottom outer rim"),
+    "ring": ("ring_display_block", "a low matte ivory ring display block with a discreet rear rest at the lower edge"),
+    "bangle": ("bangle_rim_cradle", "a low matte ivory cradle with two slim rear supports at the bottom outer rim"),
     "bracelet": ("bracelet_bar", "a low narrow matte ivory bracelet bar behind the bracelet"),
     "anklet": ("anklet_display_bar", "a narrow raised matte ivory bar supporting the anklet's visible curve"),
     "brooch": ("brooch_display_block", "a small upright matte ivory brooch block behind the pin"),
@@ -2936,6 +2936,8 @@ _JEWELRY_STANDS = {
     "waist_jewelry": ("waist_jewelry_display", "a shallow curved matte ivory display behind the visible sweep"),
     "other": ("jewelry_display_pedestal", "a small low matte ivory support behind a plain visible edge"),
 }
+
+SOURCE_POSE_JEWELRY_STANDS = {"ring_display_block", "bangle_rim_cradle", "toe_ring_pedestal", "armlet_cradle"}
 
 
 def jewelry_stand_for_product(plan: dict[str, Any]) -> tuple[str, str]:
@@ -3054,6 +3056,7 @@ def review_jewelry_fidelity(
     label = plan.get("recognized_label") or plan["category"]
     count = plan.get("hero_item_count") if "hero_reference_index" in plan else plan.get("item_count")
     companions = plan.get("companion_products", []) if expected_stand else []
+    preserve_pose = bool(expected_stand) and jewelry_stand_for_product(plan)[0] in SOURCE_POSE_JEWELRY_STANDS
     product_scope = (
         "The output must contain exactly the requested product. Look across the entire image for companion "
         "ornaments, including near the stand, hanging next to the product, or in the background. Treat an "
@@ -3069,11 +3072,26 @@ def review_jewelry_fidelity(
         "Return the boolean stand_fully_visible in addition to status. Set stand_fully_visible true only when "
         "the whole stand, including all stated parts and its base, is visibly inside the frame. A clipped bar, "
         "floating rail, hidden upright post, or missing base fails the check. "
-        "Allow minor leveling, centering, and straightening of the same visible face. The original design, "
-        "proportions, asymmetries and visible details must remain intact, with no invented hidden surfaces. "
         if expected_stand else
         "Require the jewelry alone on pure white. Reject if a display stand, holder, hand, or cloth remains. "
     )
+    if preserve_pose:
+        presentation += (
+            "Return boolean source_view_preserved and visible_pattern_unobstructed in addition to status. "
+            "Set source_view_preserved true only if the jewelry keeps the original camera angle, tilt, and visible face. "
+            "Compare the original projected band opening, which rim is in front, and the orientation of engravings. "
+            "If a bangle's inner rim is visible in Image 1 but is hidden by a frontal view in Image 2, the view changed. "
+            "Set visible_pattern_unobstructed true only if the original engraving, relief, decorated rims and "
+            "visible inner pattern are intact and fully visible. A support over any of those details fails the check. "
+            "Allow translation and uniform scaling. Leave parts hidden in Image 1 out of view. "
+        )
+    elif expected_stand:
+        presentation += "Allow minor leveling, centering, and straightening of the same visible face. "
+    if expected_stand:
+        presentation += (
+            "The original design, proportions, asymmetries and visible details must remain intact, "
+            "with no invented hidden surfaces. "
+        )
     try:
         result = _jewelry_vision(
             "Compare two photos for catalog jewelry fidelity. Image 1 is the original source or a crop of it. Image 2 is "
@@ -3094,7 +3112,15 @@ def review_jewelry_fidelity(
             raise ValueError("Invalid jewelry review status.")
     except (httpx.HTTPError, RuntimeError, ValueError, KeyError, IndexError, TypeError) as exc:
         raise RuntimeError("Jewelry cutout verification is unavailable. Please retry.") from exc
-    if expected_stand and result.get("stand_fully_visible") is not True:
+    stand_visible = result.get("stand_fully_visible") is True
+    if preserve_pose:
+        view_kept = result.get("source_view_preserved")
+        pattern_clear = result.get("visible_pattern_unobstructed")
+        if view_kept is False or (stand_visible and view_kept is not True):
+            raise JewelryCutoutError("The jewelry angle changed from the source photo.")
+        if pattern_clear is False or (stand_visible and pattern_clear is not True):
+            raise JewelryCutoutError("The visible jewelry pattern changed or was covered by the stand.")
+    if expected_stand and not stand_visible:
         logger.info("Jewelry stand review rejected category=%s stand_fully_visible=%s",
                     plan["category"], result.get("stand_fully_visible"))
         raise JewelryCutoutError("The assigned stand was incomplete or cropped.")

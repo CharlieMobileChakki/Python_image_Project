@@ -3,16 +3,18 @@ from __future__ import annotations
 
 import asyncio
 from io import BytesIO
+import json
 import logging
 import os
 from pathlib import Path
+import re
 import time
 from typing import Any
 import uuid
 import zipfile
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from PIL import Image
 from starlette.concurrency import run_in_threadpool
 
@@ -149,6 +151,48 @@ ALLOWED_JEWELRY_TYPES = {
 MAX_JEWELRY_ANGLES = 5
 
 
+async def _stream_jewelry_products(job_id, jobs, run_product):
+    """Send each verified result as soon as it becomes available, with periodic progress."""
+    tasks = {
+        asyncio.create_task(run_product(index, upload_index, plan)): (index, upload_index, plan)
+        for index, (upload_index, plan) in enumerate(jobs, 1)
+    }
+    pending = set(tasks)
+    try:
+        yield json.dumps({"event": "started", "job_id": job_id, "total": len(tasks)}) + "\n"
+        while pending:
+            completed, pending = await asyncio.wait(pending, timeout=8, return_when=asyncio.FIRST_COMPLETED)
+            if not completed:
+                yield '{"event":"progress"}\n'
+                continue
+            for task in completed:
+                index, upload_index, plan = tasks[task]
+                try:
+                    result = task.result()
+                except Exception:
+                    logger.exception("Jewelry product job failed | job=%s product=%s", job_id, index)
+                    result = RuntimeError("This jewelry product could not be processed.")
+                if isinstance(result, Exception):
+                    yield json.dumps({
+                        "event": "failed",
+                        "product": plan.get("recognized_label") or plan.get("category") or "Jewelry",
+                        "message": str(result),
+                    }) + "\n"
+                    continue
+                for item in result["garments"]:
+                    item["source_upload_index"] = upload_index
+                    item["garment_id"] = f"jewelry_{index:03d}"
+                yield json.dumps({
+                    "event": "product", "index": index,
+                    "garments": _format_garment_items(result, "", False),
+                }) + "\n"
+        yield '{"event":"finished"}\n'
+    finally:
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
 @router.post(
     "/generate-cloth",
     response_model=ProcessGarmentResponse,
@@ -283,7 +327,7 @@ async def jewelry_studio_endpoint(
     jewelry_type: str = Form("auto", description="Optional jewelry category hint, such as necklace, ring, or earrings"),
     custom_prompt: str | None = Form(None, description="Legacy field. Jewelry uses a fixed white background."),
     include_base64: bool = Form(False, description="Include Base64 data URI in JSON"),
-    response_format: str = Form("json", description="'json' (default) or 'image_direct' for binary PNG stream"),
+    response_format: str = Form("json", description="json, image_direct for one PNG, or stream_json for Seedream progress"),
     item_count_override: int | None = Form(None, ge=1, description="Optional expected piece count per photo"),
 ) -> Any:
     """Generate one studio image per standalone item, pair, or set, or a hero from grouped views."""
@@ -298,6 +342,7 @@ async def jewelry_studio_endpoint(
         or ("image/" in accept_hdr and "application/json" not in accept_hdr)
     )
     upload_mode = upload_mode.strip().lower()
+    response_format = response_format.strip().lower()
     generation_mode = generation_mode.strip().lower()
     use_seedream = generation_mode == "seedream"
     grouped = upload_mode == "same_product_views"
@@ -307,6 +352,8 @@ async def jewelry_studio_endpoint(
     inventory_time_ms = None
 
     try:
+        if response_format == "stream_json" and (not use_seedream or grouped or wants_image or include_base64):
+            raise HTTPException(status_code=422, detail="stream_json requires Seedream in separate-product mode.")
         if generation_mode not in {"cutout", "seedream"}:
             raise HTTPException(status_code=422, detail="Use 'cutout' or 'seedream' for generation_mode.")
         if use_seedream and not is_flux1_configured():
@@ -436,6 +483,12 @@ async def jewelry_studio_endpoint(
                 except (JewelryCutoutError, JewelrySeedreamError) as exc:
                     return exc
 
+            if response_format == "stream_json":
+                return StreamingResponse(
+                    _stream_jewelry_products(job_id, jobs, run_product),
+                    media_type="application/x-ndjson",
+                    headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+                )
             if use_seedream:
                 outcomes = await asyncio.gather(*(
                     run_product(index, upload_index, plan)
@@ -536,6 +589,19 @@ async def jewelry_studio_endpoint(
         "job_id": result.get("job_id"),
         "success": True,
     }
+
+
+@router.get("/jewelry-jobs/{job_id}/outputs")
+async def get_saved_jewelry_outputs(job_id: str) -> dict[str, Any]:
+    """Recover verified images for one previously issued jewelry job ID."""
+    if not re.fullmatch(r"[0-9a-f]{10}", job_id):
+        raise HTTPException(status_code=404, detail="Jewelry job not found.")
+    garments = []
+    for path in sorted(OUTPUT_DIR.glob(f"{job_id}_*.png")):
+        match = re.fullmatch(rf"{job_id}_(?:\d{{3}}_)?jewelry_([a-z0-9_]+)\.png", path.name)
+        if match and path.is_file():
+            garments.append({"category": match[1], "output_png_url": f"/api/outputs/{path.name}"})
+    return {"job_id": job_id, "garments": garments}
 
 
 @router.get("/outputs/{filename}")

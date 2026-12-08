@@ -19,7 +19,12 @@ from app.core.ai_generation import (
     is_jewelry_domain,
 )
 from app.core.ai_generation.flux1_client import FLUX1_MODEL_LABEL, FLUX1_PARALLEL_JOBS, generate_image_via_flux1
-from app.core.ai_generation.prompt_generator import APPAREL_ONLY_CATEGORIES, jewelry_stand_for_product, review_jewelry_fidelity
+from app.core.ai_generation.prompt_generator import (
+    APPAREL_ONLY_CATEGORIES,
+    SOURCE_POSE_JEWELRY_STANDS,
+    jewelry_stand_for_product,
+    review_jewelry_fidelity,
+)
 from app.core.image_processing import (
     calibrate_product_colors,
     image_to_base64_data_uri,
@@ -34,6 +39,7 @@ from app.core.image_processing.jewelry_display import (
     has_jewelry_cutout,
     jewelry_reference_crop,
     render_jewelry_cutout,
+    silver_ring_axis_change,
 )
 from app.core.image_processing.smart_router import (
     ProcessingRoute,
@@ -879,7 +885,18 @@ def execute_jewelry_studio_pipeline(
     review_time_ms = None
     if use_seedream:
         stand_type, stand_description = jewelry_stand_for_product(jewelry_plan)
+        preserve_pose = stand_type in SOURCE_POSE_JEWELRY_STANDS
         count_instruction = f"Keep exactly {expected_count} visible pieces. " if expected_count else ""
+        viewpoint = (
+            "Keep the exact visible source viewpoint and product tilt, including any diagonal orientation. "
+            "Center the composition by moving or scaling the whole product in the frame. Keep the original "
+            "projected opening, near and far rims, and original direction of every visible engraving. "
+            "Place the support behind or below the product at a plain outer contact point. Keep it out of "
+            "the projected opening and away from all visible engraved, inner, and outer surfaces. "
+            if preserve_pose else
+            "Photograph the product and its complete stand straight on in a centered square composition. "
+            "Level the stand and gently straighten the jewelry as a whole, using only a small angle correction. "
+        )
         staging = ""
         if stand_type == "earring_t_bar":
             staging = (
@@ -910,12 +927,10 @@ def execute_jewelry_studio_pipeline(
                     + companion_exclusions
                     + f" Support the referenced jewelry on {stand_description}. "
                     + staging
-                    + "Photograph the product and its complete stand straight on in a centered square composition, "
-                    "with clean margins on all sides and white space below the base. Pull back enough to keep the "
+                    + viewpoint
+                    + "Leave clean margins on all sides and white space below the base. Pull back enough to keep the "
                     "whole stand in frame while making the jewelry details easy to see. "
-                    "Place the jewelry on a solid pure white (#FFFFFF) background. Level the stand and gently "
-                    "straighten the jewelry as a whole for an upright, centered catalog composition. Keep the visible "
-                    "side and use only a small angle correction to make it read more front-on. Preserve the original "
+                    "Place the jewelry on a solid pure white (#FFFFFF) background. Preserve the original "
                     "silhouette, engravings, links, materials, stone layout, open spaces, proportions, and asymmetries. "
                     + count_instruction
                     + "Keep the stand secondary to the jewelry and clear of the stones, engravings, drops, and openings. "
@@ -925,6 +940,8 @@ def execute_jewelry_studio_pipeline(
                 negative_prompt=(
                     "empty stand, missing jewelry, extra jewelry, cropped stand, floating horizontal bar, "
                     "missing upright post or base, unrelated props, hands, altered design, off-white background"
+                    + (", forced frontal view, rotated or mirrored engraving, covered inner rim, blocked band opening"
+                       if preserve_pose else "")
                     + companion_exclusions
                 ),
                 require_native_size=True,
@@ -938,8 +955,13 @@ def execute_jewelry_studio_pipeline(
         provider_request_bytes = provider.get("request_bytes")
         review_started = time.perf_counter()
         try:
+            if stand_type == "ring_display_block" and reference_mode == "cutout":
+                angle_change = silver_ring_axis_change(generated, seedream_image)
+                if angle_change is not None and angle_change > 18:
+                    raise JewelryCutoutError("The visible ring band was rotated away from its source tilt.")
             review_jewelry_fidelity(
-                source if companions else generated, seedream_image, jewelry_plan, expected_stand=stand_description,
+                source if companions or preserve_pose else generated,
+                seedream_image, jewelry_plan, expected_stand=stand_description,
             )
         except (JewelryCutoutError, RuntimeError) as exc:
             detail = str(exc) if isinstance(exc, JewelryCutoutError) else "Jewelry and stand review was unavailable."
@@ -954,7 +976,13 @@ def execute_jewelry_studio_pipeline(
 
     out_filename = f"{job_id}_jewelry_{cat}.png"
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    generated.save(OUTPUT_DIR / out_filename, format="PNG", compress_level=1)
+    output_path = OUTPUT_DIR / out_filename
+    staging_path = output_path.with_suffix(".png.tmp")
+    try:
+        generated.save(staging_path, format="PNG", compress_level=1)
+        staging_path.replace(output_path)
+    finally:
+        staging_path.unlink(missing_ok=True)
 
     angle_gallery = []
     if angle_images:
