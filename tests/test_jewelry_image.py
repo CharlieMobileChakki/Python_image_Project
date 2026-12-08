@@ -763,7 +763,8 @@ def test_jewelry_seedream_mode_posts_one_job_per_product(monkeypatch, tmp_path):
         ]},
     }))
     monkeypatch.setattr(studio_pipeline, "render_jewelry_cutout", Mock(return_value=image))
-    monkeypatch.setattr(studio_pipeline, "review_jewelry_fidelity", Mock())
+    review = Mock()
+    monkeypatch.setattr(studio_pipeline, "review_jewelry_fidelity", review)
     monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
 
     with TestClient(app) as client:
@@ -776,6 +777,7 @@ def test_jewelry_seedream_mode_posts_one_job_per_product(monkeypatch, tmp_path):
     assert generated.status_code == 200, generated.text
     result = generated.json()
     assert [item["gpu_job_id"] for item in result["garments"]] == ["gen_jewelry_1", "gen_jewelry_2"]
+    assert [item["stand_type"] for item in result["garments"]] == ["necklace_bust", "earring_t_bar"]
     assert all(item["engine"] == flux1_client.FLUX1_MODEL_LABEL for item in result["garments"])
     assert result["diagnostics"]["flux1_credits"] == 6
     assert len(submissions) == 2
@@ -786,6 +788,46 @@ def test_jewelry_seedream_mode_posts_one_job_per_product(monkeypatch, tmp_path):
         assert f"Keep exactly {index} visible pieces" in payload["prompt"]
         assert "#FFFFFF" in payload["prompt"]
         assert len(payload["images"]) == 1
+    assert "necklace bust" in submissions[0]["prompt"]
+    assert "T-bar" in submissions[1]["prompt"]
+    assert [call.kwargs["expected_stand"] for call in review.call_args_list if call.kwargs] == [
+        "an upright matte ivory necklace bust behind the necklace",
+        "a narrow matte ivory T-bar supporting the earrings at their visible top ends",
+    ]
+
+
+@pytest.mark.parametrize(("category", "expected_stand"), [
+    ("engraved_ring", "ring_display_block"),
+    ("kada", "bangle_rim_cradle"),
+    ("bracelet", "bracelet_bar"),
+    ("payal", "anklet_display_bar"),
+    ("nath", "nose_jewelry_pedestal"),
+])
+def test_seedream_assigns_a_stand_from_the_detected_category(category, expected_stand):
+    from app.core.ai_generation.prompt_generator import jewelry_stand_for_product
+
+    assert jewelry_stand_for_product({"category": category})[0] == expected_stand
+
+
+def test_seedream_stand_only_output_is_rejected(monkeypatch, tmp_path):
+    from app.core.ai_generation import prompt_generator
+
+    source = Image.new("RGBA", (120, 120))
+    source.paste((189, 139, 62, 255), (45, 32, 74, 86))
+    empty_stand = Image.new("RGB", (2048, 2048), "white")
+    provider = Mock(return_value=(empty_stand, {"job_id": "gen_stand", "credits": 3}))
+    vision = Mock(return_value={"status": "mismatch"})
+    monkeypatch.setattr(studio_pipeline, "generate_image_via_flux1", provider)
+    monkeypatch.setattr(prompt_generator, "_jewelry_vision", vision)
+    monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
+
+    with pytest.raises(studio_pipeline.JewelrySeedreamError, match="assigned stand"):
+        studio_pipeline.execute_jewelry_studio_pipeline(
+            source, "stand-only", jewelry_plan={"category": "ring", "item_count": 1}, use_seedream=True,
+        )
+    assert "A stand alone" in vision.call_args.args[0]
+    provider.assert_called_once()
+    assert not list(tmp_path.iterdir())
 
 
 def test_jewelry_seedream_requires_provider_key_before_analyzing_upload(monkeypatch):

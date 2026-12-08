@@ -19,7 +19,7 @@ from app.core.ai_generation import (
     is_jewelry_domain,
 )
 from app.core.ai_generation.flux1_client import FLUX1_MODEL_LABEL, FLUX1_PARALLEL_JOBS, generate_image_via_flux1
-from app.core.ai_generation.prompt_generator import APPAREL_ONLY_CATEGORIES, review_jewelry_fidelity
+from app.core.ai_generation.prompt_generator import APPAREL_ONLY_CATEGORIES, jewelry_stand_for_product, review_jewelry_fidelity
 from app.core.image_processing import (
     calibrate_product_colors,
     image_to_base64_data_uri,
@@ -858,7 +858,9 @@ def execute_jewelry_studio_pipeline(
     engine = "Original Photo (Jewelry Cutout)"
     provider_job_id = None
     credits = 0
+    stand_type = None
     if use_seedream:
+        stand_type, stand_description = jewelry_stand_for_product(jewelry_plan)
         count_instruction = f"Keep exactly {expected_count} visible pieces. " if expected_count else ""
         try:
             seedream_image, provider = generate_image_via_flux1(
@@ -869,9 +871,11 @@ def execute_jewelry_studio_pipeline(
                     "angle, silhouette, engravings, links, materials, stone layout, and open spaces. "
                     "Keep every visible part of the original product and its original proportions. "
                     + count_instruction
-                    + "Include only the referenced jewelry against pure white, with no stands, props, or shadows."
+                    + f"Support the referenced jewelry on {stand_description}. Make the stand visible and "
+                    "secondary to the jewelry. Keep the stand away from the stones, engravings, drops, and openings. "
+                    "Keep cropped or hidden areas out of view. Use neutral lighting and a pure white background."
                 ),
-                negative_prompt="display stand, bust, pedestal, mannequin, hands, extra jewelry, altered design, off-white",
+                negative_prompt="empty stand, missing jewelry, extra jewelry, unrelated props, hands, altered design, off-white",
                 require_native_size=True,
             )
         except RuntimeError as exc:
@@ -879,10 +883,10 @@ def execute_jewelry_studio_pipeline(
         provider_job_id = provider.get("job_id")
         credits = provider.get("credits")
         try:
-            review_jewelry_fidelity(generated, seedream_image, jewelry_plan)
+            review_jewelry_fidelity(generated, seedream_image, jewelry_plan, expected_stand=stand_description)
         except (JewelryCutoutError, RuntimeError) as exc:
             raise JewelrySeedreamError(
-                f"Seedream job {provider_job_id} returned an image that could not be verified against the original jewelry.",
+                f"Seedream job {provider_job_id} could not be verified for the original jewelry and its assigned stand.",
                 job_id=provider_job_id,
                 credits=credits,
             ) from exc
@@ -921,7 +925,8 @@ def execute_jewelry_studio_pipeline(
         "url": f"/api/outputs/{out_filename}",
         "output_png_url": f"/api/outputs/{out_filename}",
         "resolution": "2048x2048",
-        "presentation_mode": "white_background",
+        "presentation_mode": "studio_stand" if stand_type else "white_background",
+        "stand_type": stand_type,
         "source_angle": jewelry_plan.get("source_angle") or None,
         "detected_item_count": jewelry_plan.get("item_count"),
         "engine": engine,

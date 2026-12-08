@@ -553,7 +553,11 @@ class TestGpuWorkerAndStudioPipeline(unittest.TestCase):
         self.assertIn("/api/generate-jewelry", ui_html)
         self.assertIn("modeBtnJewelry", ui_html)
         self.assertIn("jewelryWorkspace", ui_html)
-        self.assertIn("jewelryTypeSelect", ui_html)
+        jewelry_html = ui_html.split('id="jewelryWorkspace"', 1)[1].split('id="tryonWorkspace"', 1)[0]
+        self.assertEqual(jewelry_html.count('type="file"'), 1)
+        self.assertEqual(jewelry_html.count("<button "), 1)
+        self.assertNotIn("<select", jewelry_html)
+        self.assertIn("generateJewelry(event)", jewelry_html)
         self.assertIn("trackerStep2", ui_html)
         self.assertNotIn("trackerStep3", ui_html)
         self.assertNotIn("/api/background-removal", ui_html)

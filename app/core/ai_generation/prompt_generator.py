@@ -2913,6 +2913,28 @@ def _jewelry_kinds(jewelry_data: dict[str, Any]) -> list[str]:
     return ["other"]
 
 
+_JEWELRY_STANDS = {
+    "necklace": ("necklace_bust", "an upright matte ivory necklace bust behind the necklace"),
+    "earrings": ("earring_t_bar", "a narrow matte ivory T-bar supporting the earrings at their visible top ends"),
+    "ring": ("ring_display_block", "a low matte ivory ring display block touching only the lower edge"),
+    "bangle": ("bangle_rim_cradle", "a low matte ivory cradle with slim supports at the bottom outer rim"),
+    "bracelet": ("bracelet_bar", "a low narrow matte ivory bracelet bar behind the bracelet"),
+    "anklet": ("anklet_display_bar", "a narrow raised matte ivory bar supporting the anklet's visible curve"),
+    "brooch": ("brooch_display_block", "a small upright matte ivory brooch block behind the pin"),
+    "nose_jewelry": ("nose_jewelry_pedestal", "a small low matte ivory pedestal with a discreet rear rest"),
+    "head_jewelry": ("head_jewelry_display", "a shallow curved matte ivory display behind the upper attachment"),
+    "armlet": ("armlet_cradle", "a low matte ivory armlet cradle contacting the rear or lower outside rim"),
+    "toe_ring": ("toe_ring_pedestal", "a small low matte ivory pedestal contacting the lower band edge"),
+    "waist_jewelry": ("waist_jewelry_display", "a shallow curved matte ivory display behind the visible sweep"),
+    "other": ("jewelry_display_pedestal", "a small low matte ivory support behind a plain visible edge"),
+}
+
+
+def jewelry_stand_for_product(plan: dict[str, Any]) -> tuple[str, str]:
+    kinds = _jewelry_kinds(plan)
+    return _JEWELRY_STANDS[kinds[0]] if len(kinds) == 1 else _JEWELRY_STANDS["other"]
+
+
 def _jewelry_product_types(product: dict[str, Any]) -> set[str]:
     visible = product.get("visible_piece_types")
     category = str(product.get("category") or "").replace("_and_", " and ")
@@ -3017,20 +3039,26 @@ def _finalize_jewelry_plan(plan: dict[str, Any], custom_prompt: str | None) -> d
     return plan
 
 
-def review_jewelry_fidelity(source: Image.Image, output: Image.Image, plan: dict[str, Any]) -> None:
-    """Reject masks that omit the jewelry or retain the original staging."""
+def review_jewelry_fidelity(
+    source: Image.Image, output: Image.Image, plan: dict[str, Any], *, expected_stand: str | None = None,
+) -> None:
+    """Check the original visible design and the requested presentation."""
     label = plan.get("recognized_label") or plan["category"]
     count = plan.get("hero_item_count") if "hero_reference_index" in plan else plan.get("item_count")
+    presentation = (
+        f"Require {expected_stand} on a pure white backdrop. The stand must visibly support the product "
+        "without obscuring any visible details. A stand alone, a wrong stand type, or a missing piece fails the check. "
+        if expected_stand else
+        "Require the jewelry alone on pure white. Reject if a display stand, holder, hand, or cloth remains. "
+    )
     try:
         result = _jewelry_vision(
             "Compare two photos for catalog jewelry fidelity. Image 1 is the original source or a crop of it. Image 2 is "
-            "the cutout on pure white. Judge only the requested product, keeping every visible part of it, "
+            "the proposed result. Judge only the requested product, keeping every visible part of it, "
             "including the posts and drops of each requested earring. Other jewelry in the original must be "
             "absent. Check the number of visible pieces, their outline, engravings, stones, and openings. "
             "A white area where the original backing showed through an open gap is correct. "
-            "Image 2 must show the requested jewelry itself, with a pure white background. A background, "
-            "display stand, bust, holder, plain support, hand or cloth alone is never a match. Reject if any "
-            "of these background objects remain or if visible jewelry was removed. Return JSON with status "
+            + presentation + "Return JSON with status "
             "equal to match, mismatch, or uncertain. Only return match when the product is clearly present "
             "and complete for its original visible view.",
             f"Target: {label}. Visible pieces: {count or 'as visible in the source'}. "

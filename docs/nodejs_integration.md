@@ -14,7 +14,7 @@ The API uses the original photo to produce a cutout of each visible product on p
 
 The default `generation_mode=cutout` uses zero Seedream generation credits. Vision still analyzes uploads. A single already isolated transparent PNG uses its alpha channel directly and skips the cutout verification request.
 
-Select `generation_mode=seedream` to submit one paid Seedream job per verified product cutout. The generated PNG is checked against its cutout before publication. Each accepted output reports the provider job ID in `gpu_job_id`. Set `FLUX1_API_KEY` on the API server to enable this mode.
+The browser studio accepts one photo and submits `generation_mode=seedream`. This submits one paid Seedream job per verified product. The API assigns a display by detected category, such as a necklace bust, earring T-bar, low ring block, or bangle cradle. It checks the original visible jewelry and assigned stand before publishing the PNG. Accepted outputs report the assigned `stand_type` and provider job ID in `gpu_job_id`. Set `FLUX1_API_KEY` on the API server to enable this mode.
 
 For two to five angles of one product, use `upload_mode=same_product_views`. The API checks that the photos belong to the same product and extracts the chosen hero photo. The original views return in an angle gallery at their source resolution.
 
