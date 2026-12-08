@@ -33,7 +33,9 @@ def generate_jewelry_via_flux1(
     negative_prompt: str | None = None,
 ) -> tuple[Image.Image, dict]:
     """Generate a square 2K studio image."""
-    return generate_image_via_flux1(reference_image=reference_image, prompt=prompt, negative_prompt=negative_prompt)
+    return generate_image_via_flux1(
+        reference_image=reference_image, prompt=prompt, negative_prompt=negative_prompt, require_native_size=True,
+    )
 
 
 def is_flux1_configured() -> bool:

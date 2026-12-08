@@ -130,9 +130,9 @@ def test_studio_routes_extract_the_requested_products_from_the_same_worn_photo(m
         **recognition, "subject": "jewelry", "product_evidence": "Bridal necklace and earrings plus a ring",
         "jewelry_item": {"item_count": 7, "products": [
             {"category": "necklace", "recognized_label": "Bridal necklace", "item_count": 1,
-             "visible_piece_types": ["necklace"], "box_2d": None, "source_position": "around the neck"},
+             "visible_piece_types": ["necklace"], "box_2d": [310, 180, 560, 790], "source_position": "around the neck"},
             {"category": "earrings", "recognized_label": "Bridal earring pair", "item_count": 2,
-             "visible_piece_types": ["earrings"], "box_2d": None, "source_position": "at both ears"},
+             "visible_piece_types": ["earrings"], "box_2d": [100, 130, 350, 860], "source_position": "at both ears"},
             {"category": "ring", "recognized_label": "Floral ring", "item_count": 1,
              "box_2d": [600, 300, 850, 500], "source_position": "image-left hand"},
             {"category": "blouse", "recognized_label": "Embroidered blouse", "item_count": 1},

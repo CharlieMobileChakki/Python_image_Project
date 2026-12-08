@@ -19,7 +19,7 @@ from app.core.ai_generation import (
     is_jewelry_domain,
 )
 from app.core.ai_generation.flux1_client import FLUX1_MODEL_LABEL, FLUX1_PARALLEL_JOBS, generate_image_via_flux1, generate_jewelry_via_flux1
-from app.core.ai_generation.prompt_generator import APPAREL_ONLY_CATEGORIES
+from app.core.ai_generation.prompt_generator import APPAREL_ONLY_CATEGORIES, review_jewelry_fidelity
 from app.core.image_processing import (
     calibrate_product_colors,
     image_to_base64_data_uri,
@@ -28,6 +28,7 @@ from app.core.image_processing import (
 )
 from app.core.pipeline.pipeline_config import CLOTH_CANVAS_SIZE, CLOTH_RESOLUTION, OUTPUT_DIR
 from app.core.image_processing.image_utils import reference_box_pixels
+from app.core.image_processing.jewelry_display import render_jewelry_cutout
 from app.core.image_processing.smart_router import (
     ProcessingRoute,
     classify_image_processing_route,
@@ -785,22 +786,14 @@ def _crop_jewelry_reference(
     *,
     min_size: int = 16,
     tight: bool = False,
-    other_boxes: list[Any] | None = None,
 ) -> Image.Image:
     bounds = reference_box_pixels(image, box, min_size=min_size)
     if not bounds:
         return image
     left, top, right, bottom = bounds
-    if other_boxes:
-        for other_box in other_boxes:
-            other = reference_box_pixels(image, other_box, min_size=min_size)
-            if not other:
-                continue
-            _, o_top, _, o_bottom = other
-            # If this crop swallowed a lower product (e.g. necklace below earrings), trim above it.
-            if top < o_top and bottom > o_top + (o_bottom - o_top) * 0.35:
-                bottom = max(top + min_size, o_top)
-    pad_frac = 0.04 if tight else 0.12
+    # Rectangular bounds can overlap even when the actual pieces do not.
+    # Keep the full target bounds so overlap cannot cut off a cord, drop, or band.
+    pad_frac = 0.06 if tight else 0.16
     pad_x = round((right - left) * pad_frac)
     pad_y = round((bottom - top) * pad_frac)
     return image.crop((
@@ -843,29 +836,28 @@ def execute_jewelry_studio_pipeline(
 
     t_gpu_start = time.perf_counter()
     canvas_size = (2048, 2048)
-    references: Image.Image | list[Image.Image] = image_rgb
     hero_index = jewelry_plan.get("hero_reference_index", 0)
+    source = angle_images[hero_index] if angle_images else image_rgb
+    reference = source
     preserve_source_angle = bool(jewelry_plan.get("preserve_source_angle"))
+    review_design = bool(jewelry_plan.get("review_source_design"))
     isolate_product = jewelry_plan.get("isolate_product")
     negative_prompt = None
     if angle_images:
-        conditioned = [
-            _crop_jewelry_reference(image, box)
-            for image, box in zip(angle_images, jewelry_plan["angle_boxes"], strict=True)
-        ]
-        references = [conditioned[hero_index], *conditioned[:hero_index], *conditioned[hero_index + 1:]]
-    if preserve_source_angle or isolate_product:
-        references = _crop_jewelry_reference(
+        reference = _crop_jewelry_reference(
+            source, jewelry_plan["angle_boxes"][hero_index], min_size=1,
+        )
+    elif (preserve_source_angle or review_design or isolate_product) and (source.mode != "RGBA" or isolate_product):
+        reference = _crop_jewelry_reference(
             image_rgb,
             jewelry_plan.get("box_2d"),
-            min_size=1 if isolate_product else 16,
+            min_size=1,
             tight=bool(isolate_product),
-            other_boxes=jewelry_plan.get("other_product_boxes"),
         )
-    if preserve_source_angle:
+    if preserve_source_angle or review_design:
         negative_prompt = (
             "hand, palm, fingers, thumb, fingernails, skin, person, duplicate jewelry, collage, "
-            "opposite side view, mirrored product, invented stone rows, redesigned band, new cutouts, "
+            "opposite side view, mirrored product, invented stone rows, completed hidden band, invented engraving, new cutouts, "
             "floating jewelry, oversized stand, stand covering details"
         )
         if stand in {"low_ivory_ring_box", "ring_support"}:
@@ -883,14 +875,34 @@ def execute_jewelry_studio_pipeline(
             "invisible or cropped post, cropped base, leaning bar, earrings touching the base, bare wire hooks"
         )
         negative_prompt = f"{negative_prompt}, {stand_exclusions}" if negative_prompt else stand_exclusions
-    generated, gpu_meta = generate_jewelry_via_flux1(
-        reference_image=references,
-        prompt=prompt,
-        negative_prompt=negative_prompt,
-    )
+    generated = render_jewelry_cutout(reference, stand)
+    source_pixels = generated is not None
+    if not source_pixels:
+        generation_reference = reference
+        if isolate_product and reference is not source:
+            generation_reference = [source, reference]
+            prompt = (
+                "Reference image 1 is the full source photograph and defines the complete visible design. "
+                "Reference image 2 is an approximate crop from the same photograph. "
+                "Use the target label and location to select the product in reference image 1. "
+                "Keep every visible part of that product even if it extends outside reference image 2.\n"
+                + prompt
+            )
+        generated, gpu_meta = generate_jewelry_via_flux1(
+            reference_image=generation_reference,
+            prompt=prompt,
+            negative_prompt=negative_prompt,
+        )
+    else:
+        gpu_meta = {"model": "Original Photo (Jewelry Cutout)"}
     gpu_time_ms = round((time.perf_counter() - t_gpu_start) * 1000, 2)
     if generated.size != canvas_size:
         raise RuntimeError("Flux1.ai did not return a native 2048x2048 jewelry image.")
+    # A single complete cutout already has the exact source view and visible design.
+    # Cropped cutouts and generative renders still need comparison with the full source.
+    reviewed = review_design and (not source_pixels or reference is not source)
+    if reviewed:
+        review_jewelry_fidelity(source, reference, generated, jewelry_plan)
 
     out_filename = f"{job_id}_jewelry_{cat}.png"
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -925,8 +937,8 @@ def execute_jewelry_studio_pipeline(
         "output_png_url": f"/api/outputs/{out_filename}",
         "resolution": "2048x2048",
         "stand_type": stand,
-        "presentation_mode": "source_angle" if preserve_source_angle else "mode_c_display_stand",
-        "source_angle": jewelry_plan.get("source_angle") or None,
+        "presentation_mode": "source_angle" if preserve_source_angle and not angle_images else "mode_c_display_stand",
+        "source_angle": jewelry_plan.get("source_angle") if preserve_source_angle else None,
         "detected_item_count": jewelry_plan.get("item_count"),
         "engine": gpu_meta["model"],
         "gpu_name": gpu_meta.get("gpu_name"),
@@ -936,6 +948,10 @@ def execute_jewelry_studio_pipeline(
         "angle_gallery": angle_gallery or None,
         "suggested_angles": jewelry_plan.get("suggested_angles"),
         "output_png_base64": b64_data,
+        "validation_metrics": (
+            {"jewelry_fidelity_review": "match"} if reviewed
+            else {"jewelry_fidelity_review": "source_pixels"} if source_pixels else None
+        ),
         "validation_errors": [],
     }
 
@@ -982,9 +998,14 @@ def process_garment_pipeline(
     job_id = job_id or uuid.uuid4().hex[:10]
 
     if isinstance(image_bytes, list):
-        images_rgb = [load_image_bytes(b, normalize_color=force_jewelry) for b in image_bytes if b]
+        images_rgb = [
+            load_image_bytes(b, normalize_color=force_jewelry, preserve_transparency=force_jewelry)
+            for b in image_bytes if b
+        ]
     else:
-        images_rgb = [load_image_bytes(image_bytes, normalize_color=force_jewelry)]
+        images_rgb = [
+            load_image_bytes(image_bytes, normalize_color=force_jewelry, preserve_transparency=force_jewelry)
+        ]
 
     if not images_rgb:
         raise ValueError("No valid image data provided to pipeline.")

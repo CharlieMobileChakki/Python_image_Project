@@ -243,8 +243,8 @@
           <div class="setting-item">
             <label for="jewelryUploadMode">Photos:</label>
             <select id="jewelryUploadMode" class="studio-select" onchange="changeJewelryUploadMode()">
-              <option value="source_angles" selected>Keep each photo's angle</option>
-              <option value="catalog_stand">Re-stage on a display stand</option>
+              <option value="source_angles" selected>Separate products from all photos</option>
+              <option value="catalog_stand">Separate products from selected photo</option>
               <option value="same_product_views">Same product, one hero image</option>
             </select>
             <span id="jewelryAngleHint" hidden>Upload 2–5 views of one product.</span>
@@ -256,7 +256,7 @@
               <option value="necklace">📿 Necklace / Haar (Neck Bust Stand)</option>
               <option value="ring">💍 Ring / Angoothi (3D Display Block)</option>
               <option value="earrings">✨ Earrings / Jhumkas (T-Bar Stand)</option>
-              <option value="bangles">💫 Bangles / Kada (Cylindrical Bar)</option>
+              <option value="bangles">💫 Bangles / Kada (Low Rim Support)</option>
             </select>
           </div>
 
@@ -1573,7 +1573,7 @@
       document.getElementById('jewelryAngleHint').hidden = !grouped;
       document.getElementById('jewelryCountOverride').disabled = grouped || jewelryProcessing;
       document.getElementById('jewelryGenerateLabel').textContent = grouped ? 'Generate Hero Image' :
-        sameAngles ? 'Generate Same Angles' : 'Generate Stand Images';
+        sameAngles ? 'Generate All Photos' : 'Generate Selected Photo';
       document.getElementById('jewelryProcessCurrentBtn').disabled = jewelryProcessing ||
         (grouped ? count < 2 || count > 5 : jewelrySelectedIndex < 0);
       const processAll = document.getElementById('jewelryProcessAllBtn');

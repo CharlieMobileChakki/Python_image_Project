@@ -5,7 +5,9 @@ from io import BytesIO
 from PIL import Image, ImageCms, ImageOps
 
 
-def load_image_bytes(image_bytes: bytes, *, normalize_color: bool = False) -> Image.Image:
+def load_image_bytes(
+    image_bytes: bytes, *, normalize_color: bool = False, preserve_transparency: bool = False,
+) -> Image.Image:
     """Load raw image bytes, apply EXIF orientation transpose, and convert to RGB.
 
     Raises:
@@ -14,10 +16,10 @@ def load_image_bytes(image_bytes: bytes, *, normalize_color: bool = False) -> Im
     try:
         with Image.open(BytesIO(image_bytes)) as raw_image:
             image = ImageOps.exif_transpose(raw_image)
-            if not normalize_color:
-                return image.convert("RGB")
-
             has_alpha = "A" in image.getbands() or "transparency" in image.info
+            if not normalize_color:
+                return image.convert("RGBA" if has_alpha and preserve_transparency else "RGB")
+
             alpha = image.convert("RGBA").getchannel("A") if has_alpha else None
             rgb = image.convert("RGB")
             if profile := image.info.get("icc_profile"):
@@ -30,6 +32,9 @@ def load_image_bytes(image_bytes: bytes, *, normalize_color: bool = False) -> Im
                     # Some phones and editors embed incomplete profiles.
                     rgb.info.pop("icc_profile", None)
             if alpha is not None:
+                if preserve_transparency:
+                    rgb.putalpha(alpha)
+                    return rgb
                 canvas = Image.new("RGB", rgb.size, "white")
                 canvas.paste(rgb, mask=alpha)
                 rgb = canvas

@@ -140,7 +140,9 @@ def _format_garment_items(
 ALLOWED_JEWELRY_TYPES = {
     "auto", "all", "jewelry", "jewellery", "necklace", "haar", "choker", "pendant",
     "mangalsutra", "chain", "ring", "earrings", "earring", "jhumka", "jhumkas",
-    "bangles", "bangle", "kada", "bracelet", "anklet", "payal", "brooch",
+    "bangles", "bangle", "kada", "cuff", "bracelet", "anklet", "payal", "brooch",
+    "nose_ring", "nose_stud", "nath", "septum_ring", "maang_tikka", "matha_patti",
+    "armlet", "bajuband", "toe_ring", "bichiya", "waist_chain", "kamarband", "kamarbandh",
 }
 MAX_JEWELRY_ANGLES = 5
 
@@ -275,8 +277,8 @@ async def jewelry_studio_endpoint(
     file: UploadFile = File(None, description="Single jewelry photo or first photo in the batch"),
     files: list[UploadFile] = File(None, description="Repeat this field for product photos or angles"),
     upload_mode: str = Form("source_angles", description="source_angles, separate_products, catalog_stand, or same_product_views"),
-    jewelry_type: str = Form("auto", description="Category: 'auto', 'necklace', 'ring', 'earrings', 'bangles'"),
-    custom_prompt: str | None = Form(None, description="Optional custom prompt override"),
+    jewelry_type: str = Form("auto", description="Optional jewelry category hint, such as necklace, ring, or earrings"),
+    custom_prompt: str | None = Form(None, description="Optional studio styling instructions"),
     include_base64: bool = Form(False, description="Include Base64 data URI in JSON"),
     response_format: str = Form("json", description="'json' (default) or 'image_direct' for binary PNG stream"),
     item_count_override: int | None = Form(None, ge=1, description="Optional expected piece count per photo"),
@@ -307,7 +309,7 @@ async def jewelry_studio_endpoint(
                 status_code=422,
                 detail=(
                     f"Invalid jewelry_type '{jewelry_type}'. Allowed values: "
-                    "'auto', 'necklace', 'ring', 'earrings', 'bangles'. "
+                    f"{', '.join(sorted(ALLOWED_JEWELRY_TYPES))}. "
                     "Please use POST /api/generate-cloth for clothing."
                 ),
             )

@@ -10,13 +10,15 @@ Local URL `http://127.0.0.1:8000/api/generate-jewelry`. In production, replace t
 
 Generates one **2048 × 2048 studio PNG** per visible jewelry product. A necklace and two matching earrings produce two PNGs: one for the necklace and one containing both earrings. A single visible earring produces a PNG with one earring. Each uploaded photo contributes its own results, in upload order. The API validates all photos before starting generation.
 
-Photos of people wearing jewelry are supported. The API extracts the visible jewelry and removes the wearer and clothing from the product image. For overlapping ornaments, it can use the source photo and the product's observed position when a tight crop is unavailable.
+Photos of people wearing or holding jewelry are supported. Each product uses its own crop. Product bounds may overlap when both products are visible, such as earrings hanging between the sides of a necklace.
 
-Earrings use a classic luxury velvet T-bar stand with a weighted gold-rim base, and necklaces use a sculpted velvet neck bust. Seedream generates each product image directly from the source reference.
+Earrings use a velvet T-bar, necklaces use a bust, rings use a low display block, and rigid bangles use a low rim support. The display follows the source view and leaves the visible design and openings clear. Seedream generates native 2048 × 2048 images. Vision checks the product count, visible design and stand before the API publishes each image. A failed or uncertain comparison returns an error. The comparison is visual and has no guarantee of exact pixel identity.
 
-For two to five angles of the same piece or matching set, use `upload_mode=same_product_views`. The API checks that the photos belong to the same product, chooses the hero reference, and sends the angles to Seedream for one catalog PNG. The original views return in an angle gallery with their source resolution and no generative edits.
+An already isolated transparent PNG uses its alpha channel to place the original jewelry pixels on a display. The image is scaled uniformly to fit the 2048 × 2048 canvas. A single cutout that fits without cropping preserves visible engravings and partial shapes without a paid Seedream generation or a second visual comparison.
 
-The default `upload_mode=source_angles` uses each product's visible side and orientation in its source photo. Seedream selects a display by jewelry type and can lightly level the jewelry on the support. The older `separate_products` value uses the same behavior. Select `catalog_stand` to allow a new camera angle or pose.
+For two to five angles of one product, use `upload_mode=same_product_views`. The API checks that the photos belong to the same product and sends the chosen hero reference to Seedream. This keeps the visible design tied to the hero photo. The original views return in an angle gallery at their source resolution.
+
+The default `upload_mode=source_angles` uses each product's visible side and orientation in its source photo. Seedream selects a display by jewelry type and can lightly level the jewelry on the support. The `separate_products` and `catalog_stand` modes also preserve the visible side and design.
 
 ## Request
 
@@ -105,7 +107,7 @@ for (const item of result.garments) {
 | `total_garments` | Number of generated jewelry images. |
 | `garments` | One result per visible jewelry product in each photo. Both matching earrings share one result. `same_product_views` returns one hero result. |
 | `garments[].garment_id` | ID of the result within the request. |
-| `garments[].category` | Detected jewelry category. A matching set analyzed in `same_product_views` can return `jewelry_set`. |
+| `garments[].category` | Detected jewelry category. |
 | `garments[].title` | Human-readable jewelry label. |
 | `garments[].output_png_url` | Download URL for the generated image. |
 | `garments[].resolution` | Output dimensions in pixels. |
