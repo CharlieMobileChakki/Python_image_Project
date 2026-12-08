@@ -2794,6 +2794,8 @@ and inner engraving or openwork in bangle_construction. Use null when no rigid w
 Report existing supports and unrelated objects separately from the jewelry design. They are background.
 Return a JSON object with jewelry_item containing category, recognized_label, item_count, visible_piece_types,
 piece_descriptor, jewelry_description, ring_construction, bangle_construction, tight box_2d and source_angle.
+Include visible_design_details as a list of short observations, each pairing the location of a distinctive
+feature with its visible color, shape or pattern. Preserve the order of different colors in repeated rows.
 Use [ymin, xmin, ymax, xmax] in 0?1000 coordinates for box_2d.
 A category hint is secondary to the photo."""
 
@@ -2836,6 +2838,7 @@ features of each target in visible_design_details: visible stone shapes, number 
 links, pendant and drop layout, settings, cutouts, asymmetry, and surface decoration as applicable. Keep each product's
 description strictly factual and isolated to that item alone without copying motifs from another piece. Omit exact
 counts for details that cannot be counted. Follow the source's order from left to right or top to bottom.
+For a colored feature, record its observed color and location together, including isolated accent colors.
 Describe rings and rigid bangles in ring_construction or bangle_construction when useful. For an engraving,
 describe its visible location and appearance. State where the product is obscured or cropped in visibility_limits.
 Give tight [ymin, xmin, ymax, xmax] bounds in 0–1000 coordinates for every product. Include every visible edge
@@ -2992,6 +2995,19 @@ def _build_final_jewelry_prompt(jewelry_data: dict[str, Any], custom_prompt: str
     return "\n".join(sections)
 
 
+def jewelry_design_evidence(plan: dict[str, Any]) -> str:
+    """Format the inventory's observations for this product, within the image prompt budget."""
+    details = plan.get("visible_design_details")
+    observations = details[:10] if isinstance(details, list) else [details]
+    descriptions = [plan.get(key) for key in (
+        "ring_construction", "bangle_construction", "jewelry_description", "piece_descriptor", "visibility_limits",
+    )]
+    return "\n".join(dict.fromkeys(
+        " ".join(value.split())[:240] for value in [*observations, *descriptions]
+        if isinstance(value, str) and value.strip()
+    ))[:1000]
+
+
 def _jewelry_vision(instruction: str, request: str, *images: Image.Image) -> dict[str, Any]:
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
     if not api_key:
@@ -3089,9 +3105,18 @@ def review_jewelry_fidelity(
         presentation += "Allow minor leveling, centering, and straightening of the same visible face. "
     if expected_stand:
         presentation += (
-            "The original design, proportions, asymmetries and visible details must remain intact, "
-            "with no invented hidden surfaces. "
+            "Allow uniform enlargement within the frame. Preserve the relative proportions of all parts and the "
+            "original asymmetries. Where discernible in Image 1, compare relief motifs, the order and color of "
+            "stones, filigree gaps, and the number and placement of bead or drop groups. Return mismatch if these "
+            "details are altered, obscured, or too blurred to distinguish in Image 2. Reject invented hidden surfaces. "
+            "Also return two required booleans: source_colors_match and source_pattern_matches. Compare identifiable "
+            "features at corresponding positions in the two images. Set source_colors_match false if any discernible "
+            "stone, bead, or metal region changes hue, loses its color, or is replaced by a neutral material. Allow "
+            "normal lighting differences that keep the original colors identifiable. Set source_pattern_matches false "
+            "if any discernible motif, engraving, link, stone arrangement, or drop is changed, missing, invented, "
+            "or cannot be confirmed in Image 2. Use inventory notes only to locate details and verify against Image 1. "
         )
+    evidence = jewelry_design_evidence(plan) if expected_stand else ""
     try:
         result = _jewelry_vision(
             "Compare two photos for catalog jewelry fidelity. Image 1 is the original source or a crop of it. Image 2 is "
@@ -3104,7 +3129,8 @@ def review_jewelry_fidelity(
             "and complete for its original visible view.",
             f"Target: {label}. Visible pieces: {count or 'as visible in the source'}. "
             f"Source position: {plan.get('source_position') or 'primary subject'}."
-            + (f" Other products in the original: {', '.join(companions)}." if companions else ""),
+            + (f" Other products in the original: {', '.join(companions)}." if companions else "")
+            + (f"\nSource inventory observations:\n{evidence}" if evidence else ""),
             source, output,
         )
         status = result.get("status")
@@ -3124,6 +3150,10 @@ def review_jewelry_fidelity(
         logger.info("Jewelry stand review rejected category=%s stand_fully_visible=%s",
                     plan["category"], result.get("stand_fully_visible"))
         raise JewelryCutoutError("The assigned stand was incomplete or cropped.")
+    if expected_stand and result.get("source_colors_match") is not True:
+        raise JewelryCutoutError("The original visible jewelry colors could not be verified.")
+    if expected_stand and result.get("source_pattern_matches") is not True:
+        raise JewelryCutoutError("The original visible jewelry pattern could not be verified.")
     if status != "match" or (companions and result.get("extra_jewelry") is not False):
         logger.info("Jewelry cutout review rejected category=%s status=%s", plan["category"], status)
         if expected_stand:

@@ -22,6 +22,7 @@ from app.core.ai_generation.flux1_client import FLUX1_MODEL_LABEL, FLUX1_PARALLE
 from app.core.ai_generation.prompt_generator import (
     APPAREL_ONLY_CATEGORIES,
     SOURCE_POSE_JEWELRY_STANDS,
+    jewelry_design_evidence,
     jewelry_stand_for_product,
     review_jewelry_fidelity,
 )
@@ -894,6 +895,7 @@ def execute_jewelry_studio_pipeline(
     review_time_ms = None
     if use_seedream:
         preserve_pose = stand_type in SOURCE_POSE_JEWELRY_STANDS
+        is_necklace = stand_type == "necklace_bust"
         count_instruction = f"Keep exactly {expected_count} visible pieces. " if expected_count else ""
         viewpoint = (
             "Keep the exact visible source viewpoint and product tilt, including any diagonal orientation. "
@@ -902,8 +904,8 @@ def execute_jewelry_studio_pipeline(
             "Place the support behind or below the product at a plain outer contact point. Keep it out of "
             "the projected opening and away from all visible engraved, inner, and outer surfaces. "
             if preserve_pose else
-            "Photograph the product and its complete stand straight on in a centered square composition. "
-            "Level the stand and gently straighten the jewelry as a whole, using only a small angle correction. "
+            "Center the complete stand in a square composition. Level the stand and gently straighten the jewelry "
+            "as a whole only if its original visible face and component layout stay intact. "
         )
         staging = ""
         if stand_type == "earring_t_bar":
@@ -913,11 +915,13 @@ def execute_jewelry_studio_pipeline(
                 "Let the domes and drops hang freely above the base. Keep the support behind the jewelry and "
                 "clearly visible beneath it. Show the complete T-bar from both ends of the crossbar down to the base. "
             )
-        elif stand_type == "necklace_bust":
+        elif is_necklace:
             staging = (
-                "Seat the necklace naturally around both shoulders. Let any attached pendant hang forward and clear "
-                "of the base. Show the entire bust from the crown through the pedestal, with bare velvet visible "
-                "around the jewelry. "
+                "Use a compact bust sized to the necklace, with minimal bare velvet below the lowest visible drop. "
+                "Aim for the necklace to span roughly 50 to 55 percent of the image width if the source proportions "
+                "allow. Scale the entire necklace uniformly so the chain, pendant, and fringe keep their original "
+                "relative sizes. Seat the necklace naturally around both shoulders and let any pendant hang forward "
+                "clear of the base. Show the entire bust from the crown through the pedestal. "
             )
         target = f"Create one catalog image of only this requested jewelry product: {label}. "
         if position := jewelry_plan.get("source_position"):
@@ -927,11 +931,18 @@ def execute_jewelry_studio_pipeline(
             target += "Use the supplied cutout as the design reference. "
         else:
             target += "Select only the specified product from the full reference photo. "
-            if stand_type == "necklace_bust":
+            if is_necklace:
                 target += (
                     "Remove the hand, fingers, and source props. Keep the visible chain, pendant and fringe as one "
                     "necklace. Retain the original stone colors, placement, and visible patterns. "
                 )
+        target += (
+            "Edit the surroundings and support while preserving the reference jewelry itself. Keep each visible "
+            "color at its original position, including isolated colored accents. Retain the arrangement of details "
+            "and original differences between sides. The reference photo takes priority over any inventory text. "
+        )
+        if evidence := jewelry_design_evidence(jewelry_plan):
+            target += f"\nObserved details of this product to preserve:\n{evidence}\n"
         try:
             seedream_image, provider = generate_image_via_flux1(
                 reference_image=generated,
@@ -941,18 +952,22 @@ def execute_jewelry_studio_pipeline(
                     + f" Support the referenced jewelry on {stand_description}. "
                     + staging
                     + viewpoint
-                    + "Leave clean margins on all sides and white space below the base. Pull back enough to keep the "
-                    "whole stand in frame while making the jewelry details easy to see. "
+                    + "Frame closely around the jewelry and complete stand, with a small white margin on all sides "
+                    "and below the base. Keep every visible chain end, edge, and drop within the frame. "
                     "Place the jewelry on a solid pure white (#FFFFFF) background. Preserve the original "
                     "silhouette, engravings, links, materials, stone layout, open spaces, proportions, and asymmetries. "
                     + count_instruction
                     + "Keep the stand secondary to the jewelry and clear of the stones, engravings, drops, and openings. "
-                    "Keep cropped or hidden areas of the jewelry out of view. Use soft studio lighting, crisp detail, "
-                    "and a subtle contact shadow immediately below the base."
+                    "Keep the visible relief, repeated motifs, filigree gaps, individual stone settings and bead groups "
+                    "faithful to the reference. Use even diffused studio light and keep the entire visible jewelry in "
+                    "sharp focus, with highlights that retain texture. Preserve the visible shapes where fine detail "
+                    "is unclear. Leave hidden areas out of view. Add a subtle contact shadow immediately below the base."
                 ),
                 negative_prompt=(
                     "empty stand, missing jewelry, extra jewelry, cropped stand, floating horizontal bar, "
-                    "missing upright post or base, unrelated props, hands, altered design, off-white background"
+                    "missing upright post or base, unrelated props, hands, altered design, off-white background, "
+                    "blurred ornament details, blown metal highlights, recolored stones, neutralized colored accents, "
+                    "invented or repeated motifs, merged beads, oversized stand"
                     + (", forced frontal view, rotated or mirrored engraving, covered inner rim, blocked band opening"
                        if preserve_pose else "")
                     + companion_exclusions
@@ -973,8 +988,7 @@ def execute_jewelry_studio_pipeline(
                 if angle_change is not None and angle_change > 18:
                     raise JewelryCutoutError("The visible ring band was rotated away from its source tilt.")
             review_jewelry_fidelity(
-                source if companions or preserve_pose else generated,
-                seedream_image, jewelry_plan, expected_stand=stand_description,
+                source, seedream_image, jewelry_plan, expected_stand=stand_description,
             )
         except (JewelryCutoutError, RuntimeError) as exc:
             detail = str(exc) if isinstance(exc, JewelryCutoutError) else "Jewelry and stand review was unavailable."

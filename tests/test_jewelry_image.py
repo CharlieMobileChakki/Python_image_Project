@@ -766,9 +766,9 @@ def test_jewelry_seedream_mode_posts_one_job_per_product(monkeypatch, tmp_path, 
     monkeypatch.setattr(content_validation, "validate_image_subject", Mock(return_value={
         "jewelry_item": {"products": [
             {"category": "necklace", "recognized_label": "Necklace", "item_count": 1,
-             "box_2d": [400, 100, 900, 900]},
+             "box_2d": [400, 100, 900, 900], "visible_design_details": ["An amber stone at the pendant center"]},
             {"category": "earrings", "recognized_label": "Earrings", "item_count": 2,
-             "box_2d": [100, 300, 350, 700]},
+             "box_2d": [100, 300, 350, 700], "visible_design_details": ["Blue beads below the hooks"]},
         ]},
     }))
     cutout = Mock(return_value=image) if local_mask_available else Mock(
@@ -809,6 +809,10 @@ def test_jewelry_seedream_mode_posts_one_job_per_product(monkeypatch, tmp_path, 
     necklace, earrings = (payload for _, payload in sorted(submissions))
     assert "necklace bust" in necklace["prompt"]
     assert "T-bar" in earrings["prompt"]
+    assert "An amber stone at the pendant center" in necklace["prompt"]
+    assert "Blue beads below the hooks" not in necklace["prompt"]
+    assert "Blue beads below the hooks" in earrings["prompt"]
+    assert "An amber stone at the pendant center" not in earrings["prompt"]
     assert "Exclude these other products entirely: Earrings" in necklace["prompt"]
     assert "Exclude these other products entirely: Necklace" in earrings["prompt"]
     stand_checks = [call.kwargs["expected_stand"] for call in review.call_args_list if call.kwargs]
@@ -817,6 +821,9 @@ def test_jewelry_seedream_mode_posts_one_job_per_product(monkeypatch, tmp_path, 
     assert "both ends of the crossbar down to the base" in earrings["prompt"]
     assert "clear space between them" in earrings["prompt"]
     assert "entire bust from the crown through the pedestal" in necklace["prompt"]
+    assert "50 to 55 percent of the image width" in necklace["prompt"]
+    assert "Scale the entire necklace uniformly" in necklace["prompt"]
+    assert "filigree gaps, individual stone settings and bead groups" in necklace["prompt"]
 
 
 @pytest.mark.parametrize(("category", "expected_stand"), [
@@ -893,7 +900,8 @@ def test_stand_review_rejects_necklace_render_with_companion_earrings(monkeypatc
     from app.core.ai_generation import prompt_generator
     from app.core.image_processing.jewelry_display import JewelryCutoutError
 
-    vision = Mock(return_value={"status": "match", "extra_jewelry": True, "stand_fully_visible": True})
+    vision = Mock(return_value={"status": "match", "extra_jewelry": True, "stand_fully_visible": True,
+                                "source_colors_match": True, "source_pattern_matches": True})
     monkeypatch.setattr(prompt_generator, "_jewelry_vision", vision)
     photo = Image.new("RGB", (100, 100))
     with pytest.raises(JewelryCutoutError):
@@ -904,6 +912,8 @@ def test_stand_review_rejects_necklace_render_with_companion_earrings(monkeypatc
         )
     assert "matching jhumkas" in vision.call_args.args[1]
     assert "extra_jewelry" in vision.call_args.args[0]
+    assert "Allow uniform enlargement" in vision.call_args.args[0]
+    assert "number and placement of bead or drop groups" in vision.call_args.args[0]
 
 
 @pytest.mark.parametrize("stand_fully_visible", [False, True])
@@ -911,7 +921,8 @@ def test_stand_review_requires_complete_earring_holder(monkeypatch, stand_fully_
     from app.core.ai_generation import prompt_generator
     from app.core.image_processing.jewelry_display import JewelryCutoutError
 
-    vision = Mock(return_value={"status": "match", "stand_fully_visible": stand_fully_visible})
+    vision = Mock(return_value={"status": "match", "stand_fully_visible": stand_fully_visible,
+                                "source_colors_match": True, "source_pattern_matches": True})
     monkeypatch.setattr(prompt_generator, "_jewelry_vision", vision)
     photo = Image.new("RGB", (100, 100))
     plan = {"category": "earrings", "item_count": 2}
@@ -963,6 +974,7 @@ def test_stand_review_rejects_hidden_details_in_rigid_jewelry(monkeypatch, categ
     from app.core.image_processing.jewelry_display import JewelryCutoutError
 
     answer = {"status": "match", "stand_fully_visible": True,
+              "source_colors_match": True, "source_pattern_matches": True,
               "source_view_preserved": True, "visible_pattern_unobstructed": True}
     vision = Mock(return_value=answer)
     monkeypatch.setattr(prompt_generator, "_jewelry_vision", vision)
@@ -973,6 +985,34 @@ def test_stand_review_rejects_hidden_details_in_rigid_jewelry(monkeypatch, categ
     answer[changed_flag] = False
     with pytest.raises(JewelryCutoutError, match=message):
         prompt_generator.review_jewelry_fidelity(photo, photo, plan, expected_stand=stand_description)
+
+
+@pytest.mark.parametrize(("category", "failed_check", "message"), [
+    ("necklace", "source_colors_match", "original visible jewelry colors"),
+    ("brooch", "source_pattern_matches", "original visible jewelry pattern"),
+])
+def test_stand_review_requires_explicit_color_and_pattern_matches(monkeypatch, category, failed_check, message):
+    from app.core.ai_generation import prompt_generator
+    from app.core.image_processing.jewelry_display import JewelryCutoutError
+
+    answer = {"status": "match", "stand_fully_visible": True,
+              "source_colors_match": True, "source_pattern_matches": True}
+    vision = Mock(return_value=answer)
+    monkeypatch.setattr(prompt_generator, "_jewelry_vision", vision)
+    source = Image.new("RGB", (100, 100), "purple")
+    output = Image.new("RGB", (100, 100), "white")
+    plan = {"category": category, "visible_design_details": ["Purple accent above the lower edge"]}
+    _, stand = prompt_generator.jewelry_stand_for_product(plan)
+
+    prompt_generator.review_jewelry_fidelity(source, output, plan, expected_stand=stand)
+    assert "Purple accent above the lower edge" in vision.call_args.args[1]
+    assert vision.call_args.args[2:] == (source, output)
+    answer[failed_check] = False
+    with pytest.raises(JewelryCutoutError, match=message):
+        prompt_generator.review_jewelry_fidelity(source, output, plan, expected_stand=stand)
+    del answer[failed_check]
+    with pytest.raises(JewelryCutoutError, match=message):
+        prompt_generator.review_jewelry_fidelity(source, output, plan, expected_stand=stand)
 
 
 def test_seedream_rejects_a_rotated_silver_band_before_vision_review(monkeypatch, tmp_path):
