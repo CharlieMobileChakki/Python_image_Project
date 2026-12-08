@@ -374,6 +374,7 @@
               </div>
 
               <div class="telemetry-row" id="jewelryTelemetryRow"></div>
+              <p id="jewelryCutoutNotice" role="status" hidden></p>
               <section id="jewelryAngleGallery" class="jewelry-angle-gallery" aria-label="Original angle gallery" hidden></section>
             </div>
 
@@ -1681,14 +1682,25 @@
           }
           outputs[source].push(garment);
         }
-        if (grouped ? outputs[0].length !== 1 : outputs.some(pieces => !pieces.length)) {
+        const cutoutFailures = result.diagnostics?.cutout_failures || [];
+        if (grouped ? outputs[0].length !== 1 : !outputs.some(pieces => pieces.length)) {
           throw new Error('Jewelry response did not contain the expected number of products.');
         }
         items.forEach((item, index) => {
+          const garments = outputs[grouped ? 0 : index];
+          const failures = cutoutFailures.filter(failure => failure.source_upload_index === index);
+          const failureNote = failures.map(failure => `${failure.product}: ${failure.message}`).join(' ');
+          if (!garments.length) {
+            item.result = null;
+            item.status = 'error';
+            item.errorMsg = failureNote || 'No jewelry could be isolated from this photo.';
+            return;
+          }
           item.result = {
-            garments: outputs[grouped ? 0 : index],
+            garments,
             selectedPiece: 0,
             execution_time_ms: result.execution_time_ms,
+            failureNote,
             mode,
           };
           item.status = 'done';
@@ -1750,6 +1762,9 @@
         document.getElementById('jewelryCompareAfterImg').src = active.output_png_url;
       }
       const elapsedSec = ((result.execution_time_ms || (result.processing_time_sec ? result.processing_time_sec * 1000 : 0)) / 1000).toFixed(1);
+      const notice = document.getElementById('jewelryCutoutNotice');
+      notice.textContent = result.failureNote || '';
+      notice.hidden = !result.failureNote;
       document.getElementById('jewelryTelemetryRow').innerHTML = `
         <div class="telemetry-badge">Type: <strong>${escapeHtml(active.recognized_label || active.category)}</strong></div>
         <div class="telemetry-badge">Canvas: <strong>${escapeHtml(active.resolution || '2048x2048')} PNG</strong></div>

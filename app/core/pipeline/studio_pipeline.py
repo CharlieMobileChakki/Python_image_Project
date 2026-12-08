@@ -28,7 +28,12 @@ from app.core.image_processing import (
 )
 from app.core.pipeline.pipeline_config import CLOTH_CANVAS_SIZE, CLOTH_RESOLUTION, OUTPUT_DIR
 from app.core.image_processing.image_utils import reference_box_pixels
-from app.core.image_processing.jewelry_display import has_jewelry_cutout, render_jewelry_cutout
+from app.core.image_processing.jewelry_display import (
+    JewelryCutoutError,
+    find_high_contrast_jewelry,
+    has_jewelry_cutout,
+    render_jewelry_cutout,
+)
 from app.core.image_processing.smart_router import (
     ProcessingRoute,
     classify_image_processing_route,
@@ -818,13 +823,23 @@ def execute_jewelry_studio_pipeline(
     supplied_cutout = has_jewelry_cutout(source)
     isolate_product = bool(jewelry_plan.get("isolate_product"))
     if isolate_product and bounds is None:
-        raise ValueError("Could not locate this jewelry product. Upload a separate close-up.")
+        raise JewelryCutoutError("Could not locate this jewelry product. Upload a separate close-up.")
     reference = source.crop(bounds) if supplied_cutout and isolate_product else source
-    generated = render_jewelry_cutout(reference, None if supplied_cutout else bounds)
+    refined = None if supplied_cutout else find_high_contrast_jewelry(source, bounds, jewelry_plan)
+    generated = (
+        render_jewelry_cutout(refined) if refined is not None
+        else render_jewelry_cutout(reference, None if supplied_cutout else bounds)
+    )
     composite_time_ms = round((time.perf_counter() - t_composite_start) * 1000, 2)
     reviewed = not supplied_cutout or isolate_product
     if reviewed:
-        review_jewelry_fidelity(source, generated, jewelry_plan)
+        try:
+            review_jewelry_fidelity(source, generated, jewelry_plan)
+        except JewelryCutoutError:
+            if refined is None or bounds is None:
+                raise
+            generated = render_jewelry_cutout(source, bounds)
+            review_jewelry_fidelity(source, generated, jewelry_plan)
 
     out_filename = f"{job_id}_jewelry_{cat}.png"
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)

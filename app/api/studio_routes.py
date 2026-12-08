@@ -18,6 +18,7 @@ from starlette.concurrency import run_in_threadpool
 from app.core.ai_generation.prompt_generator import analyze_jewelry_and_build_prompts, analyze_jewelry_views, is_jewelry_domain
 from app.core.ai_generation.flux1_client import FLUX1_PARALLEL_JOBS
 from app.core.image_processing import content_validation, load_image_bytes
+from app.core.image_processing.jewelry_display import JewelryCutoutError
 from app.core.pipeline import OUTPUT_DIR, process_garment_pipeline
 from app.core.pipeline.pipeline_config import CLOTH_RESOLUTION
 from app.core.pipeline.studio_pipeline import execute_jewelry_studio_pipeline
@@ -297,6 +298,7 @@ async def jewelry_studio_endpoint(
     upload_mode = upload_mode.strip().lower()
     grouped = upload_mode == "same_product_views"
     job_id = uuid.uuid4().hex[:10]
+    cutout_failures = []
 
     try:
         if upload_mode not in {"separate_products", "same_product_views", "source_angles", "catalog_stand"}:
@@ -373,24 +375,35 @@ async def jewelry_studio_endpoint(
             if wants_image and output_count > 1:
                 raise HTTPException(status_code=400, detail="Use JSON response format for multiple jewelry outputs.")
             results = []
+            output_index = 0
             for upload_index, (upload, product_plans) in enumerate(zip(uploads, plans, strict=True)):
                 image_bytes = await upload.read()
                 for plan in product_plans:
-                    output_index = len(results) + 1
-                    async with get_semaphore():
-                        result = await run_in_threadpool(
-                            process_garment_pipeline,
-                            image_bytes=image_bytes,
-                            target_garment=jewelry_norm,
-                            include_base64=include_base64,
-                            force_jewelry=True,
-                            jewelry_plan=plan,
-                            job_id=f"{job_id}_{output_index:03d}" if output_count > 1 else job_id,
-                        )
+                    output_index += 1
+                    try:
+                        async with get_semaphore():
+                            result = await run_in_threadpool(
+                                process_garment_pipeline,
+                                image_bytes=image_bytes,
+                                target_garment=jewelry_norm,
+                                include_base64=include_base64,
+                                force_jewelry=True,
+                                jewelry_plan=plan,
+                                job_id=f"{job_id}_{output_index:03d}" if output_count > 1 else job_id,
+                            )
+                    except JewelryCutoutError as exc:
+                        cutout_failures.append({
+                            "source_upload_index": upload_index,
+                            "product": plan.get("recognized_label") or plan.get("category") or "Jewelry",
+                            "message": str(exc),
+                        })
+                        continue
                     for item in result["garments"]:
                         item["source_upload_index"] = upload_index
                         item["garment_id"] = f"jewelry_{output_index:03d}"
                     results.append(result)
+            if not results:
+                raise JewelryCutoutError(cutout_failures[0]["message"])
     except HTTPException:
         raise
     except ValueError as exc:
@@ -403,12 +416,12 @@ async def jewelry_studio_endpoint(
         for upload in uploads:
             await upload.close()
 
-    if len(results) > 1:
+    if len(results) > 1 or cutout_failures:
         result = {
             "job_id": job_id,
             "garments": [item for result in results for item in result["garments"]],
             "execution_time_ms": round((time.perf_counter() - started) * 1000, 2),
-            "diagnostics": {"flux1_credits": 0},
+            "diagnostics": {"flux1_credits": 0, "cutout_failures": cutout_failures},
         }
     else:
         result = results[0]
@@ -436,7 +449,7 @@ async def jewelry_studio_endpoint(
     total_time_sec = round(result.get("execution_time_ms", 0) / 1000.0, 1)
 
     return {
-        "status": "success",
+        "status": "partial" if cutout_failures else "success",
         "total_garments": len(clean_items),
         "garments": clean_items,
         "processing_time_sec": total_time_sec,

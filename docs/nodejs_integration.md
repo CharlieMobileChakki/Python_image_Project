@@ -10,7 +10,7 @@ Local URL `http://127.0.0.1:8000/api/generate-jewelry`. In production, replace t
 
 Generates one **2048 × 2048 studio PNG** per visible jewelry product. A necklace and two matching earrings produce two PNGs: one for the necklace and one containing both earrings. A single visible earring produces a PNG with one earring. Each uploaded photo contributes its own results, in upload order. The API validates all photos before starting generation.
 
-The API uses the original photo to produce a cutout of each visible product on pure white. Product bounds may overlap, such as earrings hanging between the sides of a necklace. For opaque photos, Vision checks that each cutout contains the requested jewelry and that hands, stands and other objects have been removed. A cutout that cannot be verified returns an error.
+The API uses the original photo to produce a cutout of each visible product on pure white. Product bounds may overlap, such as earrings hanging between the sides of a necklace. For opaque photos, Vision checks that each cutout contains the requested jewelry and that hands, stands and other objects have been removed. If some products pass, the JSON response includes those images, `status: "partial"`, and `diagnostics.cutout_failures` with the affected products and source photo indexes. If every cutout fails, the API returns HTTP 422.
 
 The API uses zero Seedream generation credits. Vision still analyzes uploads. A single already isolated transparent PNG uses its alpha channel directly and skips the cutout verification request.
 

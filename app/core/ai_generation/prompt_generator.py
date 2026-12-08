@@ -18,6 +18,7 @@ import httpx
 from PIL import Image
 
 from app.core.image_processing.image_utils import reference_box_pixels
+from app.core.image_processing.jewelry_display import JewelryCutoutError
 
 logger = logging.getLogger(__name__)
 
@@ -3026,6 +3027,7 @@ def review_jewelry_fidelity(source: Image.Image, output: Image.Image, plan: dict
             "the cutout on pure white. Judge only the requested product, keeping every visible part of it, "
             "including the posts and drops of each requested earring. Other jewelry in the original must be "
             "absent. Check the number of visible pieces, their outline, engravings, stones, and openings. "
+            "A white area where the original backing showed through an open gap is correct. "
             "Image 2 must show the requested jewelry itself, with a pure white background. A background, "
             "display stand, bust, holder, plain support, hand or cloth alone is never a match. Reject if any "
             "of these background objects remain or if visible jewelry was removed. Return JSON with status "
@@ -3042,7 +3044,7 @@ def review_jewelry_fidelity(source: Image.Image, output: Image.Image, plan: dict
         raise RuntimeError("Jewelry cutout verification is unavailable. Please retry.") from exc
     if status != "match":
         logger.info("Jewelry cutout review rejected category=%s status=%s", plan["category"], status)
-        raise ValueError(
+        raise JewelryCutoutError(
             "Could not isolate all visible jewelry on white. Upload a clearer close-up or a transparent PNG."
         )
 
@@ -3254,6 +3256,10 @@ def analyze_jewelry_and_build_prompts(
             ]
             if len(products) > 1 and (None in bounds or len(set(bounds)) != len(bounds)):
                 raise ValueError(grouping_error)
+            paired_necklace_and_earrings = (
+                len(products) == 2 and all(isinstance(product, dict) for product in products)
+                and {_jewelry_kind(str(product.get("category", ""))) for product in products} == {"necklace", "earrings"}
+            )
             for product in products:
                 if not isinstance(product, dict) or _needs_jewelry_split(product):
                     raise ValueError(grouping_error)
@@ -3265,6 +3271,7 @@ def analyze_jewelry_and_build_prompts(
                 product_plans.append(_finalize_jewelry_plan({
                     **product,
                     "isolate_product": len(products) > 1,
+                    "paired_necklace_and_earrings": paired_necklace_and_earrings,
                     "preserve_source_angle": preserve_source_angle,
                     "source_angle": str(product.get("source_angle") or "").strip()[:240],
                     "prompt_source": "openai_vision",

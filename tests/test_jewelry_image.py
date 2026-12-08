@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 from io import BytesIO
 import json
+from pathlib import Path
 from random import Random
 from unittest.mock import Mock, patch
 
@@ -594,6 +595,78 @@ def test_jewelry_segmentation_preserves_source_color_and_opening():
     assert result.getpixel((1024, 1024)) == (255, 255, 255)
     assert result.getpixel((1024, 310)) == (222, 164, 47)
     assert result.getpixel((0, 0)) == (255, 255, 255)
+
+
+@pytest.mark.parametrize("file_name,products,expected", [
+    ("1.jpeg", [
+        {"category": "necklace", "recognized_label": "Gold necklace", "item_count": 1,
+         "box_2d": [100, 200, 800, 600], "source_position": "center"},
+        {"category": "earrings", "recognized_label": "Gold earring pair", "item_count": 2,
+         "box_2d": [100, 100, 400, 400], "source_position": "top"},
+    ], ["necklace", "earrings"]),
+    ("WhatsApp Image 2026-12-03 at 4.33.50 PM.jpeg", [
+        {"category": "ring", "recognized_label": "Silver ring", "item_count": 1,
+         "box_2d": [200, 300, 800, 600], "source_position": "held in hand",
+         "visibility_limits": "partially obscured by fingers"},
+    ], ["ring"]),
+])
+def test_original_jewelry_jpegs_recover_inaccurate_boxes(monkeypatch, tmp_path, file_name, products, expected):
+    from app.core.image_processing import content_validation
+    from app.main import app
+
+    monkeypatch.setattr(content_validation, "validate_image_subject", Mock(return_value={
+        "jewelry_item": {"products": products},
+    }))
+    monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(studio_pipeline, "review_jewelry_fidelity", Mock())
+    paid_generation = Mock(side_effect=AssertionError("Jewelry must use original pixels"))
+    monkeypatch.setattr(studio_pipeline, "generate_image_via_flux1", paid_generation)
+    source = Path(__file__).resolve().parents[1] / "input" / "jwellery" / file_name
+    response = TestClient(app).post("/api/generate-jewelry", files={
+        "file": (file_name, source.read_bytes(), "image/jpeg"),
+    })
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert [item["category"] for item in result["garments"]] == expected
+    assert result["diagnostics"]["flux1_credits"] == 0
+    for item in result["garments"]:
+        assert "stand_type" not in item
+        with Image.open(tmp_path / Path(item["output_png_url"]).name) as output:
+            assert output.size == (2048, 2048)
+            assert output.getpixel((0, 0)) == (255, 255, 255)
+            assert output.getextrema() != ((255, 255),) * 3
+    paid_generation.assert_not_called()
+
+
+def test_jewelry_batch_returns_verified_product_when_another_cannot_be_cut_out(monkeypatch, tmp_path):
+    from app.core.image_processing import content_validation
+    from app.core.image_processing.jewelry_display import JewelryCutoutError
+    from app.main import app
+
+    monkeypatch.setattr(content_validation, "validate_image_subject", Mock(return_value={
+        "jewelry_item": {"products": [
+            {"category": "necklace", "recognized_label": "Necklace", "item_count": 1,
+             "box_2d": [450, 100, 900, 900]},
+            {"category": "earrings", "recognized_label": "Earrings", "item_count": 2,
+             "box_2d": [100, 300, 450, 700]},
+        ]},
+    }))
+    cutout = Image.new("RGB", (2048, 2048), "white")
+    monkeypatch.setattr(studio_pipeline, "render_jewelry_cutout", Mock(return_value=cutout))
+    monkeypatch.setattr(studio_pipeline, "review_jewelry_fidelity", Mock(side_effect=[
+        JewelryCutoutError("The necklace could not be isolated."), None,
+    ]))
+    monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
+    response = TestClient(app).post("/api/generate-jewelry", files={
+        "file": ("set.png", png(Image.new("RGB", (100, 100))), "image/png"),
+    })
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["status"] == "partial"
+    assert [item["category"] for item in result["garments"]] == ["earrings"]
+    assert result["diagnostics"]["cutout_failures"] == [{
+        "source_upload_index": 0, "product": "Necklace", "message": "The necklace could not be isolated.",
+    }]
 
 
 @pytest.mark.parametrize("review_status", ["mismatch", "uncertain", "invalid"])
