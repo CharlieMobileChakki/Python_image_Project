@@ -261,6 +261,14 @@
           </div>
 
           <div class="setting-item">
+            <label for="jewelryGenerationMode">Output:</label>
+            <select id="jewelryGenerationMode" class="studio-select" onchange="changeJewelryGenerationMode()">
+              <option value="cutout" selected>Original photo cutout</option>
+              <option value="seedream">Seedream generation (uses credits)</option>
+            </select>
+          </div>
+
+          <div class="setting-item">
             <label for="jewelryCountOverride">Expected pieces per photo:</label>
             <select id="jewelryCountOverride" class="studio-select" style="min-width: 95px;" onchange="updateJewelryToolbar()">
               <option value="auto" selected>Auto</option>
@@ -380,7 +388,7 @@
 
             <div id="jewelryProgressContainer" class="progress-card" style="display: none;">
               <div class="pulse-spinner"></div>
-              <h4 style="font-size: 14px; font-weight: 700; color: var(--text-primary);">Processing jewelry products</h4>
+              <h4 id="jewelryProgressTitle" style="font-size: 14px; font-weight: 700; color: var(--text-primary);">Processing jewelry products</h4>
               <p id="jewelryProgressSubtitle" style="font-size: 12px; color: var(--text-secondary); margin-top: 4px;">Separating the jewelry and replacing the background with white.</p>
               <span id="jewelryElapsedTimer" style="display: inline-block; margin-top: 12px; font-size: 11px; font-family: monospace; color: var(--accent-primary);">Time: 0.0s</span>
             </div>
@@ -1468,6 +1476,7 @@
           objectUrl: URL.createObjectURL(file),
           status: 'pending',
           result: null,
+          resultsByMode: new Map(),
           errorMsg: null,
         });
         added++;
@@ -1563,7 +1572,19 @@
     function jewelryRequestSettings(mode = jewelryUploadMode()) {
       const jewelryType = document.getElementById('jewelryTypeSelect').value;
       const count = mode === 'same_product_views' ? 'auto' : document.getElementById('jewelryCountOverride').value;
-      return { jewelryType, count, key: JSON.stringify([mode, jewelryType, count]) };
+      const generationMode = document.getElementById('jewelryGenerationMode').value;
+      return { jewelryType, count, generationMode, key: JSON.stringify([mode, jewelryType, count, generationMode]) };
+    }
+
+    function changeJewelryGenerationMode() {
+      const { generationMode } = jewelryRequestSettings();
+      jewelryQueue.forEach(item => {
+        item.result = item.resultsByMode.get(generationMode) || null;
+        item.status = item.result ? 'done' : 'pending';
+        item.errorMsg = null;
+      });
+      renderJewelryQueue();
+      changeJewelryUploadMode();
     }
 
     function pendingJewelryItems(settingsKey) {
@@ -1581,16 +1602,26 @@
       const mode = jewelryUploadMode();
       const grouped = mode === 'same_product_views';
       const sameAngles = mode === 'source_angles';
-      const pending = pendingJewelryItems(jewelryRequestSettings(mode).key).length;
+      const settings = jewelryRequestSettings(mode);
+      const seedream = settings.generationMode === 'seedream';
+      const pendingItems = pendingJewelryItems(settings.key);
+      const pending = pendingItems.length;
       const completed = jewelryQueue.some(item => item.status === 'done' && item.result?.mode === mode);
       document.getElementById('jewelryUploadMode').disabled = jewelryProcessing;
       document.getElementById('jewelryTypeSelect').disabled = jewelryProcessing;
+      document.getElementById('jewelryGenerationMode').disabled = jewelryProcessing;
       document.getElementById('jewelryAngleHint').hidden = !grouped;
       document.getElementById('jewelryCountOverride').disabled = grouped || jewelryProcessing;
-      document.getElementById('jewelryGenerateLabel').textContent = grouped ? 'Process Hero Image' :
-        sameAngles ? (count && !pending ? 'All Photos Processed' : 'Process Pending Photos') : 'Process Selected Photo';
-      document.getElementById('jewelryProcessCurrentBtn').disabled = jewelryProcessing ||
-        (grouped ? count < 2 || count > 5 : sameAngles ? pending === 0 : jewelrySelectedIndex < 0);
+      const canProcess = grouped ? count >= 2 && count <= 5 && (!seedream || pending > 0) :
+        sameAngles ? pending > 0 : jewelrySelectedIndex >= 0 &&
+          (!seedream || pendingItems.includes(jewelryQueue[jewelrySelectedIndex]));
+      document.getElementById('jewelryGenerateLabel').textContent = seedream
+        ? (count && !pending ? 'Seedream Images Ready' : 'Generate with Seedream')
+        : grouped ? 'Process Hero Image' :
+          sameAngles ? (count && !pending ? 'All Photos Processed' : 'Process Pending Photos') : 'Process Selected Photo';
+      const processCurrent = document.getElementById('jewelryProcessCurrentBtn');
+      processCurrent.disabled = jewelryProcessing || !canProcess;
+      processCurrent.title = seedream ? 'Uses Flux1 credits for each generated product.' : '';
       const processAll = document.getElementById('jewelryProcessAllBtn');
       processAll.hidden = grouped || sameAngles;
       processAll.disabled = grouped || sameAngles || jewelryProcessing || pending === 0;
@@ -1642,12 +1673,18 @@
       document.getElementById('jewelryDownloadCurrentBtn').style.display = 'none';
     }
 
-    function startJewelryScanning() {
+    function startJewelryScanning(generationMode) {
       document.getElementById('jewelryScanOverlay').classList.add('active');
       document.getElementById('jewelryOutputPlaceholder').style.display = 'none';
       document.getElementById('jewelryActiveResultContainer').style.display = 'none';
       document.getElementById('jewelryProgressContainer').style.display = 'block';
       document.getElementById('jewelryDownloadCurrentBtn').style.display = 'none';
+      const seedream = generationMode === 'seedream';
+      document.getElementById('jewelryProgressTitle').textContent = seedream
+        ? 'Generating jewelry with Seedream' : 'Processing jewelry products';
+      document.getElementById('jewelryProgressSubtitle').textContent = seedream
+        ? 'Checking each product before submitting it to Seedream.'
+        : 'Separating the jewelry and replacing the background with white.';
       const t0 = Date.now();
       if (jewelryTimerId) clearInterval(jewelryTimerId);
       jewelryTimerId = setInterval(() => {
@@ -1674,6 +1711,7 @@
       });
       fd.append('jewelry_type', settings.jewelryType);
       fd.append('upload_mode', mode);
+      fd.append('generation_mode', settings.generationMode);
       if (settings.count !== 'auto') fd.append('item_count_override', settings.count);
       fd.append('response_format', 'json');
 
@@ -1684,7 +1722,7 @@
       }
       renderJewelryQueue();
       updateJewelryToolbar();
-      startJewelryScanning();
+      startJewelryScanning(settings.generationMode);
       try {
         const res = await fetch('/api/generate-jewelry', { method: 'POST', body: fd });
         if (!res.ok) {
@@ -1724,6 +1762,7 @@
             jobId: result.job_id,
             batchOutputCount: result.total_garments,
           };
+          item.resultsByMode.set(settings.generationMode, item.result);
           item.status = 'done';
           item.errorMsg = null;
         });
@@ -1809,6 +1848,7 @@
         <div class="telemetry-badge">Type: <strong>${escapeHtml(active.recognized_label || active.category)}</strong></div>
         <div class="telemetry-badge">Canvas: <strong>${escapeHtml(active.resolution || '2048x2048')} PNG</strong></div>
         ${active.engine ? `<div class="telemetry-badge">Engine: <strong>${escapeHtml(active.engine)}</strong></div>` : ''}
+        ${active.gpu_job_id ? `<div class="telemetry-badge">Seedream job: <strong>${escapeHtml(active.gpu_job_id)}</strong></div>` : ''}
         <div class="telemetry-badge">Time: <strong>${elapsedSec}s</strong></div>
       `;
       const gallery = document.getElementById('jewelryAngleGallery');

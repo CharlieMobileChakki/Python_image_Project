@@ -1,6 +1,6 @@
 # Arangtik Garment AI — Direct 2048×2048 Studio Generator
 
-FastAPI and web UI that use **ChatGPT Vision** for photo analysis, local compositing for jewelry, and **Seedream 5.0 Flash via Flux1.ai** for clothes, try-on, and avatars.
+FastAPI and web UI that use **ChatGPT Vision** for photo analysis and **Seedream 5.0 Flash via Flux1.ai** for image generation. Jewelry defaults to a local cutout and offers Seedream as a separate option.
 
 ## Stack
 

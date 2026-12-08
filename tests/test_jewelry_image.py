@@ -723,3 +723,82 @@ def test_transparent_jewelry_uses_original_pixels_without_generation(monkeypatch
     with Image.open(next(tmp_path.glob("*.png"))) as output:
         assert output.size == (2048, 2048)
         assert output.getpixel((1024, 1024)) == (48, 92, 125)
+
+
+def test_jewelry_seedream_mode_posts_one_job_per_product(monkeypatch, tmp_path):
+    from app.core.ai_generation import flux1_client
+    from app.core.image_processing import content_validation
+    from app.main import app
+
+    photo = Image.new("RGB", (100, 100), "gray")
+    image = Image.new("RGB", (2048, 2048), "white")
+    image.paste((171, 117, 20), (730, 730, 1300, 1300))
+    seedream_png = png(image)
+    submissions = []
+    httpx_client = httpx.Client
+
+    def provider(request):
+        if request.method == "POST":
+            assert str(request.url) == "https://flux1.ai/api/v1/generations"
+            assert request.headers["Authorization"] == "Bearer test-key"
+            submissions.append(json.loads(request.content))
+            job_id = f"gen_jewelry_{len(submissions)}"
+            return httpx.Response(200, json={
+                "id": job_id, "status": "succeeded", "credits": 3,
+                "output": {"images": [{"url": f"https://r2.flux1.ai/{job_id}.png"}]},
+            })
+        assert request.url.host == "r2.flux1.ai"
+        return httpx.Response(200, content=seedream_png)
+
+    monkeypatch.setenv("FLUX1_API_KEY", "test-key")
+    monkeypatch.setattr(flux1_client.httpx, "Client", lambda **kwargs: httpx_client(
+        transport=httpx.MockTransport(provider), **kwargs,
+    ))
+    monkeypatch.setattr(content_validation, "validate_image_subject", Mock(return_value={
+        "jewelry_item": {"products": [
+            {"category": "necklace", "recognized_label": "Necklace", "item_count": 1,
+             "box_2d": [400, 100, 900, 900]},
+            {"category": "earrings", "recognized_label": "Earrings", "item_count": 2,
+             "box_2d": [100, 300, 350, 700]},
+        ]},
+    }))
+    monkeypatch.setattr(studio_pipeline, "render_jewelry_cutout", Mock(return_value=image))
+    monkeypatch.setattr(studio_pipeline, "review_jewelry_fidelity", Mock())
+    monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
+
+    with TestClient(app) as client:
+        files = {"file": ("jewelry.png", png(photo), "image/png")}
+        local = client.post("/api/generate-jewelry", files=files)
+        assert local.status_code == 200, local.text
+        assert not submissions
+        generated = client.post("/api/generate-jewelry", data={"generation_mode": "seedream"}, files=files)
+
+    assert generated.status_code == 200, generated.text
+    result = generated.json()
+    assert [item["gpu_job_id"] for item in result["garments"]] == ["gen_jewelry_1", "gen_jewelry_2"]
+    assert all(item["engine"] == flux1_client.FLUX1_MODEL_LABEL for item in result["garments"])
+    assert result["diagnostics"]["flux1_credits"] == 6
+    assert len(submissions) == 2
+    for index, payload in enumerate(submissions, 1):
+        assert (payload["model"], payload["resolution"], payload["aspect_ratio"]) == (
+            "seedream-5-0-flash", "2K", "1:1",
+        )
+        assert f"Keep exactly {index} visible pieces" in payload["prompt"]
+        assert "#FFFFFF" in payload["prompt"]
+        assert len(payload["images"]) == 1
+
+
+def test_jewelry_seedream_requires_provider_key_before_analyzing_upload(monkeypatch):
+    from app.core.image_processing import content_validation
+    from app.main import app
+
+    monkeypatch.delenv("FLUX1_API_KEY", raising=False)
+    analyze = Mock()
+    monkeypatch.setattr(content_validation, "validate_image_subject", analyze)
+    response = TestClient(app).post(
+        "/api/generate-jewelry", data={"generation_mode": "seedream"},
+        files={"file": ("ring.png", png(Image.new("RGB", (32, 32))), "image/png")},
+    )
+    assert response.status_code == 503
+    assert "FLUX1_API_KEY" in response.json()["detail"]
+    analyze.assert_not_called()

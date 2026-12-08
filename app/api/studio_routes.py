@@ -16,12 +16,12 @@ from fastapi.responses import FileResponse, Response
 from starlette.concurrency import run_in_threadpool
 
 from app.core.ai_generation.prompt_generator import analyze_jewelry_and_build_prompts, analyze_jewelry_views, is_jewelry_domain
-from app.core.ai_generation.flux1_client import FLUX1_PARALLEL_JOBS
+from app.core.ai_generation.flux1_client import FLUX1_PARALLEL_JOBS, is_flux1_configured
 from app.core.image_processing import content_validation, load_image_bytes
 from app.core.image_processing.jewelry_display import JewelryCutoutError
 from app.core.pipeline import OUTPUT_DIR, process_garment_pipeline
 from app.core.pipeline.pipeline_config import CLOTH_RESOLUTION
-from app.core.pipeline.studio_pipeline import execute_jewelry_studio_pipeline
+from app.core.pipeline.studio_pipeline import JewelrySeedreamError, execute_jewelry_studio_pipeline
 from app.schemas import ProcessGarmentResponse
 
 logger = logging.getLogger(__name__)
@@ -278,6 +278,7 @@ async def jewelry_studio_endpoint(
     file: UploadFile = File(None, description="Single jewelry photo or first photo in the batch"),
     files: list[UploadFile] = File(None, description="Repeat this field for product photos or angles"),
     upload_mode: str = Form("source_angles", description="source_angles, separate_products, catalog_stand, or same_product_views"),
+    generation_mode: str = Form("cutout", description="cutout for local processing or seedream for paid generation"),
     jewelry_type: str = Form("auto", description="Optional jewelry category hint, such as necklace, ring, or earrings"),
     custom_prompt: str | None = Form(None, description="Legacy field. Jewelry uses a fixed white background."),
     include_base64: bool = Form(False, description="Include Base64 data URI in JSON"),
@@ -296,11 +297,18 @@ async def jewelry_studio_endpoint(
         or ("image/" in accept_hdr and "application/json" not in accept_hdr)
     )
     upload_mode = upload_mode.strip().lower()
+    generation_mode = generation_mode.strip().lower()
+    use_seedream = generation_mode == "seedream"
     grouped = upload_mode == "same_product_views"
     job_id = uuid.uuid4().hex[:10]
     cutout_failures = []
+    failed_seedream_jobs = []
 
     try:
+        if generation_mode not in {"cutout", "seedream"}:
+            raise HTTPException(status_code=422, detail="Use 'cutout' or 'seedream' for generation_mode.")
+        if use_seedream and not is_flux1_configured():
+            raise HTTPException(status_code=503, detail="Seedream requires FLUX1_API_KEY on the server.")
         if upload_mode not in {"separate_products", "same_product_views", "source_angles", "catalog_stand"}:
             raise HTTPException(status_code=422, detail="Invalid jewelry upload_mode.")
         if grouped and not 2 <= len(uploads) <= MAX_JEWELRY_ANGLES:
@@ -336,6 +344,7 @@ async def jewelry_studio_endpoint(
                     include_base64=include_base64,
                     t_start=started,
                     jewelry_plan=plan,
+                    use_seedream=use_seedream,
                 )
                 results = [result]
         else:
@@ -389,23 +398,30 @@ async def jewelry_studio_endpoint(
                                 include_base64=include_base64,
                                 force_jewelry=True,
                                 jewelry_plan=plan,
+                                use_seedream=use_seedream,
                                 job_id=f"{job_id}_{output_index:03d}" if output_count > 1 else job_id,
                             )
-                    except JewelryCutoutError as exc:
+                    except (JewelryCutoutError, JewelrySeedreamError) as exc:
                         cutout_failures.append({
                             "source_upload_index": upload_index,
                             "product": plan.get("recognized_label") or plan.get("category") or "Jewelry",
                             "message": str(exc),
                         })
+                        if isinstance(exc, JewelrySeedreamError):
+                            failed_seedream_jobs.append(exc)
                         continue
                     for item in result["garments"]:
                         item["source_upload_index"] = upload_index
                         item["garment_id"] = f"jewelry_{output_index:03d}"
                     results.append(result)
             if not results:
+                if failed_seedream_jobs:
+                    raise failed_seedream_jobs[0]
                 raise JewelryCutoutError(cutout_failures[0]["message"])
     except HTTPException:
         raise
+    except JewelrySeedreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except RuntimeError as exc:
@@ -417,11 +433,20 @@ async def jewelry_studio_endpoint(
             await upload.close()
 
     if len(results) > 1 or cutout_failures:
+        credits = [item.get("diagnostics", {}).get("flux1_credits") for item in results]
+        credits.extend(failure.credits for failure in failed_seedream_jobs)
         result = {
             "job_id": job_id,
             "garments": [item for result in results for item in result["garments"]],
             "execution_time_ms": round((time.perf_counter() - started) * 1000, 2),
-            "diagnostics": {"flux1_credits": 0, "cutout_failures": cutout_failures},
+            "diagnostics": {
+                "generation_mode": generation_mode,
+                "flux1_credits": (
+                    sum(credits) if use_seedream and all(type(value) is int for value in credits)
+                    else None if use_seedream else 0
+                ),
+                "cutout_failures": cutout_failures,
+            },
         }
     else:
         result = results[0]

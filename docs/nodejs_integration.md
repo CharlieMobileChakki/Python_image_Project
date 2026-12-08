@@ -12,7 +12,9 @@ Generates one **2048 × 2048 studio PNG** per visible jewelry product. A necklac
 
 The API uses the original photo to produce a cutout of each visible product on pure white. Product bounds may overlap, such as earrings hanging between the sides of a necklace. For opaque photos, Vision checks that each cutout contains the requested jewelry and that hands, stands and other objects have been removed. If some products pass, the JSON response includes those images, `status: "partial"`, and `diagnostics.cutout_failures` with the affected products and source photo indexes. If every cutout fails, the API returns HTTP 422.
 
-The API uses zero Seedream generation credits. Vision still analyzes uploads. A single already isolated transparent PNG uses its alpha channel directly and skips the cutout verification request.
+The default `generation_mode=cutout` uses zero Seedream generation credits. Vision still analyzes uploads. A single already isolated transparent PNG uses its alpha channel directly and skips the cutout verification request.
+
+Select `generation_mode=seedream` to submit one paid Seedream job per verified product cutout. The generated PNG is checked against its cutout before publication. Each accepted output reports the provider job ID in `gpu_job_id`. Set `FLUX1_API_KEY` on the API server to enable this mode.
 
 For two to five angles of one product, use `upload_mode=same_product_views`. The API checks that the photos belong to the same product and extracts the chosen hero photo. The original views return in an angle gallery at their source resolution.
 
@@ -27,6 +29,7 @@ Send `multipart/form-data`. Supported formats are JPEG, PNG, and WebP. The defau
 | `file` | File | Send at least one photo via `file` or `files` | — | Single photo. If both fields are sent, this photo is processed first. |
 | `files` | File | Send at least one photo via `file` or `files` | — | Repeat the exact field name `files` for each product photo or angle. |
 | `upload_mode` | String | No | `source_angles` | Use `source_angles` for each photo's source view or `same_product_views` for one hero image from 2–5 photographs. |
+| `generation_mode` | String | No | `cutout` | Use `seedream` for hosted generation with Flux1 credits. |
 | `jewelry_type` | String | No | `auto` | Category hint, such as `necklace`, `ring`, `earrings`, or `bangles`. Use `auto` for mixed batches. |
 | `response_format` | String | No | `json` | Use `json` for multiple outputs or an angle gallery. `image_direct` returns a single PNG. |
 | `include_base64` | Boolean | No | `false` | Set to `true` to include a PNG data URI in each JSON result. |

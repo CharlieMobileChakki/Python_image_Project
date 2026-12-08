@@ -786,6 +786,15 @@ def execute_studio_generation(
     }
 
 
+class JewelrySeedreamError(RuntimeError):
+    """A Seedream submission or its output could not be used."""
+
+    def __init__(self, message: str, *, job_id: str | None = None, credits: int | None = None):
+        super().__init__(message)
+        self.job_id = job_id
+        self.credits = credits
+
+
 def execute_jewelry_studio_pipeline(
     image_rgb: Image.Image,
     job_id: str,
@@ -796,8 +805,9 @@ def execute_jewelry_studio_pipeline(
     item_count_override: int | None = None,
     jewelry_plan: dict[str, Any] | None = None,
     angle_images: list[Image.Image] | None = None,
+    use_seedream: bool = False,
 ) -> dict[str, Any]:
-    """Isolate one visible jewelry product on a pure-white square canvas."""
+    """Isolate a visible product and optionally generate a Seedream edit from the cutout."""
     if t_start is None:
         t_start = time.perf_counter()
 
@@ -845,6 +855,40 @@ def execute_jewelry_studio_pipeline(
             generated = render_jewelry_cutout(source, bounds)
             review_jewelry_fidelity(source, generated, jewelry_plan)
 
+    engine = "Original Photo (Jewelry Cutout)"
+    provider_job_id = None
+    credits = 0
+    if use_seedream:
+        count_instruction = f"Keep exactly {expected_count} visible pieces. " if expected_count else ""
+        try:
+            seedream_image, provider = generate_image_via_flux1(
+                reference_image=generated,
+                prompt=(
+                    "Create a catalog image of the exact jewelry in the reference. "
+                    "Place the jewelry on a solid pure white (#FFFFFF) background. Preserve its original visible "
+                    "angle, silhouette, engravings, links, materials, stone layout, and open spaces. "
+                    "Keep every visible part of the original product and its original proportions. "
+                    + count_instruction
+                    + "Include only the referenced jewelry against pure white, with no stands, props, or shadows."
+                ),
+                negative_prompt="display stand, bust, pedestal, mannequin, hands, extra jewelry, altered design, off-white",
+                require_native_size=True,
+            )
+        except RuntimeError as exc:
+            raise JewelrySeedreamError(str(exc)) from exc
+        provider_job_id = provider.get("job_id")
+        credits = provider.get("credits")
+        try:
+            review_jewelry_fidelity(generated, seedream_image, jewelry_plan)
+        except (JewelryCutoutError, RuntimeError) as exc:
+            raise JewelrySeedreamError(
+                f"Seedream job {provider_job_id} returned an image that could not be verified against the original jewelry.",
+                job_id=provider_job_id,
+                credits=credits,
+            ) from exc
+        generated = seedream_image
+        engine = provider.get("model") or FLUX1_MODEL_LABEL
+
     out_filename = f"{job_id}_jewelry_{cat}.png"
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     generated.save(OUTPUT_DIR / out_filename, format="PNG", compress_level=1)
@@ -880,12 +924,13 @@ def execute_jewelry_studio_pipeline(
         "presentation_mode": "white_background",
         "source_angle": jewelry_plan.get("source_angle") or None,
         "detected_item_count": jewelry_plan.get("item_count"),
-        "engine": "Original Photo (Jewelry Cutout)",
+        "engine": engine,
+        "gpu_job_id": provider_job_id,
         "views_analyzed": views_analyzed,
         "angle_gallery": angle_gallery or None,
         "suggested_angles": jewelry_plan.get("suggested_angles"),
         "output_png_base64": b64_data,
-        "validation_metrics": {"jewelry_fidelity_review": "match" if reviewed else "source_pixels"},
+        "validation_metrics": {"jewelry_fidelity_review": "match" if reviewed or use_seedream else "source_pixels"},
         "validation_errors": [],
     }
 
@@ -910,7 +955,8 @@ def execute_jewelry_studio_pipeline(
             "views_analyzed": views_analyzed,
             "prompt_time_ms": prompt_time_ms,
             "composite_time_ms": composite_time_ms,
-            "flux1_credits": 0,
+            "generation_mode": "seedream" if use_seedream else "cutout",
+            "flux1_credits": credits,
         },
     }
 
@@ -925,6 +971,7 @@ def process_garment_pipeline(
     job_id: str | None = None,
     jewelry_plan: dict[str, Any] | None = None,
     requires_extraction: bool = False,
+    use_seedream: bool = False,
 ) -> dict[str, Any]:
     """Execute the Direct 2048x2048 Studio Generation Pipeline (strictly separated Cloth vs Jewelry)."""
     t_start = time.perf_counter()
@@ -962,6 +1009,7 @@ def process_garment_pipeline(
             t_start=t_start,
             item_count_override=item_count_override,
             jewelry_plan=jewelry_plan,
+            use_seedream=use_seedream,
         )
 
     if is_jewelry_domain(target_garment):
