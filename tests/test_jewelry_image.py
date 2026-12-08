@@ -5,6 +5,7 @@ from io import BytesIO
 import json
 from pathlib import Path
 from random import Random
+from threading import Barrier
 from unittest.mock import Mock, patch
 
 import httpx
@@ -725,9 +726,11 @@ def test_transparent_jewelry_uses_original_pixels_without_generation(monkeypatch
         assert output.getpixel((1024, 1024)) == (48, 92, 125)
 
 
-def test_jewelry_seedream_mode_posts_one_job_per_product(monkeypatch, tmp_path):
+@pytest.mark.parametrize("local_mask_available", [True, False])
+def test_jewelry_seedream_mode_posts_one_job_per_product(monkeypatch, tmp_path, local_mask_available):
     from app.core.ai_generation import flux1_client
     from app.core.image_processing import content_validation
+    from app.core.image_processing.jewelry_display import JewelryCutoutError
     from app.main import app
 
     photo = Image.new("RGB", (100, 100), "gray")
@@ -735,14 +738,18 @@ def test_jewelry_seedream_mode_posts_one_job_per_product(monkeypatch, tmp_path):
     image.paste((171, 117, 20), (730, 730, 1300, 1300))
     seedream_png = png(image)
     submissions = []
+    concurrent_submissions = Barrier(2)
     httpx_client = httpx.Client
 
     def provider(request):
         if request.method == "POST":
             assert str(request.url) == "https://flux1.ai/api/v1/generations"
             assert request.headers["Authorization"] == "Bearer test-key"
-            submissions.append(json.loads(request.content))
-            job_id = f"gen_jewelry_{len(submissions)}"
+            payload = json.loads(request.content)
+            index = 1 if "necklace bust" in payload["prompt"] else 2
+            submissions.append((index, payload))
+            concurrent_submissions.wait(timeout=5)
+            job_id = f"gen_jewelry_{index}"
             return httpx.Response(200, json={
                 "id": job_id, "status": "succeeded", "credits": 3,
                 "output": {"images": [{"url": f"https://r2.flux1.ai/{job_id}.png"}]},
@@ -751,6 +758,7 @@ def test_jewelry_seedream_mode_posts_one_job_per_product(monkeypatch, tmp_path):
         return httpx.Response(200, content=seedream_png)
 
     monkeypatch.setenv("FLUX1_API_KEY", "test-key")
+    monkeypatch.setenv("MAX_CONCURRENT_JOBS", "2")
     monkeypatch.setattr(flux1_client.httpx, "Client", lambda **kwargs: httpx_client(
         transport=httpx.MockTransport(provider), **kwargs,
     ))
@@ -762,7 +770,10 @@ def test_jewelry_seedream_mode_posts_one_job_per_product(monkeypatch, tmp_path):
              "box_2d": [100, 300, 350, 700]},
         ]},
     }))
-    monkeypatch.setattr(studio_pipeline, "render_jewelry_cutout", Mock(return_value=image))
+    cutout = Mock(return_value=image) if local_mask_available else Mock(
+        side_effect=JewelryCutoutError("The background could not be removed."),
+    )
+    monkeypatch.setattr(studio_pipeline, "render_jewelry_cutout", cutout)
     review = Mock()
     monkeypatch.setattr(studio_pipeline, "review_jewelry_fidelity", review)
     monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
@@ -770,7 +781,7 @@ def test_jewelry_seedream_mode_posts_one_job_per_product(monkeypatch, tmp_path):
     with TestClient(app) as client:
         files = {"file": ("jewelry.png", png(photo), "image/png")}
         local = client.post("/api/generate-jewelry", files=files)
-        assert local.status_code == 200, local.text
+        assert local.status_code == (200 if local_mask_available else 422), local.text
         assert not submissions
         generated = client.post("/api/generate-jewelry", data={"generation_mode": "seedream"}, files=files)
 
@@ -781,19 +792,30 @@ def test_jewelry_seedream_mode_posts_one_job_per_product(monkeypatch, tmp_path):
     assert all(item["engine"] == flux1_client.FLUX1_MODEL_LABEL for item in result["garments"])
     assert result["diagnostics"]["flux1_credits"] == 6
     assert len(submissions) == 2
-    for index, payload in enumerate(submissions, 1):
+    for index, payload in sorted(submissions):
         assert (payload["model"], payload["resolution"], payload["aspect_ratio"]) == (
             "seedream-5-0-flash", "2K", "1:1",
         )
         assert f"Keep exactly {index} visible pieces" in payload["prompt"]
+        assert "gently straighten" in payload["prompt"]
+        assert "asymmetries" in payload["prompt"]
         assert "#FFFFFF" in payload["prompt"]
         assert len(payload["images"]) == 1
-    assert "necklace bust" in submissions[0]["prompt"]
-    assert "T-bar" in submissions[1]["prompt"]
-    assert [call.kwargs["expected_stand"] for call in review.call_args_list if call.kwargs] == [
-        "an upright matte ivory necklace bust behind the necklace",
-        "a narrow matte ivory T-bar supporting the earrings at their visible top ends",
-    ]
+        reference_png = base64.b64decode(payload["images"][0].split(",", 1)[1])
+        with Image.open(BytesIO(reference_png)) as reference:
+            assert reference.getpixel((0, 0)) == photo.getpixel((0, 0))
+        assert payload["images"][0].startswith("data:image/jpeg")
+    necklace, earrings = (payload for _, payload in sorted(submissions))
+    assert "necklace bust" in necklace["prompt"]
+    assert "T-bar" in earrings["prompt"]
+    assert "Exclude these other products entirely: Earrings" in necklace["prompt"]
+    assert "Exclude these other products entirely: Necklace" in earrings["prompt"]
+    stand_checks = [call.kwargs["expected_stand"] for call in review.call_args_list if call.kwargs]
+    assert any("velvet necklace bust" in stand and "pedestal base" in stand for stand in stand_checks)
+    assert any("T-bar" in stand and "upright post" in stand and "weighted base" in stand for stand in stand_checks)
+    assert "both ends of the crossbar down to the base" in earrings["prompt"]
+    assert "clear space between them" in earrings["prompt"]
+    assert "entire bust from the crown through the pedestal" in necklace["prompt"]
 
 
 @pytest.mark.parametrize(("category", "expected_stand"), [
@@ -816,7 +838,7 @@ def test_seedream_stand_only_output_is_rejected(monkeypatch, tmp_path):
     source.paste((189, 139, 62, 255), (45, 32, 74, 86))
     empty_stand = Image.new("RGB", (2048, 2048), "white")
     provider = Mock(return_value=(empty_stand, {"job_id": "gen_stand", "credits": 3}))
-    vision = Mock(return_value={"status": "mismatch"})
+    vision = Mock(return_value={"status": "mismatch", "stand_fully_visible": True})
     monkeypatch.setattr(studio_pipeline, "generate_image_via_flux1", provider)
     monkeypatch.setattr(prompt_generator, "_jewelry_vision", vision)
     monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
@@ -828,6 +850,44 @@ def test_seedream_stand_only_output_is_rejected(monkeypatch, tmp_path):
     assert "A stand alone" in vision.call_args.args[0]
     provider.assert_called_once()
     assert not list(tmp_path.iterdir())
+
+
+def test_stand_review_rejects_necklace_render_with_companion_earrings(monkeypatch):
+    from app.core.ai_generation import prompt_generator
+    from app.core.image_processing.jewelry_display import JewelryCutoutError
+
+    vision = Mock(return_value={"status": "match", "extra_jewelry": True, "stand_fully_visible": True})
+    monkeypatch.setattr(prompt_generator, "_jewelry_vision", vision)
+    photo = Image.new("RGB", (100, 100))
+    with pytest.raises(JewelryCutoutError):
+        prompt_generator.review_jewelry_fidelity(
+            photo, photo, {"category": "necklace", "recognized_label": "Necklace with attached pendant",
+                           "companion_products": ["matching jhumkas"]},
+            expected_stand="an upright matte ivory necklace bust",
+        )
+    assert "matching jhumkas" in vision.call_args.args[1]
+    assert "extra_jewelry" in vision.call_args.args[0]
+
+
+@pytest.mark.parametrize("stand_fully_visible", [False, True])
+def test_stand_review_requires_complete_earring_holder(monkeypatch, stand_fully_visible):
+    from app.core.ai_generation import prompt_generator
+    from app.core.image_processing.jewelry_display import JewelryCutoutError
+
+    vision = Mock(return_value={"status": "match", "stand_fully_visible": stand_fully_visible})
+    monkeypatch.setattr(prompt_generator, "_jewelry_vision", vision)
+    photo = Image.new("RGB", (100, 100))
+    plan = {"category": "earrings", "item_count": 2}
+    _, stand = prompt_generator.jewelry_stand_for_product(plan)
+
+    if stand_fully_visible:
+        prompt_generator.review_jewelry_fidelity(photo, photo, plan, expected_stand=stand)
+    else:
+        with pytest.raises(JewelryCutoutError, match="incomplete or cropped"):
+            prompt_generator.review_jewelry_fidelity(photo, photo, plan, expected_stand=stand)
+    assert "A clipped bar" in vision.call_args.args[0]
+    assert "upright post" in vision.call_args.args[0]
+    assert "weighted base" in vision.call_args.args[0]
 
 
 def test_jewelry_seedream_requires_provider_key_before_analyzing_upload(monkeypatch):

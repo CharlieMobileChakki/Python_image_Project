@@ -13,6 +13,7 @@ import zipfile
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
+from PIL import Image
 from starlette.concurrency import run_in_threadpool
 
 from app.core.ai_generation.prompt_generator import analyze_jewelry_and_build_prompts, analyze_jewelry_views, is_jewelry_domain
@@ -303,6 +304,7 @@ async def jewelry_studio_endpoint(
     job_id = uuid.uuid4().hex[:10]
     cutout_failures = []
     failed_seedream_jobs = []
+    inventory_time_ms = None
 
     try:
         if generation_mode not in {"cutout", "seedream"}:
@@ -327,6 +329,7 @@ async def jewelry_studio_endpoint(
             raise HTTPException(status_code=400, detail="Use JSON response format for multiple jewelry photos.")
 
         if grouped:
+            inventory_started = time.perf_counter()
             async with get_semaphore():
                 images = [
                     await run_in_threadpool(
@@ -336,6 +339,7 @@ async def jewelry_studio_endpoint(
                     for upload in uploads
                 ]
                 plan = await run_in_threadpool(analyze_jewelry_views, images, jewelry_norm, custom_prompt)
+                inventory_time_ms = round((time.perf_counter() - inventory_started) * 1000, 2)
                 result = await run_in_threadpool(
                     execute_jewelry_studio_pipeline,
                     image_rgb=images[0],
@@ -350,13 +354,21 @@ async def jewelry_studio_endpoint(
         else:
             # Validate all uploads before extracting any product.
             plans = []
+            seedream_sources = []
+            inventory_started = time.perf_counter()
             async with get_semaphore():
                 for upload_index, upload in enumerate(uploads):
                     image_bytes = await _read_image_upload(upload)
-                    image = await run_in_threadpool(load_image_bytes, image_bytes, normalize_color=True)
+                    image = await run_in_threadpool(
+                        load_image_bytes, image_bytes, normalize_color=True, preserve_transparency=use_seedream,
+                    )
+                    recognition_image = image
+                    if image.mode == "RGBA":
+                        recognition_image = Image.new("RGB", image.size, "white")
+                        recognition_image.paste(image, mask=image.getchannel("A"))
                     plan = await run_in_threadpool(
                         analyze_jewelry_and_build_prompts,
-                        image,
+                        recognition_image,
                         jewelry_type=jewelry_norm,
                         custom_prompt=custom_prompt,
                         validate_upload=True,
@@ -378,46 +390,84 @@ async def jewelry_studio_endpoint(
                                 f"expected {item_count_override}. Use Auto or upload a clearer photo."
                             )
                     plans.append(product_plans)
-                    await upload.seek(0)
+                    if use_seedream:
+                        seedream_sources.append(image)
+                    else:
+                        await upload.seek(0)
+            inventory_time_ms = round((time.perf_counter() - inventory_started) * 1000, 2)
 
             output_count = sum(len(product_plans) for product_plans in plans)
             if wants_image and output_count > 1:
                 raise HTTPException(status_code=400, detail="Use JSON response format for multiple jewelry outputs.")
             results = []
-            output_index = 0
-            for upload_index, (upload, product_plans) in enumerate(zip(uploads, plans, strict=True)):
-                image_bytes = await upload.read()
-                for plan in product_plans:
-                    output_index += 1
-                    try:
-                        async with get_semaphore():
-                            result = await run_in_threadpool(
-                                process_garment_pipeline,
-                                image_bytes=image_bytes,
-                                target_garment=jewelry_norm,
+            jobs = [
+                (upload_index, plan)
+                for upload_index, product_plans in enumerate(plans) for plan in product_plans
+            ]
+            legacy_upload_index = -1
+            legacy_image_bytes = b""
+
+            async def run_product(output_index: int, upload_index: int, plan: dict[str, Any]) -> Any:
+                nonlocal legacy_upload_index, legacy_image_bytes
+                product_job_id = f"{job_id}_{output_index:03d}" if output_count > 1 else job_id
+                try:
+                    async with get_semaphore():
+                        if use_seedream:
+                            return await run_in_threadpool(
+                                execute_jewelry_studio_pipeline,
+                                image_rgb=seedream_sources[upload_index],
+                                job_id=product_job_id,
                                 include_base64=include_base64,
-                                force_jewelry=True,
                                 jewelry_plan=plan,
-                                use_seedream=use_seedream,
-                                job_id=f"{job_id}_{output_index:03d}" if output_count > 1 else job_id,
+                                use_seedream=True,
                             )
-                    except (JewelryCutoutError, JewelrySeedreamError) as exc:
-                        cutout_failures.append({
-                            "source_upload_index": upload_index,
-                            "product": plan.get("recognized_label") or plan.get("category") or "Jewelry",
-                            "message": str(exc),
-                        })
-                        if isinstance(exc, JewelrySeedreamError):
-                            failed_seedream_jobs.append(exc)
-                        continue
-                    for item in result["garments"]:
-                        item["source_upload_index"] = upload_index
-                        item["garment_id"] = f"jewelry_{output_index:03d}"
-                    results.append(result)
+                        if legacy_upload_index != upload_index:
+                            legacy_image_bytes = await uploads[upload_index].read()
+                            legacy_upload_index = upload_index
+                        return await run_in_threadpool(
+                            process_garment_pipeline,
+                            image_bytes=legacy_image_bytes,
+                            target_garment=jewelry_norm,
+                            include_base64=include_base64,
+                            force_jewelry=True,
+                            jewelry_plan=plan,
+                            job_id=product_job_id,
+                        )
+                except (JewelryCutoutError, JewelrySeedreamError) as exc:
+                    return exc
+
+            if use_seedream:
+                outcomes = await asyncio.gather(*(
+                    run_product(index, upload_index, plan)
+                    for index, (upload_index, plan) in enumerate(jobs, 1)
+                ), return_exceptions=True)
+            else:
+                outcomes = [
+                    await run_product(index, upload_index, plan)
+                    for index, (upload_index, plan) in enumerate(jobs, 1)
+                ]
+            for output_index, ((upload_index, plan), result) in enumerate(zip(jobs, outcomes, strict=True), 1):
+                if isinstance(result, Exception):
+                    cutout_failures.append({
+                        "source_upload_index": upload_index,
+                        "product": plan.get("recognized_label") or plan.get("category") or "Jewelry",
+                        "message": str(result),
+                    })
+                    if isinstance(result, JewelrySeedreamError):
+                        failed_seedream_jobs.append(result)
+                    continue
+                if isinstance(result, BaseException):
+                    raise result
+                for item in result["garments"]:
+                    item["source_upload_index"] = upload_index
+                    item["garment_id"] = f"jewelry_{output_index:03d}"
+                results.append(result)
             if not results:
                 if failed_seedream_jobs:
                     raise failed_seedream_jobs[0]
-                raise JewelryCutoutError(cutout_failures[0]["message"])
+                if outcomes and isinstance(outcomes[0], Exception):
+                    raise outcomes[0]
+                raise JewelryCutoutError("No jewelry products could be generated.")
     except HTTPException:
         raise
     except JewelrySeedreamError as exc:
@@ -446,10 +496,12 @@ async def jewelry_studio_endpoint(
                     else None if use_seedream else 0
                 ),
                 "cutout_failures": cutout_failures,
+                "products": [item.get("diagnostics", {}) for item in results],
             },
         }
     else:
         result = results[0]
+    result.setdefault("diagnostics", {})["inventory_time_ms"] = inventory_time_ms
 
     if wants_image and result.get("garments"):
         top_item = result["garments"][0]

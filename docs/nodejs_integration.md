@@ -14,7 +14,11 @@ The API uses the original photo to produce a cutout of each visible product on p
 
 The default `generation_mode=cutout` uses zero Seedream generation credits. Vision still analyzes uploads. A single already isolated transparent PNG uses its alpha channel directly and skips the cutout verification request.
 
-The browser studio accepts one photo and submits `generation_mode=seedream`. This submits one paid Seedream job per verified product. The API assigns a display by detected category, such as a necklace bust, earring T-bar, low ring block, or bangle cradle. It checks the original visible jewelry and assigned stand before publishing the PNG. Accepted outputs report the assigned `stand_type` and provider job ID in `gpu_job_id`. Set `FLUX1_API_KEY` on the API server to enable this mode.
+The browser studio accepts one photo and submits `generation_mode=seedream`. This submits one paid Seedream job per detected product. For a photo containing multiple products, each job uses the original photo and instructions specifying its own product and which companions to exclude. The API assigns a display by detected category, such as a necklace bust, earring T-bar, low ring block, or bangle cradle. It checks the original visible jewelry, absence of companion ornaments, and assigned stand before publishing the PNG. Accepted outputs report the assigned `stand_type` and provider job ID in `gpu_job_id`. Set `FLUX1_API_KEY` on the API server to enable this mode.
+
+The full stand fits inside the image. Earring renders show both ends of the velvet T-bar, the upright post and the base, with the earring drops hanging clear. Necklace renders show the bust from its crown through the pedestal.
+
+Seedream jobs run concurrently within the server's `MAX_CONCURRENT_JOBS` limit. Output order still follows the inventory. Diagnostics report inventory time, reference size, provider submission and wait times, download time, and final review time. Jobs using an original photo send a high-quality JPEG reference while retaining the requested 2048 × 2048 output.
 
 For two to five angles of one product, use `upload_mode=same_product_views`. The API checks that the photos belong to the same product and extracts the chosen hero photo. The original views return in an angle gallery at their source resolution.
 

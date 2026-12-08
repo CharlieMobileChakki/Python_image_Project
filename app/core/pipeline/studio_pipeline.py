@@ -795,6 +795,34 @@ class JewelrySeedreamError(RuntimeError):
         self.credits = credits
 
 
+def _prepare_jewelry_cutout(
+    source: Image.Image, bounds: tuple[int, int, int, int] | None, plan: dict[str, Any],
+) -> tuple[Image.Image, bool]:
+    supplied_cutout = has_jewelry_cutout(source)
+    isolate_product = bool(plan.get("isolate_product"))
+    if isolate_product and bounds is None:
+        raise JewelryCutoutError("Could not locate this jewelry product. Upload a separate close-up.")
+    reference = source.crop(bounds) if supplied_cutout and isolate_product else source
+    refined = None if supplied_cutout else find_high_contrast_jewelry(source, bounds, plan)
+    cutout = (
+        render_jewelry_cutout(refined) if refined is not None
+        else render_jewelry_cutout(reference, None if supplied_cutout else bounds)
+    )
+    reviewed = not supplied_cutout or isolate_product
+    if reviewed:
+        comparison_source = source
+        if refined is not None and plan["category"] == "earrings":
+            comparison_source = jewelry_reference_crop(source, refined)
+        try:
+            review_jewelry_fidelity(comparison_source, cutout, plan)
+        except JewelryCutoutError:
+            if refined is None or bounds is None:
+                raise
+            cutout = render_jewelry_cutout(source, bounds)
+            review_jewelry_fidelity(source, cutout, plan)
+    return cutout, reviewed
+
+
 def execute_jewelry_studio_pipeline(
     image_rgb: Image.Image,
     job_id: str,
@@ -831,67 +859,98 @@ def execute_jewelry_studio_pipeline(
     source = angle_images[hero_index] if angle_images else image_rgb
     box = jewelry_plan["angle_boxes"][hero_index] if angle_images else jewelry_plan.get("box_2d")
     bounds = reference_box_pixels(source, box, min_size=1)
-    supplied_cutout = has_jewelry_cutout(source)
-    isolate_product = bool(jewelry_plan.get("isolate_product"))
-    if isolate_product and bounds is None:
-        raise JewelryCutoutError("Could not locate this jewelry product. Upload a separate close-up.")
-    reference = source.crop(bounds) if supplied_cutout and isolate_product else source
-    refined = None if supplied_cutout else find_high_contrast_jewelry(source, bounds, jewelry_plan)
-    generated = (
-        render_jewelry_cutout(refined) if refined is not None
-        else render_jewelry_cutout(reference, None if supplied_cutout else bounds)
-    )
+    companions = jewelry_plan.get("companion_products", [])
+    if use_seedream and companions and bounds:
+        # The verified inventory identifies the target. Keeping the full reference avoids
+        # clipping adjacent products during masking and a second Vision call before submission.
+        generated, reviewed = source, False
+        reference_mode = "original_photo"
+    else:
+        generated, reviewed = _prepare_jewelry_cutout(source, bounds, jewelry_plan)
+        reference_mode = "cutout"
     composite_time_ms = round((time.perf_counter() - t_composite_start) * 1000, 2)
-    reviewed = not supplied_cutout or isolate_product
-    if reviewed:
-        comparison_source = source
-        if refined is not None and cat == "earrings":
-            comparison_source = jewelry_reference_crop(source, refined)
-        try:
-            review_jewelry_fidelity(comparison_source, generated, jewelry_plan)
-        except JewelryCutoutError:
-            if refined is None or bounds is None:
-                raise
-            generated = render_jewelry_cutout(source, bounds)
-            review_jewelry_fidelity(source, generated, jewelry_plan)
 
     engine = "Original Photo (Jewelry Cutout)"
     provider_job_id = None
     credits = 0
     stand_type = None
+    provider_timings = {}
+    provider_request_bytes = None
+    review_time_ms = None
     if use_seedream:
         stand_type, stand_description = jewelry_stand_for_product(jewelry_plan)
         count_instruction = f"Keep exactly {expected_count} visible pieces. " if expected_count else ""
+        staging = ""
+        if stand_type == "earring_t_bar":
+            staging = (
+                "Mount the visible earrings by their original top fittings. For a matching pair, hang one on each "
+                "side of the center post at the same height, facing the camera with clear space between them. "
+                "Let the domes and drops hang freely above the base. Keep the support behind the jewelry and "
+                "clearly visible beneath it. Show the complete T-bar from both ends of the crossbar down to the base. "
+            )
+        elif stand_type == "necklace_bust":
+            staging = (
+                "Seat the necklace naturally around both shoulders. Let any attached pendant hang forward and clear "
+                "of the base. Show the entire bust from the crown through the pedestal, with bare velvet visible "
+                "around the jewelry. "
+            )
+        target = f"Create one catalog image of only this requested jewelry product: {label}. "
+        if position := jewelry_plan.get("source_position"):
+            target += f"Its position in the original photo is {position}. "
+        companion_exclusions = f" Exclude these other products entirely: {', '.join(companions)}." if companions else ""
+        if reference_mode == "cutout":
+            target += "Use the supplied cutout as the design reference. "
+        else:
+            target += "Select only the specified product from the full reference photo. "
         try:
             seedream_image, provider = generate_image_via_flux1(
                 reference_image=generated,
                 prompt=(
-                    "Create a catalog image of the exact jewelry in the reference. "
-                    "Place the jewelry on a solid pure white (#FFFFFF) background. Preserve its original visible "
-                    "angle, silhouette, engravings, links, materials, stone layout, and open spaces. "
-                    "Keep every visible part of the original product and its original proportions. "
+                    target
+                    + companion_exclusions
+                    + f" Support the referenced jewelry on {stand_description}. "
+                    + staging
+                    + "Photograph the product and its complete stand straight on in a centered square composition, "
+                    "with clean margins on all sides and white space below the base. Pull back enough to keep the "
+                    "whole stand in frame while making the jewelry details easy to see. "
+                    "Place the jewelry on a solid pure white (#FFFFFF) background. Level the stand and gently "
+                    "straighten the jewelry as a whole for an upright, centered catalog composition. Keep the visible "
+                    "side and use only a small angle correction to make it read more front-on. Preserve the original "
+                    "silhouette, engravings, links, materials, stone layout, open spaces, proportions, and asymmetries. "
                     + count_instruction
-                    + f"Support the referenced jewelry on {stand_description}. Make the stand visible and "
-                    "secondary to the jewelry. Keep the stand away from the stones, engravings, drops, and openings. "
-                    "Keep cropped or hidden areas out of view. Use neutral lighting and a pure white background."
+                    + "Keep the stand secondary to the jewelry and clear of the stones, engravings, drops, and openings. "
+                    "Keep cropped or hidden areas of the jewelry out of view. Use soft studio lighting, crisp detail, "
+                    "and a subtle contact shadow immediately below the base."
                 ),
-                negative_prompt="empty stand, missing jewelry, extra jewelry, unrelated props, hands, altered design, off-white",
+                negative_prompt=(
+                    "empty stand, missing jewelry, extra jewelry, cropped stand, floating horizontal bar, "
+                    "missing upright post or base, unrelated props, hands, altered design, off-white background"
+                    + companion_exclusions
+                ),
                 require_native_size=True,
+                compact_reference=reference_mode == "original_photo",
             )
         except RuntimeError as exc:
             raise JewelrySeedreamError(str(exc)) from exc
         provider_job_id = provider.get("job_id")
         credits = provider.get("credits")
+        provider_timings = provider.get("timings_ms", {})
+        provider_request_bytes = provider.get("request_bytes")
+        review_started = time.perf_counter()
         try:
-            review_jewelry_fidelity(generated, seedream_image, jewelry_plan, expected_stand=stand_description)
+            review_jewelry_fidelity(
+                source if companions else generated, seedream_image, jewelry_plan, expected_stand=stand_description,
+            )
         except (JewelryCutoutError, RuntimeError) as exc:
+            detail = str(exc) if isinstance(exc, JewelryCutoutError) else "Jewelry and stand review was unavailable."
             raise JewelrySeedreamError(
-                f"Seedream job {provider_job_id} could not be verified for the original jewelry and its assigned stand.",
+                f"Seedream job {provider_job_id} could not be verified for the original jewelry and its assigned stand. {detail}",
                 job_id=provider_job_id,
                 credits=credits,
             ) from exc
         generated = seedream_image
         engine = provider.get("model") or FLUX1_MODEL_LABEL
+        review_time_ms = round((time.perf_counter() - review_started) * 1000, 2)
 
     out_filename = f"{job_id}_jewelry_{cat}.png"
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -960,7 +1019,11 @@ def execute_jewelry_studio_pipeline(
             "views_analyzed": views_analyzed,
             "prompt_time_ms": prompt_time_ms,
             "composite_time_ms": composite_time_ms,
+            "seedream_timings_ms": provider_timings,
+            "seedream_request_bytes": provider_request_bytes,
+            "final_review_time_ms": review_time_ms,
             "generation_mode": "seedream" if use_seedream else "cutout",
+            "reference_mode": reference_mode,
             "flux1_credits": credits,
         },
     }

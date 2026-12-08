@@ -2880,7 +2880,7 @@ def _jewelry_kind(category: str) -> str | None:
         return "toe_ring"
     if _RIGID_WRIST_PIECE.search(normalized):
         return "bangle"
-    if re.search(r"\b(?:earrings?|jhumkas?)$", normalized):
+    if re.search(r"\b(?:earrings?|jhumkas?)(?: pair)?$", normalized):
         return "earrings"
     return None
 
@@ -2914,8 +2914,16 @@ def _jewelry_kinds(jewelry_data: dict[str, Any]) -> list[str]:
 
 
 _JEWELRY_STANDS = {
-    "necklace": ("necklace_bust", "an upright matte ivory necklace bust behind the necklace"),
-    "earrings": ("earring_t_bar", "a narrow matte ivory T-bar supporting the earrings at their visible top ends"),
+    "necklace": (
+        "necklace_bust",
+        "a freestanding matte ivory velvet necklace bust with a shaped neck, two level shoulders, a rounded "
+        "chest and a visible low pedestal base",
+    ),
+    "earrings": (
+        "earring_t_bar",
+        "a freestanding matte ivory velvet earring T-bar with both ends of the level crossbar visible, a single "
+        "centered upright post, and a fully visible weighted base with subtle brushed gold trim",
+    ),
     "ring": ("ring_display_block", "a low matte ivory ring display block touching only the lower edge"),
     "bangle": ("bangle_rim_cradle", "a low matte ivory cradle with slim supports at the bottom outer rim"),
     "bracelet": ("bracelet_bar", "a low narrow matte ivory bracelet bar behind the bracelet"),
@@ -3045,9 +3053,24 @@ def review_jewelry_fidelity(
     """Check the original visible design and the requested presentation."""
     label = plan.get("recognized_label") or plan["category"]
     count = plan.get("hero_item_count") if "hero_reference_index" in plan else plan.get("item_count")
+    companions = plan.get("companion_products", []) if expected_stand else []
+    product_scope = (
+        "The output must contain exactly the requested product. Look across the entire image for companion "
+        "ornaments, including near the stand, hanging next to the product, or in the background. Treat an "
+        "attached pendant as part of its necklace. Two matching earrings comprise the requested pair. "
+        "Return the boolean extra_jewelry in addition to status. Set it true for any companion ornament "
+        "or additional piece shown in Image 2; any such presence is a mismatch. "
+        if companions else ""
+    )
     presentation = (
-        f"Require {expected_stand} on a pure white backdrop. The stand must visibly support the product "
+        f"Require {expected_stand} on a pure white backdrop. Allow a subtle contact shadow under the base. "
+        "The stand must visibly support the product "
         "without obscuring any visible details. A stand alone, a wrong stand type, or a missing piece fails the check. "
+        "Return the boolean stand_fully_visible in addition to status. Set stand_fully_visible true only when "
+        "the whole stand, including all stated parts and its base, is visibly inside the frame. A clipped bar, "
+        "floating rail, hidden upright post, or missing base fails the check. "
+        "Allow minor leveling, centering, and straightening of the same visible face. The original design, "
+        "proportions, asymmetries and visible details must remain intact, with no invented hidden surfaces. "
         if expected_stand else
         "Require the jewelry alone on pure white. Reject if a display stand, holder, hand, or cloth remains. "
     )
@@ -3058,11 +3081,12 @@ def review_jewelry_fidelity(
             "including the posts and drops of each requested earring. Other jewelry in the original must be "
             "absent. Check the number of visible pieces, their outline, engravings, stones, and openings. "
             "A white area where the original backing showed through an open gap is correct. "
-            + presentation + "Return JSON with status "
+            + presentation + product_scope + "Return JSON with status "
             "equal to match, mismatch, or uncertain. Only return match when the product is clearly present "
             "and complete for its original visible view.",
             f"Target: {label}. Visible pieces: {count or 'as visible in the source'}. "
-            f"Source position: {plan.get('source_position') or 'primary subject'}.",
+            f"Source position: {plan.get('source_position') or 'primary subject'}."
+            + (f" Other products in the original: {', '.join(companions)}." if companions else ""),
             source, output,
         )
         status = result.get("status")
@@ -3070,7 +3094,11 @@ def review_jewelry_fidelity(
             raise ValueError("Invalid jewelry review status.")
     except (httpx.HTTPError, RuntimeError, ValueError, KeyError, IndexError, TypeError) as exc:
         raise RuntimeError("Jewelry cutout verification is unavailable. Please retry.") from exc
-    if status != "match":
+    if expected_stand and result.get("stand_fully_visible") is not True:
+        logger.info("Jewelry stand review rejected category=%s stand_fully_visible=%s",
+                    plan["category"], result.get("stand_fully_visible"))
+        raise JewelryCutoutError("The assigned stand was incomplete or cropped.")
+    if status != "match" or (companions and result.get("extra_jewelry") is not False):
         logger.info("Jewelry cutout review rejected category=%s status=%s", plan["category"], status)
         raise JewelryCutoutError(
             "Could not isolate all visible jewelry on white. Upload a clearer close-up or a transparent PNG."
@@ -3300,6 +3328,12 @@ def analyze_jewelry_and_build_prompts(
                     **product,
                     "isolate_product": len(products) > 1,
                     "paired_necklace_and_earrings": paired_necklace_and_earrings,
+                    "companion_products": [
+                        str(other.get("recognized_label") or other["category"])[:120]
+                        + (f" at {str(other['source_position'])[:120]}" if other.get("source_position") else "")
+                        for other in products if other is not product and isinstance(other, dict)
+                        and (other.get("recognized_label") or other.get("category"))
+                    ],
                     "preserve_source_angle": preserve_source_angle,
                     "source_angle": str(product.get("source_angle") or "").strip()[:240],
                     "prompt_source": "openai_vision",

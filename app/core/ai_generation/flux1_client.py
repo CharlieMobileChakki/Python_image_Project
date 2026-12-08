@@ -38,6 +38,7 @@ def generate_image_via_flux1(
     height: int = 2048,
     negative_prompt: str | None = None,
     require_native_size: bool = False,
+    compact_reference: bool = False,
 ) -> tuple[Image.Image, dict]:
     """Submit one edit with the closest supported aspect ratio and requested output canvas."""
     key = os.getenv("FLUX1_API_KEY", "").strip()
@@ -74,7 +75,9 @@ def generate_image_via_flux1(
         "aspect_ratio": min(_ASPECT_RATIOS, key=aspect_distance),
         "resolution": resolution,
     }
-    request_body = _encode_generation_body(body, references)
+    encode_started = time.perf_counter()
+    request_body = _encode_generation_body(body, references, compact_reference=compact_reference)
+    encoded_at = time.perf_counter()
     auth = {"Authorization": f"Bearer {key}"}
     submit_headers = {**auth, "Content-Type": "application/json", "Idempotency-Key": uuid4().hex}
     deadline = time.monotonic() + 75
@@ -99,6 +102,7 @@ def generate_image_via_flux1(
             job_id = job.get("id")
             if not isinstance(job_id, str) or not re.fullmatch(r"gen_[A-Za-z0-9_-]+", job_id):
                 raise RuntimeError("Flux1.ai returned an invalid generation ID.")
+            submitted_at = time.perf_counter()
 
             while job.get("status") not in _TERMINAL and time.monotonic() < deadline:
                 time.sleep(2.5)
@@ -117,6 +121,7 @@ def generate_image_via_flux1(
             if status != "succeeded":
                 error = (job.get("error") or {}).get("code", "provider_error")
                 raise RuntimeError(f"Flux1.ai image generation {status} ({error}, {job_id}).")
+            ready_at = time.perf_counter()
 
             results = (job.get("output") or {}).get("images") or []
             if not results or not isinstance(results[0].get("url"), str):
@@ -164,16 +169,31 @@ def generate_image_via_flux1(
         "job_id": job_id,
         "conditioning_applied": True,
         "credits": job.get("credits"),
+        "request_bytes": len(request_body),
+        "timings_ms": {
+            "encode": round((encoded_at - encode_started) * 1000, 2),
+            "submit": round((submitted_at - encoded_at) * 1000, 2),
+            "provider_wait": round((ready_at - submitted_at) * 1000, 2),
+            "download": round((time.perf_counter() - ready_at) * 1000, 2),
+        },
     }
 
 
-def _encode_generation_body(body: dict, references: list[Image.Image]) -> bytes:
-    """Preserve reference order and try high-quality JPEG before reducing dimensions."""
-    for edge, quality in ((1536, None), (1536, 95), (1536, 90), (1280, 90), (1024, 88), (768, 85)):
+def _encode_generation_body(
+    body: dict, references: list[Image.Image], *, compact_reference: bool = False,
+) -> bytes:
+    """Keep reference order and dimensions when practical; prefer lossless for prepared products."""
+    jpeg_attempts = ((1536, 95), (1536, 90), (1280, 90), (1024, 88), (768, 85))
+    attempts = jpeg_attempts if compact_reference else ((1536, None), *jpeg_attempts)
+    for edge, quality in attempts:
         images = []
         encoded_bytes = 0
         for photo in references:
-            reference = photo.convert("RGB")
+            if photo.mode == "RGBA":
+                reference = Image.new("RGB", photo.size, "white")
+                reference.paste(photo, mask=photo.getchannel("A"))
+            else:
+                reference = photo.convert("RGB")
             reference.thumbnail((edge, edge), Image.Resampling.LANCZOS)
             with io.BytesIO() as buffer:
                 if quality is None:
