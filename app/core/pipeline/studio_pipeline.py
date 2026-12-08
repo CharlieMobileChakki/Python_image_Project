@@ -866,25 +866,33 @@ def execute_jewelry_studio_pipeline(
     box = jewelry_plan["angle_boxes"][hero_index] if angle_images else jewelry_plan.get("box_2d")
     bounds = reference_box_pixels(source, box, min_size=1)
     companions = jewelry_plan.get("companion_products", [])
+    stand_type, stand_description = jewelry_stand_for_product(jewelry_plan) if use_seedream else (None, None)
     if use_seedream and companions and bounds:
         # The verified inventory identifies the target. Keeping the full reference avoids
         # clipping adjacent products during masking and a second Vision call before submission.
         generated, reviewed = source, False
         reference_mode = "original_photo"
     else:
-        generated, reviewed = _prepare_jewelry_cutout(source, bounds, jewelry_plan)
-        reference_mode = "cutout"
+        try:
+            generated, reviewed = _prepare_jewelry_cutout(source, bounds, jewelry_plan)
+            reference_mode = "cutout"
+        except JewelryCutoutError:
+            if stand_type != "necklace_bust":
+                raise
+            # A handheld necklace can overlap skin too closely for local segmentation.
+            # Seedream gets the original evidence and the finished render still receives review.
+            logger.info("Using original necklace reference after local isolation failed | job=%s", job_id)
+            generated, reviewed = source, False
+            reference_mode = "original_photo"
     composite_time_ms = round((time.perf_counter() - t_composite_start) * 1000, 2)
 
     engine = "Original Photo (Jewelry Cutout)"
     provider_job_id = None
     credits = 0
-    stand_type = None
     provider_timings = {}
     provider_request_bytes = None
     review_time_ms = None
     if use_seedream:
-        stand_type, stand_description = jewelry_stand_for_product(jewelry_plan)
         preserve_pose = stand_type in SOURCE_POSE_JEWELRY_STANDS
         count_instruction = f"Keep exactly {expected_count} visible pieces. " if expected_count else ""
         viewpoint = (
@@ -919,6 +927,11 @@ def execute_jewelry_studio_pipeline(
             target += "Use the supplied cutout as the design reference. "
         else:
             target += "Select only the specified product from the full reference photo. "
+            if stand_type == "necklace_bust":
+                target += (
+                    "Remove the hand, fingers, and source props. Keep the visible chain, pendant and fringe as one "
+                    "necklace. Retain the original stone colors, placement, and visible patterns. "
+                )
         try:
             seedream_image, provider = generate_image_via_flux1(
                 reference_image=generated,

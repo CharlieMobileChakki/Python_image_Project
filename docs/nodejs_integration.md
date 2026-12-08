@@ -20,6 +20,8 @@ The full stand fits inside the image. Earring renders show both ends of the velv
 
 Rigid circular pieces such as rings and bangles keep the source viewpoint and tilt. The display supports a plain lower or rear edge, leaving original engravings, visible inner decoration, and the band opening clear. Verification compares these views with the original upload.
 
+If a standalone necklace cannot be isolated locally, Seedream mode uses the original photo as its reference. The render must still pass jewelry and stand verification. Local cutout mode requires a valid cutout.
+
 Seedream jobs run concurrently within the server's `MAX_CONCURRENT_JOBS` limit. Output order still follows the inventory. Diagnostics report inventory time, reference size, provider submission and wait times, download time, and final review time. Jobs using an original photo send a high-quality JPEG reference while retaining the requested 2048 × 2048 output.
 
 For two to five angles of one product, use `upload_mode=same_product_views`. The API checks that the photos belong to the same product and extracts the chosen hero photo. The original views return in an angle gallery at their source resolution.

@@ -3126,6 +3126,8 @@ def review_jewelry_fidelity(
         raise JewelryCutoutError("The assigned stand was incomplete or cropped.")
     if status != "match" or (companions and result.get("extra_jewelry") is not False):
         logger.info("Jewelry cutout review rejected category=%s status=%s", plan["category"], status)
+        if expected_stand:
+            raise JewelryCutoutError("The generated image did not pass review for the original visible jewelry design.")
         raise JewelryCutoutError(
             "Could not isolate all visible jewelry on white. Upload a clearer close-up or a transparent PNG."
         )

@@ -832,6 +832,42 @@ def test_seedream_assigns_a_stand_from_the_detected_category(category, expected_
     assert jewelry_stand_for_product({"category": category})[0] == expected_stand
 
 
+def test_seedream_uses_original_handheld_necklace_when_cutout_review_fails(monkeypatch, tmp_path):
+    from app.core.image_processing.jewelry_display import JewelryCutoutError
+
+    photo = Image.new("RGB", (320, 480), (185, 132, 110))
+    finished = Image.new("RGB", (2048, 2048), "white")
+    plan = {
+        "category": "necklace", "recognized_label": "Gold necklace", "item_count": 1,
+        "box_2d": [95, 60, 900, 950], "source_position": "held in a hand",
+    }
+    monkeypatch.setattr(studio_pipeline, "_prepare_jewelry_cutout", Mock(
+        side_effect=JewelryCutoutError("Could not isolate all visible jewelry on white."),
+    ))
+    generation = Mock(return_value=(finished, {"job_id": "gen_held_necklace", "credits": 3}))
+    review = Mock()
+    monkeypatch.setattr(studio_pipeline, "generate_image_via_flux1", generation)
+    monkeypatch.setattr(studio_pipeline, "review_jewelry_fidelity", review)
+    monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
+
+    with pytest.raises(JewelryCutoutError):
+        studio_pipeline.execute_jewelry_studio_pipeline(photo, "cutout-only", jewelry_plan=plan)
+    generation.assert_not_called()
+
+    result = studio_pipeline.execute_jewelry_studio_pipeline(
+        photo, "necklace-fallback", jewelry_plan=plan, use_seedream=True,
+    )
+    generation.assert_called_once()
+    assert generation.call_args.kwargs["reference_image"] is photo
+    assert "Remove the hand, fingers" in generation.call_args.kwargs["prompt"]
+    assert "visible chain, pendant and fringe as one necklace" in generation.call_args.kwargs["prompt"]
+    assert result["diagnostics"]["reference_mode"] == "original_photo"
+    assert result["garments"][0]["stand_type"] == "necklace_bust"
+    assert result["garments"][0]["gpu_job_id"] == "gen_held_necklace"
+    assert review.call_args.args[:2] == (photo, finished)
+    assert "necklace bust" in review.call_args.kwargs["expected_stand"]
+
+
 def test_seedream_stand_only_output_is_rejected(monkeypatch, tmp_path):
     from app.core.ai_generation import prompt_generator
 
