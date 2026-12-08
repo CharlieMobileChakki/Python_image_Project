@@ -18,7 +18,7 @@ from app.core.ai_generation import (
     analyze_jewelry_and_build_prompts,
     is_jewelry_domain,
 )
-from app.core.ai_generation.flux1_client import FLUX1_MODEL_LABEL, FLUX1_PARALLEL_JOBS, generate_image_via_flux1, generate_jewelry_via_flux1
+from app.core.ai_generation.flux1_client import FLUX1_MODEL_LABEL, FLUX1_PARALLEL_JOBS, generate_image_via_flux1
 from app.core.ai_generation.prompt_generator import APPAREL_ONLY_CATEGORIES, review_jewelry_fidelity
 from app.core.image_processing import (
     calibrate_product_colors,
@@ -28,7 +28,7 @@ from app.core.image_processing import (
 )
 from app.core.pipeline.pipeline_config import CLOTH_CANVAS_SIZE, CLOTH_RESOLUTION, OUTPUT_DIR
 from app.core.image_processing.image_utils import reference_box_pixels
-from app.core.image_processing.jewelry_display import render_jewelry_cutout
+from app.core.image_processing.jewelry_display import has_jewelry_cutout, render_jewelry_cutout
 from app.core.image_processing.smart_router import (
     ProcessingRoute,
     classify_image_processing_route,
@@ -780,28 +780,6 @@ def execute_studio_generation(
     }
 
 
-def _crop_jewelry_reference(
-    image: Image.Image,
-    box: Any,
-    *,
-    min_size: int = 16,
-    tight: bool = False,
-) -> Image.Image:
-    bounds = reference_box_pixels(image, box, min_size=min_size)
-    if not bounds:
-        return image
-    left, top, right, bottom = bounds
-    # Rectangular bounds can overlap even when the actual pieces do not.
-    # Keep the full target bounds so overlap cannot cut off a cord, drop, or band.
-    pad_frac = 0.06 if tight else 0.16
-    pad_x = round((right - left) * pad_frac)
-    pad_y = round((bottom - top) * pad_frac)
-    return image.crop((
-        max(0, left - pad_x), max(0, top - pad_y),
-        min(image.width, right + pad_x), min(image.height, bottom + pad_y),
-    ))
-
-
 def execute_jewelry_studio_pipeline(
     image_rgb: Image.Image,
     job_id: str,
@@ -813,7 +791,7 @@ def execute_jewelry_studio_pipeline(
     jewelry_plan: dict[str, Any] | None = None,
     angle_images: list[Image.Image] | None = None,
 ) -> dict[str, Any]:
-    """Generate one high-resolution Seedream studio image of a jewelry product."""
+    """Isolate one visible jewelry product on a pure-white square canvas."""
     if t_start is None:
         t_start = time.perf_counter()
 
@@ -828,81 +806,25 @@ def execute_jewelry_studio_pipeline(
 
     cat = jewelry_plan["category"]
     label = jewelry_plan.get("recognized_label") or "Fine Jewelry"
-    stand = jewelry_plan.get("stand_type") or "matte_ivory_display"
-    prompt = jewelry_plan["prompt"]
     expected_count = jewelry_plan.get("item_count")
     if item_count_override and cat != "jewelry_set":
         expected_count = item_count_override
 
-    t_gpu_start = time.perf_counter()
-    canvas_size = (2048, 2048)
+    t_composite_start = time.perf_counter()
     hero_index = jewelry_plan.get("hero_reference_index", 0)
     source = angle_images[hero_index] if angle_images else image_rgb
-    reference = source
-    preserve_source_angle = bool(jewelry_plan.get("preserve_source_angle"))
-    review_design = bool(jewelry_plan.get("review_source_design"))
-    isolate_product = jewelry_plan.get("isolate_product")
-    negative_prompt = None
-    if angle_images:
-        reference = _crop_jewelry_reference(
-            source, jewelry_plan["angle_boxes"][hero_index], min_size=1,
-        )
-    elif (preserve_source_angle or review_design or isolate_product) and (source.mode != "RGBA" or isolate_product):
-        reference = _crop_jewelry_reference(
-            image_rgb,
-            jewelry_plan.get("box_2d"),
-            min_size=1,
-            tight=bool(isolate_product),
-        )
-    if preserve_source_angle or review_design:
-        negative_prompt = (
-            "hand, palm, fingers, thumb, fingernails, skin, person, duplicate jewelry, collage, "
-            "opposite side view, mirrored product, invented stone rows, completed hidden band, invented engraving, new cutouts, "
-            "floating jewelry, oversized stand, stand covering details"
-        )
-        if stand in {"low_ivory_ring_box", "ring_support"}:
-            negative_prompt += ", tall pedestal, stand clip, stand blocking ring opening"
-        elif stand == "upright_neck_bust":
-            negative_prompt += ", tilted plaque, flat tabletop, shortened necklace, oversized pendant"
-    elif stand == "upright_neck_bust":
-        negative_prompt = (
-            "diagonal flat lay, overhead view, tilted display plaque, off-center necklace, exposed clasp at front, "
-            "floating jewelry, jewelry lying beside the display, added pieces"
-        )
-    if stand == "earring_holder":
-        stand_exclusions = (
-            "flat-lay earrings, earrings resting on a tabletop, display card, backing plaque, loose foam block, "
-            "invisible or cropped post, cropped base, leaning bar, earrings touching the base, bare wire hooks"
-        )
-        negative_prompt = f"{negative_prompt}, {stand_exclusions}" if negative_prompt else stand_exclusions
-    generated = render_jewelry_cutout(reference, stand)
-    source_pixels = generated is not None
-    if not source_pixels:
-        generation_reference = reference
-        if isolate_product and reference is not source:
-            generation_reference = [source, reference]
-            prompt = (
-                "Reference image 1 is the full source photograph and defines the complete visible design. "
-                "Reference image 2 is an approximate crop from the same photograph. "
-                "Use the target label and location to select the product in reference image 1. "
-                "Keep every visible part of that product even if it extends outside reference image 2.\n"
-                + prompt
-            )
-        generated, gpu_meta = generate_jewelry_via_flux1(
-            reference_image=generation_reference,
-            prompt=prompt,
-            negative_prompt=negative_prompt,
-        )
-    else:
-        gpu_meta = {"model": "Original Photo (Jewelry Cutout)"}
-    gpu_time_ms = round((time.perf_counter() - t_gpu_start) * 1000, 2)
-    if generated.size != canvas_size:
-        raise RuntimeError("Flux1.ai did not return a native 2048x2048 jewelry image.")
-    # A single complete cutout already has the exact source view and visible design.
-    # Cropped cutouts and generative renders still need comparison with the full source.
-    reviewed = review_design and (not source_pixels or reference is not source)
+    box = jewelry_plan["angle_boxes"][hero_index] if angle_images else jewelry_plan.get("box_2d")
+    bounds = reference_box_pixels(source, box, min_size=1)
+    supplied_cutout = has_jewelry_cutout(source)
+    isolate_product = bool(jewelry_plan.get("isolate_product"))
+    if isolate_product and bounds is None:
+        raise ValueError("Could not locate this jewelry product. Upload a separate close-up.")
+    reference = source.crop(bounds) if supplied_cutout and isolate_product else source
+    generated = render_jewelry_cutout(reference, None if supplied_cutout else bounds)
+    composite_time_ms = round((time.perf_counter() - t_composite_start) * 1000, 2)
+    reviewed = not supplied_cutout or isolate_product
     if reviewed:
-        review_jewelry_fidelity(source, reference, generated, jewelry_plan)
+        review_jewelry_fidelity(source, generated, jewelry_plan)
 
     out_filename = f"{job_id}_jewelry_{cat}.png"
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -936,22 +858,15 @@ def execute_jewelry_studio_pipeline(
         "url": f"/api/outputs/{out_filename}",
         "output_png_url": f"/api/outputs/{out_filename}",
         "resolution": "2048x2048",
-        "stand_type": stand,
-        "presentation_mode": "source_angle" if preserve_source_angle and not angle_images else "mode_c_display_stand",
-        "source_angle": jewelry_plan.get("source_angle") if preserve_source_angle else None,
+        "presentation_mode": "white_background",
+        "source_angle": jewelry_plan.get("source_angle") or None,
         "detected_item_count": jewelry_plan.get("item_count"),
-        "engine": gpu_meta["model"],
-        "gpu_name": gpu_meta.get("gpu_name"),
-        "gpu_job_id": gpu_meta.get("job_id"),
-        "runpod_job_id": gpu_meta.get("runpod_job_id"),
+        "engine": "Original Photo (Jewelry Cutout)",
         "views_analyzed": views_analyzed,
         "angle_gallery": angle_gallery or None,
         "suggested_angles": jewelry_plan.get("suggested_angles"),
         "output_png_base64": b64_data,
-        "validation_metrics": (
-            {"jewelry_fidelity_review": "match"} if reviewed
-            else {"jewelry_fidelity_review": "source_pixels"} if source_pixels else None
-        ),
+        "validation_metrics": {"jewelry_fidelity_review": "match" if reviewed else "source_pixels"},
         "validation_errors": [],
     }
 
@@ -971,13 +886,12 @@ def execute_jewelry_studio_pipeline(
         "garments_found": 1,
         "diagnostics": {
             "category": cat,
-            "stand_type": stand,
             "source_item_count": jewelry_plan.get("item_count"),
             "expected_count": expected_count,
             "views_analyzed": views_analyzed,
             "prompt_time_ms": prompt_time_ms,
-            "gpu_generation_time_ms": gpu_time_ms,
-            "flux1_credits": gpu_meta.get("credits"),
+            "composite_time_ms": composite_time_ms,
+            "flux1_credits": 0,
         },
     }
 

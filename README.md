@@ -1,6 +1,6 @@
 # Arangtik Garment AI — Direct 2048×2048 Studio Generator
 
-FastAPI and web UI that use **ChatGPT Vision** for photo analysis and **Seedream 5.0 Flash via Flux1.ai** for clothes, jewelry, try-on, and avatars.
+FastAPI and web UI that use **ChatGPT Vision** for photo analysis, local compositing for jewelry, and **Seedream 5.0 Flash via Flux1.ai** for clothes, try-on, and avatars.
 
 ## Stack
 
@@ -31,7 +31,7 @@ eligible. This check adds one recognition request per uploaded image, including
 custom-prompt and direct catalogue requests, and requires OPENAI_API_KEY.
 
 - `POST /api/generate-cloth` — **Cloth-only** 2048×2048 studio generator (`json` response with `url`, or `response_format=image_direct` binary PNG; strictly rejects jewelry uploads with HTTP 422)
-- `POST /api/generate-jewelry` — **Jewelry-only** studio generator with one `2048×2048` image per visible product. A matching earring pair shares one image and its matching necklace gets a separate image. Use `same_product_views` for one hero image from several angles of the same product.
+- `POST /api/generate-jewelry` — **Jewelry-only** white-background cutouts with one `2048×2048` image per visible product. A matching earring pair shares one image and its matching necklace gets a separate image. Use `same_product_views` for one hero image from several angles of the same product.
 - `POST /api/virtual-tryon` — Multi-garment & accessory virtual try-on (`avatar` + `garments`/`tops`/`bottoms` + optional `accessories` ➔ curated outfit combinations on user avatar)
 - `POST /api/qwen-image` — Direct single-image **Cloth-only** PNG response endpoint
 - `POST /api/forward-downstream` — Forward generated job PNGs in a single multipart request to an external API

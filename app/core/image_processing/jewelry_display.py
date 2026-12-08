@@ -21,7 +21,8 @@ def render_jewelry_cutout(
         pad = max(4, round(max(right - left, bottom - top) * 0.15))
         crop_left, crop_top = max(0, left - pad), max(0, top - pad)
         crop = image.crop((crop_left, crop_top, min(image.width, right + pad), min(image.height, bottom + pad)))
-        work = ImageOps.contain(crop.convert("RGB"), (1000, 1000), Image.Resampling.LANCZOS)
+        work = crop.convert("RGB")
+        work.thumbnail((1000, 1000), Image.Resampling.LANCZOS)
         scale_x, scale_y = work.width / crop.width, work.height / crop.height
         x, y = max(1, round((left - crop_left) * scale_x)), max(1, round((top - crop_top) * scale_y))
         width = min(work.width - x - 1, round((right - left) * scale_x))

@@ -173,7 +173,7 @@ def test_studio_routes_extract_the_requested_products_from_the_same_worn_photo(m
         route=ProcessingRoute.ROUTE_A_ISOLATED_CATALOGUE, confidence=1, reason="simulated routing miss",
     ))
     with patch("app.core.image_processing.content_validation.httpx.Client") as vision, patch.object(
-        studio_pipeline, "generate_jewelry_via_flux1", return_value=generated,
+        studio_pipeline, "render_jewelry_cutout", return_value=generated[0],
     ) as jewelry_generation, patch.object(
         studio_pipeline, "generate_image_via_flux1", return_value=generated,
     ) as cloth_generation:
@@ -190,8 +190,7 @@ def test_studio_routes_extract_the_requested_products_from_the_same_worn_photo(m
     assert [item["category"] for item in jewelry_response.json()["garments"]] == ["necklace", "earrings", "ring"]
     assert [item["category"] for item in cloth_response.json()["garments"]] == ["upper_clothes"]
     assert jewelry_generation.call_count == 3
-    assert "around the neck" in jewelry_generation.call_args_list[0].kwargs["prompt"]
-    assert "Remove the wearer, clothing" in jewelry_generation.call_args_list[0].kwargs["prompt"]
+    assert jewelry_generation.call_args_list[0].args[1] is not None
     cloth_generation.assert_called_once()
     assert "Remove body-worn jewelry" in cloth_generation.call_args.kwargs["prompt"]
     assert ("reason=missing or invalid face_visible" in caplog.text) == inventory_only
@@ -336,7 +335,7 @@ def test_jewelry_vision_builds_one_prompt_for_matching_set(monkeypatch):
 
     assert plan["category"] == "jewelry_set"
     assert plan["item_count"] == 3
-    assert "one gold necklace and two matching earrings together in one frame" in plan["prompt"]
+    assert "one gold necklace and two matching earrings" in plan["prompt"]
     vision_content = post.call_args.kwargs["json"]["messages"][1]["content"]
     assert sum(part["type"] == "image_url" for part in vision_content) == 1
 

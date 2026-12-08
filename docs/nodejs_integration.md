@@ -10,15 +10,13 @@ Local URL `http://127.0.0.1:8000/api/generate-jewelry`. In production, replace t
 
 Generates one **2048 × 2048 studio PNG** per visible jewelry product. A necklace and two matching earrings produce two PNGs: one for the necklace and one containing both earrings. A single visible earring produces a PNG with one earring. Each uploaded photo contributes its own results, in upload order. The API validates all photos before starting generation.
 
-Photos of people wearing or holding jewelry are supported. Each product uses its own crop. Product bounds may overlap when both products are visible, such as earrings hanging between the sides of a necklace.
+The API uses the original photo to produce a cutout of each visible product on pure white. Product bounds may overlap, such as earrings hanging between the sides of a necklace. For opaque photos, Vision checks that each cutout contains the requested jewelry and that hands, stands and other objects have been removed. A cutout that cannot be verified returns an error.
 
-Earrings use a velvet T-bar, necklaces use a bust, rings use a low display block, and rigid bangles use a low rim support. The display follows the source view and leaves the visible design and openings clear. Seedream generates native 2048 × 2048 images. Vision checks the product count, visible design and stand before the API publishes each image. A failed or uncertain comparison returns an error. The comparison is visual and has no guarantee of exact pixel identity.
+The API uses zero Seedream generation credits. Vision still analyzes uploads. A single already isolated transparent PNG uses its alpha channel directly and skips the cutout verification request.
 
-An already isolated transparent PNG uses its alpha channel to place the original jewelry pixels on a display. The image is scaled uniformly to fit the 2048 × 2048 canvas. A single cutout that fits without cropping preserves visible engravings and partial shapes without a paid Seedream generation or a second visual comparison.
+For two to five angles of one product, use `upload_mode=same_product_views`. The API checks that the photos belong to the same product and extracts the chosen hero photo. The original views return in an angle gallery at their source resolution.
 
-For two to five angles of one product, use `upload_mode=same_product_views`. The API checks that the photos belong to the same product and sends the chosen hero reference to Seedream. This keeps the visible design tied to the hero photo. The original views return in an angle gallery at their source resolution.
-
-The default `upload_mode=source_angles` uses each product's visible side and orientation in its source photo. Seedream selects a display by jewelry type and can lightly level the jewelry on the support. The `separate_products` and `catalog_stand` modes also preserve the visible side and design.
+The default `upload_mode=source_angles` preserves each product's source view. The legacy `separate_products` and `catalog_stand` modes use the same white-background treatment.
 
 ## Request
 
@@ -28,11 +26,11 @@ Send `multipart/form-data`. Supported formats are JPEG, PNG, and WebP. The defau
 | --- | --- | --- | --- | --- |
 | `file` | File | Send at least one photo via `file` or `files` | — | Single photo. If both fields are sent, this photo is processed first. |
 | `files` | File | Send at least one photo via `file` or `files` | — | Repeat the exact field name `files` for each product photo or angle. |
-| `upload_mode` | String | No | `source_angles` | Preserve each source angle with `source_angles` or `separate_products`, re-stage with `catalog_stand`, or use `same_product_views` for one hero image from 2–5 photographs. |
+| `upload_mode` | String | No | `source_angles` | Use `source_angles` for each photo's source view or `same_product_views` for one hero image from 2–5 photographs. |
 | `jewelry_type` | String | No | `auto` | Category hint, such as `necklace`, `ring`, `earrings`, or `bangles`. Use `auto` for mixed batches. |
 | `response_format` | String | No | `json` | Use `json` for multiple outputs or an angle gallery. `image_direct` returns a single PNG. |
 | `include_base64` | Boolean | No | `false` | Set to `true` to include a PNG data URI in each JSON result. |
-| `custom_prompt` | String | No | — | Styling instructions applied to every photo in the request. |
+| `custom_prompt` | String | No | — | Legacy parameter. The background is fixed to white. |
 | `item_count_override` | Integer | No | — | Optional expected number of physical pieces per photo. A matching earring pair counts as two pieces and produces one image. A mismatch or an obscured count returns HTTP 422 before generation. With the default Auto count, identified products with obscured counts can still generate. Ignored in `same_product_views`. |
 
 The Node.js example uploads one photo and returns the JSON response. Let `fetch` set the multipart content type and boundary.

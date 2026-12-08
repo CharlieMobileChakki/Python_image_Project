@@ -4,7 +4,7 @@ Provides:
 - Browser Studio UI (served at / and /ui).
 - Production APIs:
   - POST /api/generate-cloth (ChatGPT Vision + Seedream -> 2048x2048 studio PNG)
-  - POST /api/generate-jewelry (Jewelry-only batch generator -> one 2048x2048 display-stand PNG per photo)
+  - POST /api/generate-jewelry (Jewelry-only batch cutout -> one 2048x2048 white-background PNG per product)
   - POST /api/virtual-tryon (ChatGPT Vision and Seedream)
   - POST /api/qwen-image (Legacy path for direct garment PNG generation)
   - POST /api/forward-downstream (Forward generated PNGs to external API)

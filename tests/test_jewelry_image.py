@@ -140,7 +140,7 @@ def test_jewelry_endpoint_generates_one_image_per_product(
 
     reference = Image.new("RGB", (1300, 1000), (171, 117, 68))
     output = Image.new("RGB", (2048, 2048), (240, 238, 233))
-    generation = Mock(return_value=(output, {"model": "Seedream 5.0 Flash (Flux1.ai)", "conditioning_applied": True}))
+    generation = Mock(return_value=output)
     ring_product = {"category": "ring", "recognized_label": "Ring", "item_count": 1,
                     "source_angle": "Front", "box_2d": [700, 800, 950, 950]}
     necklace = {
@@ -190,7 +190,7 @@ def test_jewelry_endpoint_generates_one_image_per_product(
     }
     ring = {**inventory, "jewelry_item": ring_product}
     monkeypatch.setenv("OPENAI_API_KEY", "test")
-    monkeypatch.setattr(studio_pipeline, "generate_jewelry_via_flux1", generation)
+    monkeypatch.setattr(studio_pipeline, "render_jewelry_cutout", generation)
     monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
     inventories = [inventory]
     if inventory_shape != "separate":
@@ -217,20 +217,11 @@ def test_jewelry_endpoint_generates_one_image_per_product(
     assert post.call_args.args[0].endswith("/chat/completions")
     output_count = len(products) + batch
     assert generation.call_count == output_count
-    for call, product in zip(generation.call_args_list[:len(products)], products, strict=True):
-        full, crop = call.kwargs["reference_image"]
-        assert full.size == reference.size
-        assert crop.width < reference.width
-        if product["item_count"] > 1:
-            assert f"Show exactly {product['item_count']} jewelry pieces" in call.kwargs["prompt"]
-        if len(products) > 1:
-            assert "omit ornaments that belong to another product" in call.kwargs["prompt"]
-    assert "velvet T-bar earring display stand" in generation.call_args_list[0].kwargs["prompt"]
+    for call in generation.call_args_list:
+        source, bounds = call.args
+        assert source.size == reference.size
+        assert bounds is not None
     necklace_index = 1
-    necklace_prompt = generation.call_args_list[1].kwargs["prompt"]
-    assert "Ivory pearl fringe" in necklace_prompt
-    assert "Single teardrop below the center square link" in necklace_prompt
-    assert "Ear" not in necklace_prompt and "earrings" not in necklace_prompt
     payload = response.json()
     assert payload["total_garments"] == output_count
     items = payload["garments"]
@@ -240,13 +231,10 @@ def test_jewelry_endpoint_generates_one_image_per_product(
     assert len({item["garment_id"] for item in items}) == output_count
     assert len({item["output_png_url"] for item in items}) == output_count
     assert [item["detected_item_count"] for item in items] == [product["item_count"] for product in expected_products]
-    assert items[0]["engine"] == "Seedream 5.0 Flash (Flux1.ai)"
+    assert items[0]["engine"] == "Original Photo (Jewelry Cutout)"
     assert all(item["validation_metrics"] == {"jewelry_fidelity_review": "match"} for item in items)
-    assert items[0]["stand_type"] == "earring_holder"
-    assert items[necklace_index]["stand_type"] == "upright_neck_bust"
-    assert items[necklace_index].get("source_angle") == (
-        "Necklace from the front" if upload_mode == "source_angles" else None
-    )
+    assert all("stand_type" not in item for item in items)
+    assert items[necklace_index]["source_angle"] == "Necklace from the front"
     for output_path in tmp_path.iterdir():
         with Image.open(output_path) as saved:
             assert saved.size == output.size
@@ -270,7 +258,7 @@ def test_jewelry_rejects_unusable_multi_piece_request_before_generation(monkeypa
     }})
     generation = Mock()
     monkeypatch.setattr(content_validation, "validate_image_subject", vision)
-    monkeypatch.setattr(studio_pipeline, "generate_jewelry_via_flux1", generation)
+    monkeypatch.setattr(studio_pipeline, "render_jewelry_cutout", generation)
     response = TestClient(app).post(
         "/api/generate-jewelry", data=form,
         files={"file": ("rings.png", png(Image.new("RGB", (128, 128))), "image/png")},
@@ -293,11 +281,11 @@ def test_bridal_portrait_recovers_missing_product_groups_and_allows_an_obscured_
         {"category": "bangle", "recognized_label": "Bridal bangle stack", "item_count": None,
          "source_position": "on the image-left wrist", "box_2d": [500, 100, 900, 250]},
     ]}})
-    generate = Mock(return_value=(Image.new("RGB", (2048, 2048)), {"model": "mock"}))
+    generate = Mock(return_value=Image.new("RGB", (2048, 2048)))
     monkeypatch.setattr(content_validation, "validate_image_subject", validate)
     monkeypatch.setattr(prompt_generator, "_jewelry_vision", recover)
     monkeypatch.setattr(studio_pipeline, "review_jewelry_fidelity", Mock())
-    monkeypatch.setattr(studio_pipeline, "generate_jewelry_via_flux1", generate)
+    monkeypatch.setattr(studio_pipeline, "render_jewelry_cutout", generate)
     monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
 
     files = {"file": ("bridal.png", png(Image.new("RGB", (128, 128))), "image/png")}
@@ -309,8 +297,7 @@ def test_bridal_portrait_recovers_missing_product_groups_and_allows_an_obscured_
     items = response.json()["garments"]
     assert [item["category"] for item in items] == ["necklace", "bangle"]
     assert "detected_item_count" not in items[1]
-    assert "image-left wrist" in generate.call_args.kwargs["prompt"]
-    assert "Show exactly" not in generate.call_args.kwargs["prompt"]
+    assert generate.call_args.args[1] is not None
 
     generate.reset_mock()
     response = client.post("/api/generate-jewelry", files=files, data={"item_count_override": 8})
@@ -334,7 +321,7 @@ def test_jewelry_api_rejects_incomplete_separation_before_generation(monkeypatch
         "jewelry_item": {"products": [mixed if recovered == "still_mixed" else necklace]},
     }))
     generate = Mock()
-    monkeypatch.setattr(studio_pipeline, "generate_jewelry_via_flux1", generate)
+    monkeypatch.setattr(studio_pipeline, "render_jewelry_cutout", generate)
 
     response = TestClient(app).post("/api/generate-jewelry", files={
         "file": ("set.png", png(Image.new("RGB", (256, 256))), "image/png"),
@@ -360,8 +347,8 @@ def test_source_angles_keep_each_upload_separate_and_preserve_its_view(monkeypat
         }
         for angle in original_angles
     ]
-    generate = Mock(return_value=(Image.new("RGB", (2048, 2048)), {"model": "Seedream 5.0 Flash (Flux1.ai)"}))
-    monkeypatch.setattr(studio_pipeline, "generate_jewelry_via_flux1", generate)
+    generate = Mock(return_value=Image.new("RGB", (2048, 2048)))
+    monkeypatch.setattr(studio_pipeline, "render_jewelry_cutout", generate)
     with patch("app.core.image_processing.content_validation.httpx.Client") as vision:
         post = vision.return_value.__enter__.return_value.post
         post.return_value.json.side_effect = [
@@ -375,56 +362,22 @@ def test_source_angles_keep_each_upload_separate_and_preserve_its_view(monkeypat
     assert response.status_code == 200
     assert generate.call_count == 2
     for index, call in enumerate(generate.call_args_list):
-        opts = call.kwargs
-        assert original_angles[index] in opts["prompt"]
-        assert "Keep the same visible side, viewing direction" in opts["prompt"]
-        assert "Remove the entire person" in opts["prompt"]
-        assert "Stand it upright" not in opts["prompt"]
-        assert "small low matte ivory display box beneath the ring" in opts["prompt"]
-        assert "stand blocking ring opening" in opts["negative_prompt"]
-        assert "fixed cutout" in opts["prompt"]
-        assert "Do not turn a solid band into a split band" in opts["prompt"]
-        assert "fingernails" in opts["negative_prompt"]
-        assert opts["reference_image"].width < 100
-        assert opts["reference_image"].getpixel((0, 0)) == (index, 200, 240)
+        source, bounds = call.args
+        assert bounds == (25, 28, 75, 112)
+        assert source.getpixel((0, 0)) == (index, 200, 240)
     items = response.json()["garments"]
     assert [item["source_angle"] for item in items] == original_angles
-    assert all(item["presentation_mode"] == "source_angle" and "angle_gallery" not in item for item in items)
-    assert all(item["stand_type"] == "low_ivory_ring_box" for item in items)
+    assert all(item["presentation_mode"] == "white_background" and "angle_gallery" not in item for item in items)
+    assert all("stand_type" not in item for item in items)
 
 
-def test_same_angle_necklace_uses_upright_bust_and_keeps_only_visible_design():
+def test_jewelry_inventory_describes_white_background_regardless_of_styling():
     from app.core.ai_generation.prompt_generator import _build_final_jewelry_prompt
 
-    prompt = _build_final_jewelry_prompt({
-        "category": "necklace",
-        "item_count": 1,
-        "preserve_source_angle": True,
-        "source_angle": "slightly tilted front, with green center stone and visible tie cord",
-    })
-    assert "upright matte ivory neck bust" in prompt
-    assert "panel order, drop spacing and original asymmetry" in prompt
-    assert "visible tie cord, fastening" in prompt
-    assert "A small in-plane tilt correction is allowed" in prompt
-    assert "earring" not in prompt.lower()
-
-
-def test_necklace_only_prompt_uses_plain_bust_without_companions():
-    from app.core.ai_generation.prompt_generator import _build_final_jewelry_prompt
-
-    prompt = _build_final_jewelry_prompt({
-        "category": "necklace",
-        "item_count": 1,
-        "visible_piece_types": ["necklace"],
-        "piece_descriptor": "one gold necklace",
-        "jewelry_description": "Curved gold collar with one attached pendant",
-    })
-
-    assert "Show exactly one jewelry piece from the source photo" in prompt
-    assert "plain sculpted neck bust" in prompt
-    assert "Leave all unused areas of the bust bare" in prompt
-    assert "one attached pendant" in prompt
-    assert "earring" not in prompt.lower()
+    prompt = _build_final_jewelry_prompt({"category": "necklace"}, "Add a velvet bust.")
+    assert "pure white background" in prompt
+    assert "Exclude hands, existing stands" in prompt
+    assert "Add a velvet bust" not in prompt
 
 
 def test_same_product_views_generate_one_hero_and_keep_all_original_angles(monkeypatch, tmp_path):
@@ -444,11 +397,9 @@ def test_same_product_views_generate_one_hero_and_keep_all_original_angles(monke
         "missing_views": ["Clasp close-up"],
     }
     vision = Mock(side_effect=[inventory, {"status": "match"}])
-    generate = Mock(return_value=(Image.new("RGB", (2048, 2048)), {
-        "model": "Seedream 5.0 Flash (Flux1.ai)", "conditioning_applied": True,
-    }))
+    generate = Mock(return_value=Image.new("RGB", (2048, 2048)))
     monkeypatch.setattr(prompt_generator, "_jewelry_vision", vision)
-    monkeypatch.setattr(studio_pipeline, "generate_jewelry_via_flux1", generate)
+    monkeypatch.setattr(studio_pipeline, "render_jewelry_cutout", generate)
     monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
     monkeypatch.setattr("app.api.studio_routes.OUTPUT_DIR", tmp_path)
     client = TestClient(app)
@@ -462,16 +413,14 @@ def test_same_product_views_generate_one_hero_and_keep_all_original_angles(monke
     assert vision.call_count == 2
     assert len(vision.call_args_list[0].args[2:]) == 5
     generate.assert_called_once()
-    params = generate.call_args.kwargs
-    assert "Stone face" in params["prompt"]
-    assert "Side engraving" not in params["prompt"]
-    assert params["reference_image"].getpixel((0, 0)) == colors[-1]
-    assert params["reference_image"].width < originals[0].width
+    source, bounds = generate.call_args.args
+    assert source.getpixel((0, 0)) == colors[-1]
+    assert bounds == (25, 24, 75, 96)
     assert vision.call_args.args[2].getpixel((0, 0)) == colors[-1]
     item, = response.json()["garments"]
     assert item["detected_item_count"] == 1
     assert item["views_analyzed"] == 5
-    assert item["stand_type"] == "low_ivory_ring_box"
+    assert "stand_type" not in item
     assert item["suggested_angles"] == ["Clasp close-up"]
     hero = client.get(item["output_png_url"])
     assert hero.status_code == 200
@@ -497,7 +446,7 @@ def test_same_product_mode_rejects_unconfirmed_groups_before_generation(monkeypa
         "views": [{"jewelry": True}, {"jewelry": second_is_jewelry}],
     }))
     generate = Mock()
-    monkeypatch.setattr(studio_pipeline, "generate_jewelry_via_flux1", generate)
+    monkeypatch.setattr(studio_pipeline, "render_jewelry_cutout", generate)
     photo = png(Image.new("RGB", (64, 64)))
     response = TestClient(app).post(
         "/api/generate-jewelry", data={"upload_mode": "same_product_views"},
@@ -507,7 +456,7 @@ def test_same_product_mode_rejects_unconfirmed_groups_before_generation(monkeypa
     generate.assert_not_called()
 
 
-def test_jewelry_upload_refines_missing_display_inventory(monkeypatch):
+def test_jewelry_upload_refines_missing_inventory(monkeypatch):
     from app.core.ai_generation import prompt_generator
     from app.core.image_processing import content_validation
 
@@ -525,11 +474,11 @@ def test_jewelry_upload_refines_missing_display_inventory(monkeypatch):
     )
     recognize.assert_called_once()
     assert plan["category"] == "jewelry_set"
-    assert plan["stand_type"] == "upright_neck_bust"
-    assert "Show exactly 3 jewelry pieces" in plan["prompt"]
+    assert "stand_type" not in plan
+    assert plan["item_count"] == 3
 
 
-def test_engagement_ring_prompt_preserves_split_band_and_uses_unobstructed_support(monkeypatch):
+def test_engagement_ring_inventory_preserves_split_band(monkeypatch):
     from app.core.ai_generation import prompt_generator
 
     construction = (
@@ -550,21 +499,12 @@ def test_engagement_ring_prompt_preserves_split_band_and_uses_unobstructed_suppo
     plan = prompt_generator.analyze_jewelry_and_build_prompts(Image.new("RGB", (64, 64)))
 
     assert "ring_construction" in vision.call_args.args[0]
-    assert plan["stand_type"] == "ring_support"
-    prompt = plan["prompt"]
-    assert construction in prompt
-    assert "Stand it upright on a low matte ivory pedestal" in prompt
-    assert "only the bottom of the band" in prompt
-    assert "background through the open center and any gaps" in prompt
-    assert "about 10 to 15 degrees from straight on" in prompt
-    assert "both shoulders and the face of any center stone clearly visible" in prompt
-    assert "fill roughly 75 percent of the image height" in prompt
-    assert "exact number and paths of each band arm" in prompt
-    assert "slotted" not in prompt
+    assert "stand_type" not in plan
+    assert construction in plan["prompt"]
 
 
 @pytest.mark.parametrize("category", ["kada", "wide_gold_kada", "bracelet"])
-def test_rigid_bangle_uses_support_that_exposes_inner_pattern(monkeypatch, category):
+def test_rigid_bangle_inventory_keeps_visible_inner_pattern(monkeypatch, category):
     from app.core.ai_generation import prompt_generator
 
     construction = "Wide closed band with pierced inner engraving and red stones on the raised outer floral motifs."
@@ -582,11 +522,7 @@ def test_rigid_bangle_uses_support_that_exposes_inner_pattern(monkeypatch, categ
     plan = prompt_generator.analyze_jewelry_and_build_prompts(Image.new("RGB", (64, 64)))
 
     assert "bangle_construction" in vision.call_args.args[0]
-    assert plan["stand_type"] == "bangle_support"
-    assert "two slim supports" in plan["prompt"]
-    assert "lower outside rim" in plan["prompt"]
-    assert "decorated outer face" in plan["prompt"]
-    assert "visible inner surface" in plan["prompt"]
+    assert "stand_type" not in plan
     assert construction in plan["prompt"]
 
 
@@ -603,16 +539,8 @@ def test_bangle_identified_from_validation_evidence_when_inventory_is_missing(mo
     )
 
     assert plan["category"] == "bangle"
-    assert plan["stand_type"] == "bangle_support"
+    assert "stand_type" not in plan
     assert "pierced band" in plan["prompt"]
-
-
-def test_flexible_bracelet_keeps_its_own_support_style():
-    from app.core.ai_generation.prompt_generator import _build_final_jewelry_prompt
-
-    prompt = _build_final_jewelry_prompt({"category": "bracelet", "visible_piece_types": ["bracelet"]})
-    assert "Support the flexible bracelet on a slim raised holder" in prompt
-    assert "lower outside rim" not in prompt
 
 
 @pytest.mark.parametrize("runpod", [True, False])
@@ -647,23 +575,25 @@ def test_jewelry_worker_receives_lossless_detail_reference(monkeypatch, runpod):
         assert sent.tobytes() == reference.tobytes()
 
 
-def test_jewelry_rejects_non_native_provider_image(monkeypatch, tmp_path):
-    source = Image.new("RGB", (64, 64), "white")
-    monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
-    monkeypatch.setattr(studio_pipeline, "generate_jewelry_via_flux1", lambda **_: (source, {}))
-    with pytest.raises(RuntimeError, match="native 2048x2048"):
-        studio_pipeline.execute_jewelry_studio_pipeline(
-            source, "test-job", jewelry_plan={"category": "ring", "prompt": "Stage the ring."}
-        )
-    assert not list(tmp_path.iterdir())
+def test_jewelry_rejects_empty_segmentation():
+    from app.core.image_processing.jewelry_display import render_jewelry_cutout
+
+    with pytest.raises(ValueError, match="No visible jewelry"):
+        render_jewelry_cutout(Image.new("RGB", (100, 100), "white"), (25, 25, 75, 75))
 
 
-def test_jewelry_crop_keeps_last_drop_even_when_other_product_bounds_overlap():
-    source = Image.new("RGB", (1000, 1000), "white")
-    source.putpixel((500, 649), (0, 128, 0))
-    crop = studio_pipeline._crop_jewelry_reference(source, [100, 350, 650, 650], tight=True)
-    assert crop.height >= 550
-    assert crop.getpixel((168, 582)) == (0, 128, 0)
+def test_jewelry_segmentation_preserves_source_color_and_opening():
+    from PIL import ImageDraw
+    from app.core.image_processing.jewelry_display import render_jewelry_cutout
+
+    source = Image.new("RGB", (140, 140), (45, 47, 49))
+    draw = ImageDraw.Draw(source)
+    draw.ellipse((32, 32, 108, 108), outline=(222, 164, 47), width=12)
+    result = render_jewelry_cutout(source, (28, 28, 112, 112))
+    assert result.size == (2048, 2048)
+    assert result.getpixel((1024, 1024)) == (255, 255, 255)
+    assert result.getpixel((1024, 310)) == (222, 164, 47)
+    assert result.getpixel((0, 0)) == (255, 255, 255)
 
 
 @pytest.mark.parametrize("review_status", ["mismatch", "uncertain", "invalid"])
@@ -675,15 +605,15 @@ def test_jewelry_fidelity_failure_does_not_publish_png(monkeypatch, tmp_path, re
     vision = Mock(return_value={"status": review_status})
     monkeypatch.setattr(prompt_generator, "_jewelry_vision", vision)
     monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
-    monkeypatch.setattr(studio_pipeline, "generate_jewelry_via_flux1", Mock(return_value=(candidate, {"model": "mock"})))
-    with pytest.raises(RuntimeError, match="verification is unavailable|could not be verified"):
+    monkeypatch.setattr(studio_pipeline, "render_jewelry_cutout", Mock(return_value=candidate))
+    with pytest.raises((ValueError, RuntimeError), match="verification is unavailable|Could not isolate"):
         studio_pipeline.execute_jewelry_studio_pipeline(source, "ring", jewelry_plan={
             "category": "ring", "stand_type": "low_ivory_ring_box", "prompt": "Keep only the visible engraving.",
             "box_2d": [420, 420, 620, 650], "review_source_design": True,
         })
     assert vision.call_args.args[2] is source
     assert vision.call_args.args[3] is candidate
-    assert vision.call_args.args[4].width < source.width
+    assert len(vision.call_args.args) == 4
     assert not list(tmp_path.iterdir())
 
 
@@ -702,7 +632,7 @@ def test_transparent_jewelry_uses_original_pixels_without_generation(monkeypatch
     monkeypatch.setattr(studio_pipeline, "review_jewelry_fidelity", review)
     generate = Mock()
     monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
-    monkeypatch.setattr(studio_pipeline, "generate_jewelry_via_flux1", generate)
+    monkeypatch.setattr(studio_pipeline, "generate_image_via_flux1", generate)
     response = TestClient(app).post(
         "/api/generate-jewelry", files={"file": ("ring.png", png(cutout), "image/png")},
     )

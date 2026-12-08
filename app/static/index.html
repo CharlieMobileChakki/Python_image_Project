@@ -228,13 +228,13 @@
         <div class="banner-content">
           <div class="banner-icon">💍</div>
           <div class="banner-details">
-            <h3>Dedicated 3D Luxury Jewelry Studio (API &amp; Web UI)</h3>
-            <p>Generate 2048 × 2048 catalog images and show original angles together for one product.</p>
+            <h3>Jewelry Studio</h3>
+            <p>Place the original jewelry on a pure white background. Each product gets its own 2048 × 2048 PNG.</p>
           </div>
         </div>
         <div class="banner-tags">
           <span class="mode-pill flow-b">Jewelry API Only</span>
-          <span class="mode-pill flow-a">2048×2048 Display Stand PNG</span>
+          <span class="mode-pill flow-a">White Background PNG</span>
         </div>
       </div>
 
@@ -253,10 +253,10 @@
             <label for="jewelryTypeSelect">Jewelry Type:</label>
             <select id="jewelryTypeSelect" class="studio-select">
               <option value="auto">💎 Auto-Detect Jewelry</option>
-              <option value="necklace">📿 Necklace / Haar (Neck Bust Stand)</option>
-              <option value="ring">💍 Ring / Angoothi (3D Display Block)</option>
-              <option value="earrings">✨ Earrings / Jhumkas (T-Bar Stand)</option>
-              <option value="bangles">💫 Bangles / Kada (Low Rim Support)</option>
+              <option value="necklace">📿 Necklace / Haar</option>
+              <option value="ring">💍 Ring / Angoothi</option>
+              <option value="earrings">✨ Earrings / Jhumkas</option>
+              <option value="bangles">💫 Bangles / Kada</option>
             </select>
           </div>
 
@@ -278,7 +278,7 @@
             <span>➕</span> Add Jewelry
           </button>
           <button id="jewelryProcessCurrentBtn" class="btn-primary" onclick="processCurrentJewelry()" disabled>
-            <span>💍</span> <span id="jewelryGenerateLabel">Generate Same Angles</span>
+            <span>💍</span> <span id="jewelryGenerateLabel">Process All Photos</span>
           </button>
           <button id="jewelryProcessAllBtn" class="btn-secondary" onclick="processAllJewelry()" disabled>
             <span>▶</span> Process All (<span id="jewelryBatchCountNum">0</span>)
@@ -380,7 +380,7 @@
             <div id="jewelryProgressContainer" class="progress-card" style="display: none;">
               <div class="pulse-spinner"></div>
               <h4 style="font-size: 14px; font-weight: 700; color: var(--text-primary);">Generating 2048×2048 Luxury Jewelry Studio...</h4>
-              <p id="jewelryProgressSubtitle" style="font-size: 12px; color: var(--text-secondary); margin-top: 4px;">Preparing the jewelry prompt and generating a 2K studio image with Seedream</p>
+              <p id="jewelryProgressSubtitle" style="font-size: 12px; color: var(--text-secondary); margin-top: 4px;">Separating the jewelry and replacing the background with white.</p>
               <span id="jewelryElapsedTimer" style="display: inline-block; margin-top: 12px; font-size: 11px; font-family: monospace; color: var(--accent-primary);">Time: 0.0s</span>
             </div>
           </div>
@@ -1572,8 +1572,8 @@
       document.getElementById('jewelryUploadMode').disabled = jewelryProcessing;
       document.getElementById('jewelryAngleHint').hidden = !grouped;
       document.getElementById('jewelryCountOverride').disabled = grouped || jewelryProcessing;
-      document.getElementById('jewelryGenerateLabel').textContent = grouped ? 'Generate Hero Image' :
-        sameAngles ? 'Generate All Photos' : 'Generate Selected Photo';
+      document.getElementById('jewelryGenerateLabel').textContent = grouped ? 'Process Hero Image' :
+        sameAngles ? 'Process All Photos' : 'Process Selected Photo';
       document.getElementById('jewelryProcessCurrentBtn').disabled = jewelryProcessing ||
         (grouped ? count < 2 || count > 5 : jewelrySelectedIndex < 0);
       const processAll = document.getElementById('jewelryProcessAllBtn');
@@ -1752,7 +1752,6 @@
       const elapsedSec = ((result.execution_time_ms || (result.processing_time_sec ? result.processing_time_sec * 1000 : 0)) / 1000).toFixed(1);
       document.getElementById('jewelryTelemetryRow').innerHTML = `
         <div class="telemetry-badge">Type: <strong>${escapeHtml(active.recognized_label || active.category)}</strong></div>
-        ${active.stand_type ? `<div class="telemetry-badge">Stand: <strong>${escapeHtml(active.stand_type)}</strong></div>` : ''}
         <div class="telemetry-badge">Canvas: <strong>${escapeHtml(active.resolution || '2048x2048')} PNG</strong></div>
         ${active.engine ? `<div class="telemetry-badge">Engine: <strong>${escapeHtml(active.engine)}</strong></div>` : ''}
         <div class="telemetry-badge">Time: <strong>${elapsedSec}s</strong></div>

@@ -278,7 +278,7 @@ async def jewelry_studio_endpoint(
     files: list[UploadFile] = File(None, description="Repeat this field for product photos or angles"),
     upload_mode: str = Form("source_angles", description="source_angles, separate_products, catalog_stand, or same_product_views"),
     jewelry_type: str = Form("auto", description="Optional jewelry category hint, such as necklace, ring, or earrings"),
-    custom_prompt: str | None = Form(None, description="Optional studio styling instructions"),
+    custom_prompt: str | None = Form(None, description="Legacy field. Jewelry uses a fixed white background."),
     include_base64: bool = Form(False, description="Include Base64 data URI in JSON"),
     response_format: str = Form("json", description="'json' (default) or 'image_direct' for binary PNG stream"),
     item_count_override: int | None = Form(None, ge=1, description="Optional expected piece count per photo"),
@@ -319,7 +319,10 @@ async def jewelry_studio_endpoint(
         if grouped:
             async with get_semaphore():
                 images = [
-                    await run_in_threadpool(load_image_bytes, await _read_image_upload(upload), normalize_color=True)
+                    await run_in_threadpool(
+                        load_image_bytes, await _read_image_upload(upload),
+                        normalize_color=True, preserve_transparency=True,
+                    )
                     for upload in uploads
                 ]
                 plan = await run_in_threadpool(analyze_jewelry_views, images, jewelry_norm, custom_prompt)
@@ -334,7 +337,7 @@ async def jewelry_studio_endpoint(
                 )
                 results = [result]
         else:
-            # Prepare all prompts and validate uploads before starting GPU generation.
+            # Validate all uploads before extracting any product.
             plans = []
             async with get_semaphore():
                 for upload_index, upload in enumerate(uploads):
@@ -346,7 +349,7 @@ async def jewelry_studio_endpoint(
                         jewelry_type=jewelry_norm,
                         custom_prompt=custom_prompt,
                         validate_upload=True,
-                        preserve_source_angle=upload_mode != "catalog_stand",
+                        preserve_source_angle=True,
                         group_products=True,
                     )
                     product_plans = plan.get("product_plans", [plan])
@@ -405,6 +408,7 @@ async def jewelry_studio_endpoint(
             "job_id": job_id,
             "garments": [item for result in results for item in result["garments"]],
             "execution_time_ms": round((time.perf_counter() - started) * 1000, 2),
+            "diagnostics": {"flux1_credits": 0},
         }
     else:
         result = results[0]
