@@ -323,7 +323,7 @@ async def jewelry_studio_endpoint(
     file: UploadFile = File(None, description="Single jewelry photo or first photo in the batch"),
     files: list[UploadFile] = File(None, description="Repeat this field for product photos or angles"),
     upload_mode: str = Form("source_angles", description="source_angles, separate_products, catalog_stand, or same_product_views"),
-    generation_mode: str = Form("cutout", description="cutout for local processing or seedream for paid generation"),
+    generation_mode: str = Form("seedream", description="Seedream studio generation by default, or cutout for local processing"),
     jewelry_type: str = Form("auto", description="Optional jewelry category hint, such as necklace, ring, or earrings"),
     custom_prompt: str | None = Form(None, description="Legacy field. Jewelry uses a fixed white background."),
     include_base64: bool = Form(False, description="Include Base64 data URI in JSON"),
@@ -356,8 +356,6 @@ async def jewelry_studio_endpoint(
             raise HTTPException(status_code=422, detail="stream_json requires Seedream in separate-product mode.")
         if generation_mode not in {"cutout", "seedream"}:
             raise HTTPException(status_code=422, detail="Use 'cutout' or 'seedream' for generation_mode.")
-        if use_seedream and not is_flux1_configured():
-            raise HTTPException(status_code=503, detail="Seedream requires FLUX1_API_KEY on the server.")
         if upload_mode not in {"separate_products", "same_product_views", "source_angles", "catalog_stand"}:
             raise HTTPException(status_code=422, detail="Invalid jewelry upload_mode.")
         if grouped and not 2 <= len(uploads) <= MAX_JEWELRY_ANGLES:
@@ -374,6 +372,8 @@ async def jewelry_studio_endpoint(
             )
         if len(uploads) > 1 and not grouped and wants_image:
             raise HTTPException(status_code=400, detail="Use JSON response format for multiple jewelry photos.")
+        if use_seedream and not is_flux1_configured():
+            raise HTTPException(status_code=503, detail="Seedream requires FLUX1_API_KEY on the server.")
 
         if grouped:
             inventory_started = time.perf_counter()

@@ -111,7 +111,8 @@ def test_studio_api_returns_rejection_without_pipeline(endpoint):
     from app.main import app
 
     with patch("app.core.image_processing.content_validation.validate_image_subject", side_effect=HTTPException(422, "No supported product detected")), patch("app.api.studio_routes.process_garment_pipeline") as pipeline:
-        response = TestClient(app).post(endpoint, files={"file": ("threads.png", photo_bytes(), "image/png")})
+        form = {"generation_mode": "cutout"} if endpoint.endswith("generate-jewelry") else {}
+        response = TestClient(app).post(endpoint, data=form, files={"file": ("threads.png", photo_bytes(), "image/png")})
         assert response.status_code == 422
         assert response.json()["detail"] == "No supported product detected"
         pipeline.assert_not_called()
@@ -182,7 +183,7 @@ def test_studio_routes_extract_the_requested_products_from_the_same_worn_photo(m
         photo = io.BytesIO()
         Image.new("RGB", (128, 128)).save(photo, format="PNG")
         upload = {"file": ("bridal-portrait.png", photo.getvalue(), "image/png")}
-        jewelry_response = client.post("/api/generate-jewelry", files=upload)
+        jewelry_response = client.post("/api/generate-jewelry", data={"generation_mode": "cutout"}, files=upload)
         cloth_response = client.post("/api/generate-cloth", files=upload)
 
     assert jewelry_response.status_code == 200, jewelry_response.text
@@ -215,7 +216,7 @@ def test_jewelry_inventory_cannot_bypass_failed_eligibility(monkeypatch, fallbac
             {"choices": [{"message": {"content": json.dumps(result)}}]}
             for result in (inventory_only, fallback_result)
         ]
-        response = TestClient(app).post("/api/generate-jewelry", files={
+        response = TestClient(app).post("/api/generate-jewelry", data={"generation_mode": "cutout"}, files={
             "file": ("upload.png", photo_bytes(), "image/png"),
         })
 
@@ -271,7 +272,10 @@ def test_jewelry_api_rejects_cloth_upload_and_category(monkeypatch):
 
     with patch("app.core.image_processing.content_validation.httpx.Client") as client, patch("app.api.studio_routes.process_garment_pipeline") as pipeline:
         client.return_value.__enter__.return_value.post.return_value = response
-        res = TestClient(app).post("/api/generate-jewelry", files={"file": ("shirt.png", photo_bytes(), "image/png")})
+        res = TestClient(app).post(
+            "/api/generate-jewelry", data={"generation_mode": "cutout"},
+            files={"file": ("shirt.png", photo_bytes(), "image/png")},
+        )
         assert res.status_code == 422
         assert "Clothing/garment detected" in res.json()["detail"]
         pipeline.assert_not_called()
@@ -300,7 +304,7 @@ def test_jewelry_batch_generates_one_output_per_upload_in_order():
     with patch("app.api.studio_routes.load_image_bytes", return_value=Image.new("RGB", (32, 32))), patch(
         "app.api.studio_routes.analyze_jewelry_and_build_prompts", return_value={"prompt": "Studio jewelry"}
     ) as prepare_prompt, patch("app.api.studio_routes.process_garment_pipeline", side_effect=generate) as pipeline:
-        res = client.post("/api/generate-jewelry", files=uploads)
+        res = client.post("/api/generate-jewelry", data={"generation_mode": "cutout"}, files=uploads)
         assert res.status_code == 200
         assert prepare_prompt.call_count == len(photos)
         assert [call.kwargs["image_bytes"] for call in pipeline.call_args_list] == photos

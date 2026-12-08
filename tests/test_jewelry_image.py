@@ -207,7 +207,7 @@ def test_jewelry_endpoint_generates_one_image_per_product(
         post.return_value.json.side_effect = [
             {"choices": [{"message": {"content": json.dumps(result)}}]} for result in inventories
         ]
-        form = {"upload_mode": upload_mode}
+        form = {"upload_mode": upload_mode, "generation_mode": "cutout"}
         if inventory_shape != "separate" and not extra_ring:
             form["item_count_override"] = "3"
         response = TestClient(app).post(
@@ -263,7 +263,7 @@ def test_jewelry_rejects_unusable_multi_piece_request_before_generation(monkeypa
     monkeypatch.setattr(content_validation, "validate_image_subject", vision)
     monkeypatch.setattr(studio_pipeline, "render_jewelry_cutout", generation)
     response = TestClient(app).post(
-        "/api/generate-jewelry", data=form,
+        "/api/generate-jewelry", data={**form, "generation_mode": "cutout"},
         files={"file": ("rings.png", png(Image.new("RGB", (128, 128))), "image/png")},
     )
     assert response.status_code == status
@@ -293,7 +293,7 @@ def test_bridal_portrait_recovers_missing_product_groups_and_allows_an_obscured_
 
     files = {"file": ("bridal.png", png(Image.new("RGB", (128, 128))), "image/png")}
     client = TestClient(app)
-    response = client.post("/api/generate-jewelry", files=files)
+    response = client.post("/api/generate-jewelry", files=files, data={"generation_mode": "cutout"})
     assert response.status_code == 200, response.text
     assert '"products": [' in validate.call_args.kwargs["prompt_instruction"]
     assert "jewelry_item.products array" in recover.call_args.args[1]
@@ -303,7 +303,7 @@ def test_bridal_portrait_recovers_missing_product_groups_and_allows_an_obscured_
     assert generate.call_args.args[1] is not None
 
     generate.reset_mock()
-    response = client.post("/api/generate-jewelry", files=files, data={"item_count_override": 8})
+    response = client.post("/api/generate-jewelry", files=files, data={"item_count_override": 8, "generation_mode": "cutout"})
     assert response.status_code == 422
     assert "some jewelry pieces are obscured" in response.json()["detail"]
     generate.assert_not_called()
@@ -326,7 +326,7 @@ def test_jewelry_api_rejects_incomplete_separation_before_generation(monkeypatch
     generate = Mock()
     monkeypatch.setattr(studio_pipeline, "render_jewelry_cutout", generate)
 
-    response = TestClient(app).post("/api/generate-jewelry", files={
+    response = TestClient(app).post("/api/generate-jewelry", data={"generation_mode": "cutout"}, files={
         "file": ("set.png", png(Image.new("RGB", (256, 256))), "image/png"),
     })
 
@@ -358,7 +358,7 @@ def test_source_angles_keep_each_upload_separate_and_preserve_its_view(monkeypat
             {"choices": [{"message": {"content": json.dumps(inventory)}}]} for inventory in inventories
         ] + [{"choices": [{"message": {"content": '{"status":"match"}'}}]}] * len(inventories)
         response = TestClient(app).post(
-            "/api/generate-jewelry", data={"upload_mode": upload_mode} if upload_mode else {},
+            "/api/generate-jewelry", data={"generation_mode": "cutout", **({"upload_mode": upload_mode} if upload_mode else {})},
             files=[("files", (f"{i}.png", png(Image.new("RGB", (100, 140), (i, 200, 240))), "image/png")) for i in range(2)],
         )
 
@@ -408,7 +408,7 @@ def test_same_product_views_generate_one_hero_and_keep_all_original_angles(monke
     client = TestClient(app)
     response = client.post(
         "/api/generate-jewelry",
-        data={"upload_mode": "same_product_views"},
+        data={"upload_mode": "same_product_views", "generation_mode": "cutout"},
         files=[("files", (f"angle-{index}.png", png(photo), "image/png")) for index, photo in enumerate(originals)],
     )
 
@@ -452,7 +452,7 @@ def test_same_product_mode_rejects_unconfirmed_groups_before_generation(monkeypa
     monkeypatch.setattr(studio_pipeline, "render_jewelry_cutout", generate)
     photo = png(Image.new("RGB", (64, 64)))
     response = TestClient(app).post(
-        "/api/generate-jewelry", data={"upload_mode": "same_product_views"},
+        "/api/generate-jewelry", data={"upload_mode": "same_product_views", "generation_mode": "cutout"},
         files=[("files", ("view.png", photo, "image/png"))] * 2,
     )
     assert response.status_code == 422
@@ -625,7 +625,7 @@ def test_original_jewelry_jpegs_recover_inaccurate_boxes(monkeypatch, tmp_path, 
     paid_generation = Mock(side_effect=AssertionError("Jewelry must use original pixels"))
     monkeypatch.setattr(studio_pipeline, "generate_image_via_flux1", paid_generation)
     source = Path(__file__).resolve().parents[1] / "input" / "jwellery" / file_name
-    response = TestClient(app).post("/api/generate-jewelry", files={
+    response = TestClient(app).post("/api/generate-jewelry", data={"generation_mode": "cutout"}, files={
         "file": (file_name, source.read_bytes(), "image/jpeg"),
     })
     assert response.status_code == 200, response.text
@@ -665,7 +665,7 @@ def test_jewelry_batch_returns_verified_product_when_another_cannot_be_cut_out(m
         JewelryCutoutError("The necklace could not be isolated."), None,
     ]))
     monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
-    response = TestClient(app).post("/api/generate-jewelry", files={
+    response = TestClient(app).post("/api/generate-jewelry", data={"generation_mode": "cutout"}, files={
         "file": ("set.png", png(Image.new("RGB", (100, 100))), "image/png"),
     })
     assert response.status_code == 200, response.text
@@ -715,7 +715,8 @@ def test_transparent_jewelry_uses_original_pixels_without_generation(monkeypatch
     monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
     monkeypatch.setattr(studio_pipeline, "generate_image_via_flux1", generate)
     response = TestClient(app).post(
-        "/api/generate-jewelry", files={"file": ("ring.png", png(cutout), "image/png")},
+        "/api/generate-jewelry", data={"generation_mode": "cutout"},
+        files={"file": ("ring.png", png(cutout), "image/png")},
     )
     assert response.status_code == 200, response.text
     assert response.json()["garments"][0]["engine"] == "Original Photo (Jewelry Cutout)"
@@ -778,13 +779,20 @@ def test_jewelry_seedream_mode_posts_one_job_per_product(monkeypatch, tmp_path, 
     review = Mock()
     monkeypatch.setattr(studio_pipeline, "review_jewelry_fidelity", review)
     monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr("app.api.studio_routes.OUTPUT_DIR", tmp_path)
 
     with TestClient(app) as client:
         files = {"file": ("jewelry.png", png(photo), "image/png")}
-        local = client.post("/api/generate-jewelry", files=files)
+        local = client.post("/api/generate-jewelry", data={"generation_mode": "cutout"}, files=files)
         assert local.status_code == (200 if local_mask_available else 422), local.text
         assert not submissions
-        generated = client.post("/api/generate-jewelry", data={"generation_mode": "seedream"}, files=files)
+        generated = client.post("/api/generate-jewelry", data={"response_format": "json"}, files=files)
+        assert generated.status_code == 200, generated.text
+        for item in generated.json()["garments"]:
+            download = client.get(item["output_png_url"])
+            assert download.status_code == 200
+            with Image.open(BytesIO(download.content)) as saved:
+                assert saved.tobytes() == image.tobytes()
 
     assert generated.status_code == 200, generated.text
     result = generated.json()
@@ -1049,7 +1057,7 @@ def test_jewelry_seedream_requires_provider_key_before_analyzing_upload(monkeypa
     analyze = Mock()
     monkeypatch.setattr(content_validation, "validate_image_subject", analyze)
     response = TestClient(app).post(
-        "/api/generate-jewelry", data={"generation_mode": "seedream"},
+        "/api/generate-jewelry",
         files={"file": ("ring.png", png(Image.new("RGB", (32, 32))), "image/png")},
     )
     assert response.status_code == 503

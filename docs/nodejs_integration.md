@@ -10,9 +10,9 @@ Local URL `http://127.0.0.1:8000/api/generate-jewelry`. In production, replace t
 
 Generates one **2048 × 2048 studio PNG** per visible jewelry product. A necklace and two matching earrings produce two PNGs: one for the necklace and one containing both earrings. A single visible earring produces a PNG with one earring. Each uploaded photo contributes its own results, in upload order. The API validates all photos before starting generation.
 
-The API uses the original photo to produce a cutout of each visible product on pure white. Product bounds may overlap, such as earrings hanging between the sides of a necklace. For opaque photos, Vision checks that each cutout contains the requested jewelry and that hands, stands and other objects have been removed. If some products pass, the JSON response includes those images, `status: "partial"`, and `diagnostics.cutout_failures` with the affected products and source photo indexes. If every cutout fails, the API returns HTTP 422.
+The default is `generation_mode=seedream`. The same multipart upload and JSON response apply when the form omits `generation_mode`. If some products pass, the JSON response includes those images, `status: "partial"`, and `diagnostics.cutout_failures` with the affected products and source photo indexes.
 
-The default `generation_mode=cutout` uses zero Seedream generation credits. Vision still analyzes uploads. A single already isolated transparent PNG uses its alpha channel directly and skips the cutout verification request.
+To request local white-background cutouts explicitly, send `generation_mode=cutout`. This uses zero Seedream generation credits. Vision still analyzes uploads. A single already isolated transparent PNG uses its alpha channel directly and skips the cutout verification request. If every cutout fails, the API returns HTTP 422.
 
 The browser studio accepts one photo and submits `generation_mode=seedream`. This submits one paid Seedream job per detected product. For a photo containing multiple products, each job uses the original photo and instructions specifying its own product and which companions to exclude. The API assigns a display by detected category, such as a necklace bust, earring T-bar, low ring block, or bangle cradle. It checks the original visible jewelry, absence of companion ornaments, and assigned stand before publishing the PNG. Accepted outputs report the assigned `stand_type` and provider job ID in `gpu_job_id`. Set `FLUX1_API_KEY` on the API server to enable this mode.
 
@@ -37,7 +37,7 @@ Send `multipart/form-data`. Supported formats are JPEG, PNG, and WebP. The defau
 | `file` | File | Send at least one photo via `file` or `files` | — | Single photo. If both fields are sent, this photo is processed first. |
 | `files` | File | Send at least one photo via `file` or `files` | — | Repeat the exact field name `files` for each product photo or angle. |
 | `upload_mode` | String | No | `source_angles` | Use `source_angles` for each photo's source view or `same_product_views` for one hero image from 2–5 photographs. |
-| `generation_mode` | String | No | `cutout` | Use `seedream` for hosted generation with Flux1 credits. |
+| `generation_mode` | String | No | `seedream` | Hosted generation with Flux1 credits. Use `cutout` for local processing. |
 | `jewelry_type` | String | No | `auto` | Category hint, such as `necklace`, `ring`, `earrings`, or `bangles`. Use `auto` for mixed batches. |
 | `response_format` | String | No | `json` | Use `json` for multiple outputs or an angle gallery. `image_direct` returns a single PNG. |
 | `include_base64` | Boolean | No | `false` | Set to `true` to include a PNG data URI in each JSON result. |
