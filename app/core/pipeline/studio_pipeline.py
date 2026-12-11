@@ -382,6 +382,7 @@ def _process_single_planned_garment(
     is_jewelry = is_jewelry_domain(cat_key)
     expected_cnt = item_count_override or plan.get("item_count", 1)
     is_complete_outfit = bool(plan.get("outfit_component_count"))
+    source_preview = bool(plan.get("cropped_by_frame")) and not is_complete_outfit and not is_jewelry
 
     if is_complete_outfit:
         item_ref_image = _prepare_outfit_reference(
@@ -397,7 +398,9 @@ def _process_single_planned_garment(
     else:
         item_ref_image = prepare_cloth_reference(image_rgb, plan, total_planned)
 
-    if is_jewelry:
+    if source_preview:
+        reference_image, studio_prompt = item_ref_image, "Original photographed fabric detail."
+    elif is_jewelry:
         reference_image, studio_prompt = item_ref_image, plan["prompt"]
     else:
         reference_image, studio_prompt = build_seedream_cloth_inputs(image_rgb, plan, item_ref_image)
@@ -438,9 +441,13 @@ def _process_single_planned_garment(
         height=generation_size[1],
         require_native_size=not is_jewelry,
     )
-    generated_raw, gpu_meta = generate_image_via_flux1(prompt=studio_prompt, **generation_options)
+    if source_preview:
+        generated_raw = render_cloth_source_preview(image_rgb, plan)
+        gpu_meta = {"model": "Original Photo (Fabric Detail)", "job_id": "local_source_preview", "gpu_name": None}
+    else:
+        generated_raw, gpu_meta = generate_image_via_flux1(prompt=studio_prompt, **generation_options)
     fidelity_issues = None
-    if not is_jewelry and not is_complete_outfit and str(plan.get("prompt_source", "")).startswith("openai:"):
+    if not source_preview and not is_jewelry and not is_complete_outfit and str(plan.get("prompt_source", "")).startswith("openai:"):
         try:
             fidelity_issues = review_cloth_fidelity(image_rgb, generated_raw, plan)
         except Exception:
@@ -462,7 +469,14 @@ def _process_single_planned_garment(
         OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
         final_output.save(OUTPUT_DIR / out_filename, format="PNG", compress_level=1)
         stand = None
-        if is_complete_outfit:
+        if source_preview:
+            val_res = {
+                "verified": False,
+                "quality_tier": "needs_review",
+                "validation_scope": "source_fabric_detail",
+                "errors": ["Original fabric detail from a cropped garment. A full garment photo is needed for a catalog view."],
+            }
+        elif is_complete_outfit:
             # A worn source scene and a layered studio render have different framing and occlusion.
             # The single-garment masks cannot reliably measure color or hem embroidery per component.
             val_res = {
@@ -483,13 +497,6 @@ def _process_single_planned_garment(
                 if val_res.get("quality_tier") != "rejected":
                     val_res.update(verified=False, quality_tier="needs_review")
                 val_res["errors"] = [*(val_res.get("errors") or []), "Source-image fidelity comparison unavailable."]
-            if plan.get("cropped_by_frame"):
-                if val_res.get("quality_tier") != "rejected":
-                    val_res.update(verified=False, quality_tier="needs_review")
-                val_res["errors"] = [
-                    *(val_res.get("errors") or []),
-                    "The source photo crops the garment. Only its visible portion can be checked.",
-                ]
     postprocess_ms = round((time.perf_counter() - t_post_start) * 1000, 2)
 
     val_conf = val_res.get("mask_quality", None if is_complete_outfit else 0.98)
@@ -503,7 +510,7 @@ def _process_single_planned_garment(
         "recognized_label": cat_label,
         "title": cat_label,
         "stand_type": stand,
-        "presentation_mode": "mode_c_display_stand" if is_jewelry else "ghost_mannequin",
+        "presentation_mode": "source_fabric_detail" if source_preview else ("mode_c_display_stand" if is_jewelry else "ghost_mannequin"),
         "detected_item_count": plan["outfit_component_count"] if is_complete_outfit else val_res.get("detected_count", expected_cnt),
         "validation_metrics": val_res,
         "image": out_filename,
@@ -513,8 +520,8 @@ def _process_single_planned_garment(
         "coverage_percentage": round(100.0 / max(1, total_planned), 1),
         "priority": "first_priority",
         "is_fused": False,
-        "repaired": True,
-        "repair_method": f"chatgpt_vision + {gpu_meta.get('model', 'qwen_gpu')}",
+        "repaired": not source_preview,
+        "repair_method": None if source_preview else f"chatgpt_vision + {gpu_meta.get('model', 'qwen_gpu')}",
         "engine": engine_name,
         "gpu_name": gpu_meta.get("gpu_name", "NVIDIA GPU"),
         "runpod_queue_time_ms": gpu_meta.get("runpod_queue_time_ms"),
@@ -527,7 +534,7 @@ def _process_single_planned_garment(
         "image_dimensions": list(final_output.size),
         "output_png_base64": b64_data,
         "garment_preservation_status": (
-            "needs_review" if is_complete_outfit else ("preserved" if val_res.get("verified", True) else "modified")
+            "needs_review" if is_complete_outfit or source_preview else ("preserved" if val_res.get("verified", True) else "modified")
         ),
         "validation_errors": val_res.get("errors", []),
         "processing_route": route_label,
@@ -574,6 +581,29 @@ def _process_single_planned_garment(
         },
     }
     return item_payload, gpu_ms, postprocess_ms
+
+
+def render_cloth_source_preview(image: Image.Image, plan: dict[str, Any]) -> Image.Image:
+    """Place the original visible fabric on the catalog canvas without altering its pixels."""
+    garment = reference_box_pixels(image, plan.get("box_2d"), min_size=16)
+    detail_boxes = plan.get("visible_detail_boxes")
+    bounds = garment
+    if garment and isinstance(detail_boxes, list):
+        left, top, right, bottom = garment
+        for box in detail_boxes:
+            detail = reference_box_pixels(image, box, min_size=16)
+            if detail and left <= detail[0] < detail[2] <= right and top <= detail[1] < detail[3] <= bottom:
+                bounds = detail
+                break
+    crop = image.crop(bounds) if bounds else image
+    width, height = CLOTH_CANVAS_SIZE
+    if crop.width > width or crop.height > height:
+        left = max(0, (crop.width - width) // 2)
+        top = max(0, (crop.height - height) // 2)
+        crop = crop.crop((left, top, min(left + width, crop.width), min(top + height, crop.height)))
+    canvas = Image.new("RGB", CLOTH_CANVAS_SIZE, "white")
+    canvas.paste(crop, ((width - crop.width) // 2, (height - crop.height) // 2))
+    return canvas
 
 
 def prepare_cloth_reference(image: Image.Image, plan: dict[str, Any], total_items: int) -> Image.Image:

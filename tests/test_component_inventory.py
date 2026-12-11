@@ -206,6 +206,25 @@ def test_frame_cropped_garment_preserves_reference_edges_and_requests_partial_re
     assert "keep the entire hem in frame" not in prompt
 
 
+def test_cropped_fabric_preview_preserves_source_pixels_without_paid_render(monkeypatch, tmp_path):
+    monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
+    source = Image.new("RGB", (200, 300), "pink")
+    source.paste("navy", (40, 180, 120, 240))
+    plan = {
+        "category": "upper_clothes", "recognized_label": "Cropped top", "cropped_by_frame": True,
+        "box_2d": [500, 100, 1000, 900], "visible_detail_boxes": [[600, 200, 800, 600]],
+    }
+    with (
+        patch.object(studio_pipeline, "analyze_garment_and_build_prompts", return_value=[plan]),
+        patch.object(studio_pipeline, "generate_image_via_flux1") as generate,
+    ):
+        item = studio_pipeline.execute_studio_generation(source, "fabric-detail")["garments"][0]
+    generate.assert_not_called()
+    assert item["validation_metrics"]["validation_scope"] == "source_fabric_detail"
+    with Image.open(tmp_path / item["image"]) as saved:
+        assert saved.crop((984, 994, 1064, 1054)).tobytes() == source.crop((40, 180, 120, 240)).tobytes()
+
+
 def test_inventory_audit_adds_missing_layers_to_generation_queue(monkeypatch, tmp_path):
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
