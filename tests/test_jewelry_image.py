@@ -923,6 +923,70 @@ def test_jewelry_cutout_reports_the_observed_failure(monkeypatch):
         prompt_generator.review_jewelry_fidelity(photo, photo, {"category": "earrings"})
 
 
+@pytest.mark.parametrize(("category", "failed_check", "companions"), [
+    ("necklace", "source_pattern_matches", []),
+    ("earrings", "stand_fully_visible", ["matching necklace"]),
+])
+def test_seedream_review_failure_returns_cutout_to_json_client(monkeypatch, tmp_path, category, failed_check, companions):
+    from app.api import studio_routes
+    from app.core.ai_generation import prompt_generator
+    from app.main import app
+
+    photo = Image.new("RGB", (100, 100), "gray")
+    rejected = Image.new("RGB", (2048, 2048), "red")
+    cutout = Image.new("RGB", (2048, 2048), "white")
+    cutout.paste("gold", (900, 550, 1150, 1400))
+    plan = {
+        "category": category, "item_count": 2 if category == "earrings" else 1,
+        "box_2d": [200, 200, 800, 800], "companion_products": companions, "isolate_product": bool(companions),
+    }
+    stand_review = {
+        "status": "match", "stand_fully_visible": True,
+        "source_colors_match": True, "source_pattern_matches": True, "extra_jewelry": False,
+    }
+    stand_review[failed_check] = False
+    cutout_review = {"status": "match"}
+    vision = Mock(side_effect=[stand_review, cutout_review] if companions else [cutout_review, stand_review])
+    provider = Mock(return_value=(rejected, {"job_id": "gen_rejected", "credits": 3}))
+    render = Mock(return_value=cutout)
+    monkeypatch.setattr(studio_routes, "is_flux1_configured", lambda: True)
+    monkeypatch.setattr(studio_routes, "analyze_jewelry_and_build_prompts", Mock(return_value=plan))
+    monkeypatch.setattr(studio_pipeline, "generate_image_via_flux1", provider)
+    monkeypatch.setattr(studio_pipeline, "has_jewelry_cutout", lambda source: False)
+    monkeypatch.setattr(studio_pipeline, "find_high_contrast_jewelry", Mock(return_value=None))
+    monkeypatch.setattr(studio_pipeline, "render_jewelry_cutout", render)
+    monkeypatch.setattr(prompt_generator, "_jewelry_vision", vision)
+    monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(studio_routes, "OUTPUT_DIR", tmp_path)
+
+    client = TestClient(app)
+    response = client.post(
+        "/api/generate-jewelry",
+        headers={"Accept": "application/json"},
+        data={"generation_mode": "seedream", "response_format": "json", "include_base64": "false"},
+        files={"file": ("jewelry.png", png(photo), "image/png")},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"] == "application/json"
+    payload = response.json()
+    assert payload["diagnostics"]["seedream_job_id"] == "gen_rejected"
+    assert payload["diagnostics"]["seedream_fallback_reason"]
+    assert payload["diagnostics"]["flux1_credits"] == 3
+    provider.assert_called_once()
+    render.assert_called_once()
+    item, = payload["garments"]
+    assert item["presentation_mode"] == "white_background"
+    assert "stand_type" not in item
+    assert item["validation_metrics"]["jewelry_fidelity_review"] == "match"
+    download = client.get(item["output_png_url"])
+    assert download.status_code == 200
+    prefix, encoded = item["output_png_base64"].split(",", 1)
+    assert prefix == "data:image/png;base64"
+    with Image.open(BytesIO(download.content)) as saved, Image.open(BytesIO(base64.b64decode(encoded))) as inline:
+        assert saved.tobytes() == inline.tobytes() == cutout.tobytes()
+
+
 def test_seedream_stand_only_output_is_rejected(monkeypatch, tmp_path):
     from app.core.ai_generation import prompt_generator
 
@@ -939,7 +1003,7 @@ def test_seedream_stand_only_output_is_rejected(monkeypatch, tmp_path):
         studio_pipeline.execute_jewelry_studio_pipeline(
             source, "stand-only", jewelry_plan={"category": "ring", "item_count": 1}, use_seedream=True,
         )
-    assert "A stand alone" in vision.call_args.args[0]
+    assert "A stand alone" in vision.call_args_list[0].args[0]
     provider.assert_called_once()
     assert not list(tmp_path.iterdir())
 
@@ -1081,12 +1145,15 @@ def test_seedream_rejects_a_rotated_silver_band_before_vision_review(monkeypatch
     monkeypatch.setattr(studio_pipeline, "review_jewelry_fidelity", vision)
     monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
 
-    with pytest.raises(studio_pipeline.JewelrySeedreamError, match="rotated away from its source tilt"):
-        studio_pipeline.execute_jewelry_studio_pipeline(
-            source, "rotated-band", jewelry_plan={"category": "ring", "item_count": 1}, use_seedream=True,
-        )
-    vision.assert_not_called()
-    assert not list(tmp_path.iterdir())
+    result = studio_pipeline.execute_jewelry_studio_pipeline(
+        source, "rotated-band", jewelry_plan={"category": "ring", "item_count": 1}, use_seedream=True,
+    )
+    assert "rotated away from its source tilt" in result["diagnostics"]["seedream_fallback_reason"]
+    assert result["garments"][0]["presentation_mode"] == "white_background"
+    vision.assert_called_once()
+    assert not vision.call_args.kwargs
+    with Image.open(tmp_path / "rotated-band_jewelry_ring.png") as saved:
+        assert saved.tobytes() != render.tobytes()
 
 
 def test_jewelry_seedream_requires_provider_key_before_analyzing_upload(monkeypatch):

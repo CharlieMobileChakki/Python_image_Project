@@ -3266,6 +3266,8 @@ def review_jewelry_fidelity(
         "Return the boolean stand_fully_visible in addition to status. Set stand_fully_visible true only when "
         "the whole stand, including all stated parts and its base, is visibly inside the frame. A clipped bar, "
         "floating rail, hidden upright post, or missing base fails the check. "
+        "Allow the jewelry to overlap a small part of its support where it naturally hangs, if all stand parts "
+        "are still identifiable and lie within the frame. "
         if expected_stand else
         "Require the jewelry alone on pure white. Reject if a display stand, holder, hand, or cloth remains. "
     )
@@ -3291,8 +3293,11 @@ def review_jewelry_fidelity(
             "features at corresponding positions in the two images. Set source_colors_match false if any discernible "
             "stone, bead, or metal region changes hue, loses its color, or is replaced by a neutral material. Allow "
             "normal lighting differences that keep the original colors identifiable. Set source_pattern_matches false "
-            "if any discernible motif, engraving, link, stone arrangement, or drop is changed, missing, invented, "
-            "or cannot be confirmed in Image 2. Use inventory notes only to locate details and verify against Image 1. "
+            "if a motif, engraving, link, stone arrangement, or drop clearly identifiable in Image 1 "
+            "is changed, missing, or obscured in Image 2, or if Image 2 invents a detail in a clearly visible "
+            "part of the jewelry. Compare the patterns at equivalent scale and account for minor differences "
+            "in lighting and framing. Ignore the stand and details too indistinct to identify in Image 1. "
+            "Use inventory notes only to locate details and verify against Image 1. "
         )
     evidence = jewelry_design_evidence(plan) if expected_stand else ""
     try:
