@@ -331,7 +331,10 @@ CRITICAL RULES:
 5. Outfit Mode & Separates (STRICT REALITY RULE):
    - LAYERED APPAREL (BLAZER / COAT / JACKET OVER SHIRT / T-SHIRT WITH OR WITHOUT TIE):
      * If the person in the photo is wearing a LAYERED OUTFIT (e.g. an outerwear blazer, suit jacket, coat, or cardigan worn over an inner collared shirt, t-shirt, or top):
-       YOU MUST EXTRACT THEM AS SEPARATE GARMENTS in the "garments" list!
+       Inventory every independently identifiable layer in the "garments" list, including multiple
+       intermediate layers sharing the same category and overlapping boxes. The entries below are examples,
+       not a limit or a template. Inspect from outside to inside at the neckline, front opening, cuffs and hems.
+       Give each layer a distinct label based on its observed fabric, pattern and construction.
        1. Standalone Outerwear Entry: Category "upper_clothes" for the blazer/jacket alone.
            - Set `recognized_label`: e.g. "Formal Black Suit Jacket" or "Pointed Collar Work Jacket".
            - In `garment_description`, describe ONLY the outer jacket (exact collar shape, button placket, pockets, and closure state).
@@ -2288,7 +2291,7 @@ def analyze_garment_and_build_prompts(
 
     model_name = os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini").strip()
     base_url = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
-    b64_jpeg = _encode_image_for_vision(image_rgb)
+    b64_jpeg = _encode_image_for_vision(image_rgb, max_edge=2048, quality=95)
 
     target_norm = (target_garment or "all").strip().lower()
     if target_norm == "upper_clothes":
@@ -2343,7 +2346,7 @@ def analyze_garment_and_build_prompts(
             "       * Entry 2: Matching Bottom (category 'palazzo' | 'sharara' | 'salwar' | 'churidar' | 'pants'), box_2d tightly around the lower legs and ankle hems [e.g. ymin=550..720, ymax=960..1000]! "
             "       * Entry 3 (if visibly worn): Dupatta / Scarf (category 'dupatta'), box_2d tightly around the draped dupatta fabric [e.g. ymin=150..200, ymax=850..950]! "
             "   STRICTLY IGNORE and DO NOT extract any casual/incidental jewelry (such as small rings on fingers, ear studs, thin bracelets, wrist threads) worn by the model. "
-            "   Allowed categories: 'dress', 'upper_clothes', 'pants', 'saree', 'lehenga', 'skirt', 'tie', 'dupatta'. "
+            "   Allowed categories include 'dress', 'upper_clothes', 'pants', 'saree', 'lehenga', 'skirt', 'tie', 'scarf', 'dupatta'. "
             + (
                 "2. STANDALONE JEWELRY SHOWCASE: ONLY if the photo is a dedicated macro jewelry showcase (NOT a casual accessory on a clothed person): "
                 "   - If a dedicated jewelry set (e.g. Necklace AND matching Earrings on display): return multiple entries (necklace, earrings, ring). "
@@ -2352,7 +2355,7 @@ def analyze_garment_and_build_prompts(
                 if allow_jewelry
                 else "2. Exclude all jewelry regardless of size or prominence. "
             )
-            + "3. If the photo contains APPAREL: Categorize as 'upper_clothes', 'pants', 'dress', 'skirt', 'saree', 'lehenga', or 'tie' with full textile weave, dye darkness, and pose straightening. "
+            + "3. For every detected apparel item record its textile weave and dye darkness. "
             "   CRITICAL PULLOVER vs SHIRT & COLOR LOCK: If it is a T-shirt, athletic jersey, or polo, classify it strictly as a PULLOVER with a solid seamless front panel (ZERO buttons down torso). Inspect both sides of the chest for any authentic brand logos, crests, or emblems and describe all of them without omitting any. "
             "   CRITICAL DE-FOLDING & SPOTLESS FABRIC: If the garment is folded diagonally or crumpled on a bed/floor, command full de-folding into a complete symmetrical 3D garment with pristine unsmudged sleeves. "
             "4. Surface Rejection: If placed on a bedsheet, blanket, table, or floor, the surface is 100% BACKGROUND."
@@ -2380,7 +2383,14 @@ def analyze_garment_and_build_prompts(
         "size and readable text; never guess a brand or unreadable lettering. Plain visible regions stay plain; "
         "an occluded region is unknown, not confirmed plain. Do not transfer another garment's details. "
         "Give every item its own tight box_2d and detailed description. Inventory all visible components "
-        "before writing descriptions so later layers are not omitted."
+        "before writing descriptions so later layers are not omitted. For all-mode, reconcile the final garments "
+        "array against every distinct visible layer at each opening. Emit each physical item once, even when "
+        "its visible portions are disconnected by overlapping clothes. Use scarf for a standalone scarf and reserve "
+        "dupatta for a positively identified dupatta. Include partially visible items with identifiable boundaries. "
+        "For each garment, supply visible_detail_boxes as up to three tight normalized [ymin, xmin, ymax, xmax] "
+        "boxes wholly within its own box_2d. Choose patches of actual visible garment pixels that show its "
+        "representative dye and texture or distinguishing pattern, pocket, seam or stitching. Exclude skin, "
+        "background, and overlapping garments from these patches."
     )
     if not allow_jewelry:
         user_instruction += (
@@ -2467,6 +2477,20 @@ def analyze_garment_and_build_prompts(
             return _fallback_garment_plan(target_garment, studio_styling)
 
         target_norm = (target_garment or "all").strip().lower()
+        if not allow_jewelry:
+            unique_items = []
+            seen_items = set()
+            for item in items:
+                bounds = reference_box_pixels(image_rgb, item.get("box_2d"))
+                label = re.sub(r"\W+", " ", str(item.get("recognized_label") or "").casefold()).strip()
+                category = str(item.get("category") or "").strip().lower()
+                identity = (category, label, bounds)
+                if label and bounds:
+                    if identity in seen_items:
+                        continue
+                    seen_items.add(identity)
+                unique_items.append(item)
+            items = unique_items
         items = _consolidate_single_outfit_with_dupatta(items, target_norm=target_norm)
         results: list[dict[str, Any]] = []
 
@@ -2684,6 +2708,7 @@ def analyze_garment_and_build_prompts(
                     "includes_dupatta": includes_dupatta,
                     "dupatta_description": dupatta_description or "",
                     "wearer_exclusion_boxes": parsed.get("wearer_exclusion_boxes"),
+                    "visible_detail_boxes": item.get("visible_detail_boxes"),
                     "negative_constraints": negative_constraints,
                     "prompt": final_prompt_str,
                     "prompt_source": f"openai:{model_name}",
@@ -3008,10 +3033,10 @@ def jewelry_design_evidence(plan: dict[str, Any]) -> str:
     ))[:1000]
 
 
-def _jewelry_vision(instruction: str, request: str, *images: Image.Image) -> dict[str, Any]:
+def _compare_product_images(instruction: str, request: str, *images: Image.Image) -> dict[str, Any]:
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
     if not api_key:
-        raise RuntimeError("Jewelry vision is unavailable. Configure OPENAI_API_KEY.")
+        raise RuntimeError("Product vision is unavailable. Configure OPENAI_API_KEY.")
     model = os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini").strip()
     base_url = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
     content = [{"type": "text", "text": request}]
@@ -3044,8 +3069,31 @@ def _jewelry_vision(instruction: str, request: str, *images: Image.Image) -> dic
         response.raise_for_status()
     result = json.loads(response.json()["choices"][0]["message"]["content"])
     if not isinstance(result, dict):
-        raise ValueError("Jewelry Vision did not return an object.")
+        raise ValueError("Product Vision did not return an object.")
     return result
+
+
+def _jewelry_vision(instruction: str, request: str, *images: Image.Image) -> dict[str, Any]:
+    return _compare_product_images(instruction, request, *images)
+
+
+def review_cloth_fidelity(
+    source: Image.Image, output: Image.Image, plan: dict[str, Any],
+) -> list[str]:
+    result = _compare_product_images(
+        "Compare a catalog reconstruction to an original garment photo. Judge only the visible evidence "
+        "for the selected garment. Allow changes to pose and background while comparing relative dye "
+        "darkness and wash gradients, fabric texture, pattern scale and placement, construction, "
+        "pockets, stitching, trim and logos. Check that the output contains only that garment and no wearer. "
+        'Return {"mismatches": ["specific observed difference"]} or an empty array for a match.',
+        f"Image 1 is the source. Image 2 is the catalog output. "
+        f"Selected garment: {plan.get('recognized_label')}. {plan.get('garment_description', '')}",
+        source, output,
+    )
+    issues = result.get("mismatches")
+    if not isinstance(issues, list) or any(not isinstance(issue, str) or not issue.strip() for issue in issues):
+        raise ValueError("Invalid garment fidelity comparison.")
+    return [issue.strip()[:400] for issue in issues]
 
 
 def _finalize_jewelry_plan(plan: dict[str, Any], custom_prompt: str | None) -> dict[str, Any]:

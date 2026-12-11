@@ -24,6 +24,7 @@ from app.core.ai_generation.prompt_generator import (
     SOURCE_POSE_JEWELRY_STANDS,
     jewelry_design_evidence,
     jewelry_stand_for_product,
+    review_cloth_fidelity,
     review_jewelry_fidelity,
 )
 from app.core.image_processing import (
@@ -58,7 +59,7 @@ _UPPER_SEPARATES = {
     "upper_clothes", "shirt", "tshirt", "t-shirt", "top", "blouse", "waistcoat", "vest", "blazer", "jacket", "coat", "hoodie",
 }
 _TROUSER_SEPARATES = {"pants", "trousers", "jeans", "chinos", "shorts"}
-_SEPARATE_CROP_CATEGORIES = _UPPER_SEPARATES | _TROUSER_SEPARATES | {"skirt", "tie"}
+_SEPARATE_CROP_CATEGORIES = _UPPER_SEPARATES | _TROUSER_SEPARATES | {"skirt", "tie", "scarf", "stole", "shawl", "dupatta"}
 
 
 def _sha256_bytes(data: bytes) -> str:
@@ -438,6 +439,12 @@ def _process_single_planned_garment(
         require_native_size=not is_jewelry,
     )
     generated_raw, gpu_meta = generate_image_via_flux1(prompt=studio_prompt, **generation_options)
+    fidelity_issues = None
+    if not is_jewelry and not is_complete_outfit and str(plan.get("prompt_source", "")).startswith("openai:"):
+        try:
+            fidelity_issues = review_cloth_fidelity(image_rgb, generated_raw, plan)
+        except Exception:
+            logger.warning("Cloth fidelity comparison failed for %s %s.", job_id, g_id, exc_info=True)
     if is_complete_outfit and detect_human_presence(generated_raw):
         logger.info("Rejecting outfit %s because the generated image still shows a wearer.", job_id)
         raise RuntimeError("Cloth Studio could not remove the wearer from the outfit. No catalog image was saved.")
@@ -467,6 +474,15 @@ def _process_single_planned_garment(
             }
         else:
             val_res = validate_product_output(item_ref_image, final_output, expected_count=1, plan=plan)
+            if fidelity_issues:
+                val_res.update(
+                    verified=False, quality_tier="rejected",
+                    errors=[*(val_res.get("errors") or []), *fidelity_issues],
+                )
+            elif fidelity_issues is None and str(plan.get("prompt_source", "")).startswith("openai:"):
+                if val_res.get("quality_tier") != "rejected":
+                    val_res.update(verified=False, quality_tier="needs_review")
+                val_res["errors"] = [*(val_res.get("errors") or []), "Source-image fidelity comparison unavailable."]
     postprocess_ms = round((time.perf_counter() - t_post_start) * 1000, 2)
 
     val_conf = val_res.get("mask_quality", None if is_complete_outfit else 0.98)
@@ -577,6 +593,11 @@ def build_seedream_cloth_prompt(plan: dict[str, Any]) -> str:
     lines = [
         "Create one front-facing apparel catalog photograph using the reference clothing as the product.",
         f"Product: {subject}.",
+        "Use the photographed fabric as the authority for dye darkness, regional wash, weave, and contrast stitching. "
+        "Preserve local fading and the original pattern's color sequence, repeat size, orientation, and placement "
+        "across visible panels. Keep the exact observed neckline height and shape, pocket geometry, seam paths "
+        "and closures. Use close-ups for surface details only and the first image for garment construction. "
+        "Extend the observed design conservatively into hidden areas.",
         "Show the complete garment by itself in a ghost mannequin presentation, with empty garment openings "
         "and generous margins on a seamless pure white studio background. Match original colors, silhouette, "
         "construction, fabric texture, embroidery, borders, buttons, closures and visible graphics. "
@@ -600,11 +621,14 @@ def build_seedream_cloth_prompt(plan: dict[str, Any]) -> str:
         isolation = "Isolate exactly one standalone necktie or bow tie. Omit the shirt, collar, vest and jacket behind it."
     elif category == "skirt":
         isolation = "Isolate exactly one skirt from its waistband to its hem. Omit the top and any other garments."
+    elif category in {"scarf", "stole", "shawl", "dupatta"} and not plan.get("outfit_component_count"):
+        isolation = "Isolate only the selected draped textile. Show its fabric and edges without a torso or adjacent layers."
     if isolation:
         lines.insert(1, isolation)
     for trim in (plan.get("mounted_trim") or [])[:3]:
         lines.append(f"Required visible garment-mounted detail: {trim['description'][:400]}. Retain it on this garment.")
     for field in ("neckline", "collar_style", "sleeve_length", "closure_state", "trouser_fit", "wash_and_finish",
+                  "closure_type", "fabric_appearance", "surface_finish", "colour_palette", "logo_and_graphics",
                   "pattern_and_embroidery", "distinctive_details", "asymmetric_features", "dupatta_description"):
         if detail := plan.get(field):
             lines.append(f"{field.replace('_', ' ')}: {str(detail)[:400]}.")
@@ -620,10 +644,11 @@ def build_seedream_cloth_prompt(plan: dict[str, Any]) -> str:
 def build_seedream_cloth_inputs(
     source: Image.Image, plan: dict[str, Any], garment_reference: Image.Image,
 ) -> tuple[Image.Image | list[Image.Image], str]:
-    """Send the whole garment and close-ups of localized trim on that garment."""
+    """Send the garment in context and close-ups of its visible details."""
     prompt = build_seedream_cloth_prompt(plan)
     garment_bounds = reference_box_pixels(source, plan.get("box_2d"))
     references = [garment_reference]
+    trim_count = 0
     if garment_bounds:
         gx1, gy1, gx2, gy2 = garment_bounds
         for trim in (plan.get("mounted_trim") or [])[:3]:
@@ -637,12 +662,22 @@ def build_seedream_cloth_inputs(
             references.append(source.crop((
                 max(gx1, x1 - pad), max(gy1, y1 - pad), min(gx2, x2 + pad), min(gy2, y2 + pad),
             )))
+            trim_count += 1
+        detail_boxes = plan.get("visible_detail_boxes")
+        for box in detail_boxes[:3] if isinstance(detail_boxes, list) else []:
+            if len(references) >= 4:
+                break
+            bounds = reference_box_pixels(source, box, min_size=16)
+            if bounds and gx1 <= bounds[0] < bounds[2] <= gx2 and gy1 <= bounds[1] < bounds[3] <= gy2:
+                references.append(source.crop(bounds))
     if len(references) == 1:
         return garment_reference, prompt
-    prompt += (
-        "\n<image1> shows the whole garment. The following images are close-ups of original trim on that same garment. "
-        "Use them to keep the mounting points and fine details in their original locations."
-    )
+    prompt += "\n<image1> shows the target garment in context."
+    for index in range(2, len(references) + 1):
+        if index <= trim_count + 1:
+            prompt += f" <image{index}> shows original trim on this garment. Preserve its mounting and fine details."
+        else:
+            prompt += f" <image{index}> shows visible fabric on this garment. Match its dye, weave and construction."
     return references, prompt
 
 

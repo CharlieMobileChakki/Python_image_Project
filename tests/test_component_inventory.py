@@ -16,6 +16,9 @@ from app.core.pipeline import studio_pipeline
     [("upper_clothes", "Cotton shirt"), ("pants", "Straight denim jeans")],
     [("upper_clothes", "Suit jacket"), ("upper_clothes", "Waistcoat"),
      ("upper_clothes", "Dress shirt"), ("tie", "Silk necktie"), ("pants", "Suit trousers")],
+    [("upper_clothes", "Overcoat"), ("upper_clothes", "Field jacket"),
+     ("upper_clothes", "Quilted vest"), ("upper_clothes", "Plaid shirt"),
+     ("upper_clothes", "Knit turtleneck"), ("scarf", "Patterned scarf"), ("pants", "Cargo jeans")],
 ])
 def test_vision_inventory_preserves_all_independent_components(monkeypatch, components):
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
@@ -25,7 +28,7 @@ def test_vision_inventory_preserves_all_independent_components(monkeypatch, comp
         for category, label in components
     ]
     response = MagicMock()
-    inventory = {"garments": garments, "tie_visible": any(category == "tie" for category, _ in components)}
+    inventory = {"garments": [*garments, garments[0]], "tie_visible": any(category == "tie" for category, _ in components)}
     response.json.return_value = {"choices": [{"message": {"content": json.dumps(inventory)}}]}
     with patch("app.core.ai_generation.prompt_generator.httpx.Client") as client:
         client.return_value.__enter__.return_value.post.return_value = response
@@ -137,3 +140,36 @@ def test_waistcoat_chain_stays_with_its_garment_in_seedream_request(monkeypatch,
     assert detail.getpixel((detail.width // 2, detail.height // 2)) == (255, 215, 0)
     assert chain not in shirt["prompt"]
     assert isinstance(shirt["reference_image"], Image.Image)
+
+
+@pytest.mark.parametrize("matches", [True, False])
+def test_cloth_submits_once_even_when_fidelity_review_fails(monkeypatch, tmp_path, matches):
+    monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
+    source = Image.new("RGB", (200, 300), "navy")
+    initial = Image.new("RGB", (2048, 2048), "lightblue")
+    plan = {
+        "category": "pants",
+        "recognized_label": "Cargo jeans",
+        "prompt_source": "openai:test",
+        "box_2d": [100, 100, 950, 900],
+        "visible_detail_boxes": [[300, 200, 500, 500], [0, 0, 300, 300]],
+    }
+    mismatch = ["The denim wash is too light."]
+    with (
+        patch.object(studio_pipeline, "analyze_garment_and_build_prompts", return_value=[plan]),
+        patch.object(studio_pipeline, "generate_image_via_flux1", return_value=(initial, {})) as generate,
+        patch.object(studio_pipeline, "review_cloth_fidelity", return_value=[] if matches else mismatch),
+        patch.object(studio_pipeline, "validate_product_output", return_value={"verified": True}),
+    ):
+        item = studio_pipeline.execute_studio_generation(source, "wash-test")["garments"][0]
+
+    generate.assert_called_once()
+    first = generate.call_args.kwargs
+    assert len(first["reference_image"]) == 2
+    assert first["reference_image"][1].size == (60, 60)
+    assert item["validation_metrics"]["verified"] is matches
+    if not matches:
+        assert item["validation_metrics"]["quality_tier"] == "rejected"
+        assert mismatch[0] in item["validation_errors"]
+    with Image.open(tmp_path / item["image"]) as saved:
+        assert saved.getpixel((0, 0)) == initial.getpixel((0, 0))
