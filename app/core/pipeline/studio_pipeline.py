@@ -597,6 +597,8 @@ def build_seedream_cloth_prompt(plan: dict[str, Any]) -> str:
         "Preserve local fading and the original pattern's color sequence, repeat size, orientation, and placement "
         "across visible panels. Keep the exact observed neckline height and shape, pocket geometry, seam paths "
         "and closures. Use close-ups for surface details only and the first image for garment construction. "
+        "Keep open fronts open and preserve the observed lapel outline and fastening positions. "
+        "Retain the fabric's original grain and tonal variation under the new lighting. "
         "Extend the observed design conservatively into hidden areas.",
         "Show the complete garment by itself in a ghost mannequin presentation, with empty garment openings "
         "and generous margins on a seamless pure white studio background. Match original colors, silhouette, "
@@ -625,10 +627,15 @@ def build_seedream_cloth_prompt(plan: dict[str, Any]) -> str:
         isolation = "Isolate only the selected draped textile. Show its fabric and edges without a torso or adjacent layers."
     if isolation:
         lines.insert(1, isolation)
+    details = plan.get("distinctive_details")
+    if isinstance(details, dict):
+        for field in ("pockets", "stitching", "reinforcement_panels"):
+            if detail := details.get(field):
+                lines.append(f"Preserve observed {field}: {str(detail)[:300]}.")
     for trim in (plan.get("mounted_trim") or [])[:3]:
         lines.append(f"Required visible garment-mounted detail: {trim['description'][:400]}. Retain it on this garment.")
     for field in ("neckline", "collar_style", "sleeve_length", "closure_state", "trouser_fit", "wash_and_finish",
-                  "closure_type", "fabric_appearance", "surface_finish", "colour_palette", "logo_and_graphics",
+                  "closure_type", "button_arrangement", "hem_style", "fabric_appearance", "surface_finish", "colour_palette", "logo_and_graphics",
                   "pattern_and_embroidery", "distinctive_details", "asymmetric_features", "dupatta_description"):
         if detail := plan.get(field):
             lines.append(f"{field.replace('_', ' ')}: {str(detail)[:400]}.")

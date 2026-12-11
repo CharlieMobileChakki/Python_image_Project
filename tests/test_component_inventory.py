@@ -7,6 +7,7 @@ from PIL import Image
 from app.core.ai_generation.prompt_generator import (
     _consolidate_single_outfit_with_dupatta,
     analyze_garment_and_build_prompts,
+    review_cloth_fidelity,
 )
 from app.core.pipeline import studio_pipeline
 
@@ -173,3 +174,62 @@ def test_cloth_submits_once_even_when_fidelity_review_fails(monkeypatch, tmp_pat
         assert mismatch[0] in item["validation_errors"]
     with Image.open(tmp_path / item["image"]) as saved:
         assert saved.getpixel((0, 0)) == initial.getpixel((0, 0))
+
+
+def test_cloth_review_uses_target_crop_without_assuming_inventory_description():
+    source = Image.new("RGB", (200, 300), "navy")
+    output = Image.new("RGB", (200, 200), "white")
+    plan = {
+        "category": "coat",
+        "box_2d": [100, 200, 900, 800],
+        "garment_description": "Fully buttoned coat",
+    }
+    with patch(
+        "app.core.ai_generation.prompt_generator._compare_product_images",
+        return_value={"mismatches": []},
+    ) as compare:
+        assert review_cloth_fidelity(source, output, plan) == []
+
+    _, request, full, rendered, detail = compare.call_args.args
+    assert full is source and rendered is output
+    assert detail.size == (120, 240)
+    assert "Fully buttoned coat" not in request
+
+
+def test_inventory_audit_adds_missing_layers_to_generation_queue(monkeypatch, tmp_path):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
+    source = Image.new("RGB", (500, 750), "grey")
+    garments = [
+        {"category": category, "recognized_label": label, "garment_description": label, "box_2d": bounds}
+        for category, label, bounds in [
+            ("upper_clothes", "Overcoat", [100, 120, 820, 880]),
+            ("upper_clothes", "Puffer", [130, 260, 550, 740]),
+            ("upper_clothes", "Sweater", [140, 410, 480, 590]),
+            ("pants", "Jeans", [480, 300, 960, 710]),
+            ("upper_clothes", "Plaid shirt", [210, 340, 590, 650]),
+            ("scarf", "Patterned scarf", [110, 230, 470, 730]),
+        ]
+    ]
+    responses = []
+    for inventory in ({"garments": garments[:4]}, {"missing_garments": [garments[0], *garments[4:]]}):
+        response = MagicMock()
+        response.json.return_value = {"choices": [{"message": {"content": json.dumps(inventory)}}]}
+        responses.append(response)
+
+    with (
+        patch("app.core.ai_generation.prompt_generator.httpx.Client") as client,
+        patch.object(studio_pipeline, "generate_image_via_flux1",
+                     return_value=(Image.new("RGB", (2048, 2048), "white"), {})) as generate,
+        patch.object(studio_pipeline, "review_cloth_fidelity", return_value=[]),
+        patch.object(studio_pipeline, "validate_product_output", return_value={"verified": True}),
+    ):
+        post = client.return_value.__enter__.return_value.post
+        post.side_effect = responses
+        result = studio_pipeline.execute_studio_generation(source, "layer-audit")
+
+    assert post.call_count == 2
+    assert result["total_detected"] == result["total_extracted"] == generate.call_count == 6
+    assert [item["recognized_label"] for item in result["garments"]] == [
+        garment["recognized_label"] for garment in garments
+    ]

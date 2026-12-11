@@ -2387,6 +2387,11 @@ def analyze_garment_and_build_prompts(
         "array against every distinct visible layer at each opening. Emit each physical item once, even when "
         "its visible portions are disconnected by overlapping clothes. Use scarf for a standalone scarf and reserve "
         "dupatta for a positively identified dupatta. Include partially visible items with identifiable boundaries. "
+        "Trace each layer from collar or waistband to its own visible edges before attributing details. "
+        "Distinguish coat lining from a separate inner jacket. Record how the actual front edges meet or diverge. "
+        "Visible buttons on one side of a gap do not establish fastening. Mark obscured lapels, buttons and pocket "
+        "openings as unknown. Describe fabric color from representative midtones, with highlights, shadow, and "
+        "local fading recorded separately. Keep schema example values out of the result unless observed. "
         "For each garment, supply visible_detail_boxes as up to three tight normalized [ymin, xmin, ymax, xmax] "
         "boxes wholly within its own box_2d. Choose patches of actual visible garment pixels that show its "
         "representative dye and texture or distinguishing pattern, pocket, seam or stitching. Exclude skin, "
@@ -2440,6 +2445,20 @@ def analyze_garment_and_build_prompts(
             },
         ],
     }
+    if not allow_jewelry and target_norm == "all" and image_rgb.height > image_rgb.width * 1.2:
+        width, height = image_rgb.size
+        if height >= 640:
+            content = payload["messages"][1]["content"]
+            content[0]["text"] += (
+                " Image 1 is the full photo. Images 2 and 3 are overlapping upper and lower crops of that same "
+                "photo for checking layer boundaries and textile detail. Count products once across the images "
+                "and use Image 1 coordinates for every box."
+            )
+            for crop in ((0, 0, width, round(height * 0.65)), (0, round(height * 0.4), width, height)):
+                detail = _encode_image_for_vision(image_rgb.crop(crop), max_edge=1536, quality=95)
+                content.append({"type": "image_url", "image_url": {
+                    "url": f"data:image/jpeg;base64,{detail}", "detail": "high",
+                }})
 
     try:
         with httpx.Client(timeout=35.0) as client:
@@ -2457,6 +2476,56 @@ def analyze_garment_and_build_prompts(
         raw_content = data["choices"][0]["message"]["content"]
         parsed = json.loads(raw_content)
         items = parsed.get("garments", [])
+        if (
+            not allow_jewelry and target_norm == "all" and isinstance(items, list)
+            and (len(items) > 1 or len(payload["messages"][1]["content"]) > 2)
+        ):
+            existing = [
+                {key: item.get(key) for key in ("category", "recognized_label", "garment_description", "box_2d")}
+                for item in items if isinstance(item, dict)
+            ]
+            audit_content = [
+                {
+                    "type": "text",
+                    "text": (
+                        'Audit the clothing inventory below against the photo and return JSON with "missing_garments" '
+                        'and "tie_visible". Return only distinct, visibly identifiable garments omitted from the list. '
+                        'Check each layer from outside to inside, including standalone draped textiles. Look along '
+                        'necklines, front openings, cuffs and hems. Require visible evidence of a separate item. '
+                        'A panel, lining or disconnected visible part of a listed garment is part of that garment. '
+                        'Exclude jewelry, footwear and bags. Use the existing garment schema for each addition, '
+                        'including its own box_2d and visible_detail_boxes normalized to image 1, the full photo. '
+                        'Any other images are crops of the same photo. Return an empty array when no item is missing. '
+                        'Set tie_visible true only if a distinct necktie or bow tie is visible. '
+                        'Existing inventory: ' + json.dumps(existing, ensure_ascii=False)
+                    ),
+                },
+                *payload["messages"][1]["content"][1:],
+            ]
+            try:
+                with httpx.Client(timeout=35.0) as client:
+                    audit_response = client.post(
+                        f"{base_url}/chat/completions",
+                        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                        json={
+                            **payload,
+                            "messages": [payload["messages"][0], {"role": "user", "content": audit_content}],
+                        },
+                    )
+                    audit_response.raise_for_status()
+                audit = json.loads(audit_response.json()["choices"][0]["message"]["content"])
+                missing = audit.get("missing_garments") if isinstance(audit, dict) else None
+                if isinstance(missing, list):
+                    additions = [
+                        item for item in missing
+                        if isinstance(item, dict) and item.get("recognized_label") and item.get("category")
+                        and reference_box_pixels(image_rgb, item.get("box_2d"), min_size=8)
+                    ]
+                    items = [*items, *additions]
+                    if audit.get("tie_visible") is True:
+                        parsed["tie_visible"] = True
+            except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
+                logger.warning("Cloth inventory audit unavailable. Using the initial inventory.")
         if not allow_jewelry and target_norm in {"all", "tie"} and isinstance(items, list):
             confirmed_items = []
             seen_tie_bounds = set()
@@ -3080,15 +3149,22 @@ def _jewelry_vision(instruction: str, request: str, *images: Image.Image) -> dic
 def review_cloth_fidelity(
     source: Image.Image, output: Image.Image, plan: dict[str, Any],
 ) -> list[str]:
+    bounds = reference_box_pixels(source, plan.get("box_2d"))
+    detail = (source.crop(bounds),) if bounds else ()
     result = _compare_product_images(
         "Compare a catalog reconstruction to an original garment photo. Judge only the visible evidence "
         "for the selected garment. Allow changes to pose and background while comparing relative dye "
         "darkness and wash gradients, fabric texture, pattern scale and placement, construction, "
-        "pockets, stitching, trim and logos. Check that the output contains only that garment and no wearer. "
+        "pockets, stitching, trim and logos. Trace the target's own edges before assigning features to it. "
+        "Separate open front edges and visible buttons from actual button fastening. Report a mismatch only "
+        "when the corresponding source feature is clearly visible on this layer. Treat occluded details as "
+        "unknown. Check that the output contains only that garment and no wearer. "
         'Return {"mismatches": ["specific observed difference"]} or an empty array for a match.',
-        f"Image 1 is the source. Image 2 is the catalog output. "
-        f"Selected garment: {plan.get('recognized_label')}. {plan.get('garment_description', '')}",
-        source, output,
+        "Image 1 is the full source. Image 2 is the catalog output. "
+        + ("Image 3 zooms in on the target region of Image 1 and can include neighboring layers. " if detail else "")
+        + f"Locate the selected layer: {plan.get('category')}. Its normalized source bounds are {plan.get('box_2d')}. "
+        "Determine its design directly from the photos.",
+        source, output, *detail,
     )
     issues = result.get("mismatches")
     if not isinstance(issues, list) or any(not isinstance(issue, str) or not issue.strip() for issue in issues):
