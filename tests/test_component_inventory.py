@@ -186,7 +186,7 @@ def test_cloth_review_uses_target_crop_without_assuming_inventory_description():
     }
     with patch(
         "app.core.ai_generation.prompt_generator._compare_product_images",
-        return_value={"mismatches": []},
+        return_value={"target_mismatches": []},
     ) as compare:
         assert review_cloth_fidelity(source, output, plan) == []
 
@@ -194,6 +194,16 @@ def test_cloth_review_uses_target_crop_without_assuming_inventory_description():
     assert full is source and rendered is output
     assert detail.size == (120, 240)
     assert "Fully buttoned coat" not in request
+
+
+def test_frame_cropped_garment_preserves_reference_edges_and_requests_partial_render():
+    source = Image.new("RGB", (200, 300), "navy")
+    plan = {"category": "upper_clothes", "cropped_by_frame": True, "box_2d": [500, 100, 1000, 900]}
+    reference = studio_pipeline.prepare_cloth_reference(source, plan, 1)
+    assert reference.size == (160, 150)
+    prompt = studio_pipeline.build_seedream_cloth_prompt(plan)
+    assert "isolate only the photographed portion" in prompt
+    assert "keep the entire hem in frame" not in prompt
 
 
 def test_inventory_audit_adds_missing_layers_to_generation_queue(monkeypatch, tmp_path):
@@ -204,7 +214,7 @@ def test_inventory_audit_adds_missing_layers_to_generation_queue(monkeypatch, tm
         {"category": category, "recognized_label": label, "garment_description": label, "box_2d": bounds}
         for category, label, bounds in [
             ("upper_clothes", "Overcoat", [100, 120, 820, 880]),
-            ("upper_clothes", "Puffer", [130, 260, 550, 740]),
+            ("upper_clothes", "Navy blue puffer jacket", [130, 260, 550, 740]),
             ("upper_clothes", "Sweater", [140, 410, 480, 590]),
             ("pants", "Jeans", [480, 300, 960, 710]),
             ("upper_clothes", "Plaid shirt", [210, 340, 590, 650]),
@@ -212,7 +222,20 @@ def test_inventory_audit_adds_missing_layers_to_generation_queue(monkeypatch, tm
         ]
     ]
     responses = []
-    for inventory in ({"garments": garments[:4]}, {"missing_garments": [garments[0], *garments[4:]]}):
+    aliases = [
+        {**garments[2], "recognized_label": "Cream knit pullover", "box_2d": [155, 430, 460, 580]},
+    ]
+    for inventory in (
+        {"garments": [*garments[:4], *aliases]},
+        {
+            "missing_garments": [
+                garments[0], *garments[4:],
+                {**garments[1], "category": "vest", "recognized_label": "Navy blue puffer vest",
+                 "box_2d": [170, 290, 500, 710]},
+            ],
+            "duplicate_entries": [{"drop_index": 4, "keep_index": 2}],
+        },
+    ):
         response = MagicMock()
         response.json.return_value = {"choices": [{"message": {"content": json.dumps(inventory)}}]}
         responses.append(response)

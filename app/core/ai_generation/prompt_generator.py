@@ -2249,6 +2249,17 @@ def _consolidate_single_outfit_with_dupatta(
     return [primary] + ignored
 
 
+def _overlapping_garment_boxes(first: tuple[int, ...], second: tuple[int, ...]) -> bool:
+    left, top, right, bottom = first
+    other_left, other_top, other_right, other_bottom = second
+    overlap = max(0, min(right, other_right) - max(left, other_left)) * max(
+        0, min(bottom, other_bottom) - max(top, other_top)
+    )
+    first_area = (right - left) * (bottom - top)
+    second_area = (other_right - other_left) * (other_bottom - other_top)
+    return overlap >= 0.8 * min(first_area, second_area) and overlap >= 0.4 * max(first_area, second_area)
+
+
 def analyze_garment_and_build_prompts(
     image_rgb: Image.Image,
     target_garment: str = "all",
@@ -2374,6 +2385,8 @@ def analyze_garment_and_build_prompts(
         "there is evidence of a one-piece primary garment; length alone does not prove one-piece construction. "
         "For each item record visible_regions, occluded_regions and unknown_attributes; do not describe "
         "hidden construction as observed fact or infer garment cut from the wearer's gender. "
+        'Set "cropped_by_frame" true when the image boundary cuts through the garment and leaves its true '
+        "hem, cuff, or other edge outside the photo. In that case describe the visible portion only. "
         "PER-ITEM FIDELITY AUDIT: Record exact visible silhouette, rise, waistband, hip/thigh/knee/hem "
         "proportions, length, closures, pocket positions, seams and stitching. For denim distinguish "
         "cut from wash: preserve taper/flare and actual wash gradients, whiskering, distressing and raw hems. "
@@ -2394,7 +2407,9 @@ def analyze_garment_and_build_prompts(
         "local fading recorded separately. Keep schema example values out of the result unless observed. "
         "For each garment, supply visible_detail_boxes as up to three tight normalized [ymin, xmin, ymax, xmax] "
         "boxes wholly within its own box_2d. Choose patches of actual visible garment pixels that show its "
-        "representative dye and texture or distinguishing pattern, pocket, seam or stitching. Exclude skin, "
+        "representative dye and texture or distinguishing pattern, pocket, seam or stitching. For repeating "
+        "patterns, make the first patch include a complete repeat if visible, with the broad and narrow bands "
+        "and all their colors. Record their relative widths and how the fabric surface changes their edges. Exclude skin, "
         "background, and overlapping garments from these patches."
     )
     if not allow_jewelry:
@@ -2481,15 +2496,23 @@ def analyze_garment_and_build_prompts(
             and (len(items) > 1 or len(payload["messages"][1]["content"]) > 2)
         ):
             existing = [
-                {key: item.get(key) for key in ("category", "recognized_label", "garment_description", "box_2d")}
-                for item in items if isinstance(item, dict)
+                {
+                    "index": index,
+                    **{key: item.get(key) for key in ("category", "recognized_label", "garment_description", "box_2d")},
+                }
+                for index, item in enumerate(items) if isinstance(item, dict)
             ]
             audit_content = [
                 {
                     "type": "text",
                     "text": (
                         'Audit the clothing inventory below against the photo and return JSON with "missing_garments" '
-                        'and "tie_visible". Return only distinct, visibly identifiable garments omitted from the list. '
+                        '"duplicate_entries", and "tie_visible". Each duplicate entry is an object with '
+                        'integer "drop_index" and "keep_index" from the indexed inventory. Map each duplicate '
+                        'directly to the best-supported entry for that physical garment. Different labels, '
+                        'sleeve guesses or crop extents can describe the same visible garment. Require separately '
+                        'traceable fabric boundaries before counting two garments of similar appearance. '
+                        'Return only distinct, visibly identifiable garments omitted from the list in missing_garments. '
                         'Check each layer from outside to inside, including standalone draped textiles. Look along '
                         'necklines, front openings, cuffs and hems. Require visible evidence of a separate item. '
                         'A panel, lining or disconnected visible part of a listed garment is part of that garment. '
@@ -2515,6 +2538,19 @@ def analyze_garment_and_build_prompts(
                     audit_response.raise_for_status()
                 audit = json.loads(audit_response.json()["choices"][0]["message"]["content"])
                 missing = audit.get("missing_garments") if isinstance(audit, dict) else None
+                duplicates = audit.get("duplicate_entries") if isinstance(audit, dict) else None
+                if isinstance(duplicates, list):
+                    duplicate_indices = {}
+                    for entry in duplicates:
+                        if not isinstance(entry, dict):
+                            continue
+                        drop, keep = entry.get("drop_index"), entry.get("keep_index")
+                        if type(drop) is int and type(keep) is int and 0 <= drop < len(items) and 0 <= keep < len(items) and drop != keep:
+                            duplicate_indices[drop] = keep
+                    items = [
+                        item for index, item in enumerate(items)
+                        if index not in duplicate_indices or duplicate_indices[index] in duplicate_indices
+                    ]
                 if isinstance(missing, list):
                     additions = [
                         item for item in missing
@@ -2549,6 +2585,7 @@ def analyze_garment_and_build_prompts(
         if not allow_jewelry:
             unique_items = []
             seen_items = set()
+            localized_labels = {}
             for item in items:
                 bounds = reference_box_pixels(image_rgb, item.get("box_2d"))
                 label = re.sub(r"\W+", " ", str(item.get("recognized_label") or "").casefold()).strip()
@@ -2558,6 +2595,20 @@ def analyze_garment_and_build_prompts(
                     if identity in seen_items:
                         continue
                     seen_items.add(identity)
+                    # Layer labels can disagree on cut when an outer garment hides the sleeves.
+                    # Keep the visible textile descriptors in the key, such as "navy blue puffer".
+                    descriptor, cut = label.rsplit(" ", 1) if " " in label else ("", label)
+                    family = None
+                    if cut in {"jacket", "vest", "gilet", "waistcoat"} and {"puffer", "quilted"} & set(descriptor.split()):
+                        family = "padded_outerwear"
+                    elif cut in {"sweater", "pullover", "jumper"} and descriptor:
+                        family = "knitwear"
+                    key = (family, descriptor)
+                    if family:
+                        prior_bounds = localized_labels.setdefault(key, [])
+                        if any(_overlapping_garment_boxes(bounds, prior) for prior in prior_bounds):
+                            continue
+                        prior_bounds.append(bounds)
                 unique_items.append(item)
             items = unique_items
         items = _consolidate_single_outfit_with_dupatta(items, target_norm=target_norm)
@@ -2772,6 +2823,7 @@ def analyze_garment_and_build_prompts(
                     "ensemble_role": ensemble_role,
                     "matching_set_id": matching_set_id,
                     "visible_regions": visible_regions,
+                    "cropped_by_frame": item.get("cropped_by_frame") is True,
                     "occluded_regions": occluded_regions,
                     "unknown_attributes": unknown_attributes,
                     "includes_dupatta": includes_dupatta,
@@ -3158,15 +3210,17 @@ def review_cloth_fidelity(
         "pockets, stitching, trim and logos. Trace the target's own edges before assigning features to it. "
         "Separate open front edges and visible buttons from actual button fastening. Report a mismatch only "
         "when the corresponding source feature is clearly visible on this layer. Treat occluded details as "
-        "unknown. Check that the output contains only that garment and no wearer. "
-        'Return {"mismatches": ["specific observed difference"]} or an empty array for a match.',
+        "unknown. Other garments visible through an open front or layered over the target must be absent from "
+        "the isolated output. Their absence is expected. Compare the target's design independently of outfit "
+        "complexity. Check that the output contains only that garment and no wearer. "
+        'Return {"target_mismatches": ["specific observed difference in the isolated target"]} or an empty array.',
         "Image 1 is the full source. Image 2 is the catalog output. "
         + ("Image 3 zooms in on the target region of Image 1 and can include neighboring layers. " if detail else "")
         + f"Locate the selected layer: {plan.get('category')}. Its normalized source bounds are {plan.get('box_2d')}. "
         "Determine its design directly from the photos.",
         source, output, *detail,
     )
-    issues = result.get("mismatches")
+    issues = result.get("target_mismatches")
     if not isinstance(issues, list) or any(not isinstance(issue, str) or not issue.strip() for issue in issues):
         raise ValueError("Invalid garment fidelity comparison.")
     return [issue.strip()[:400] for issue in issues]

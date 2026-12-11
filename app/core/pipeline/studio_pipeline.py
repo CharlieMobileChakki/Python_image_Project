@@ -483,6 +483,13 @@ def _process_single_planned_garment(
                 if val_res.get("quality_tier") != "rejected":
                     val_res.update(verified=False, quality_tier="needs_review")
                 val_res["errors"] = [*(val_res.get("errors") or []), "Source-image fidelity comparison unavailable."]
+            if plan.get("cropped_by_frame"):
+                if val_res.get("quality_tier") != "rejected":
+                    val_res.update(verified=False, quality_tier="needs_review")
+                val_res["errors"] = [
+                    *(val_res.get("errors") or []),
+                    "The source photo crops the garment. Only its visible portion can be checked.",
+                ]
     postprocess_ms = round((time.perf_counter() - t_post_start) * 1000, 2)
 
     val_conf = val_res.get("mask_quality", None if is_complete_outfit else 0.98)
@@ -573,6 +580,9 @@ def prepare_cloth_reference(image: Image.Image, plan: dict[str, Any], total_item
     """Use the localized product box for separates before applying broader crop heuristics."""
     category = plan.get("category", "dress")
     box = plan.get("box_2d")
+    if plan.get("cropped_by_frame"):
+        if bounds := reference_box_pixels(image, box, min_size=16):
+            return image.crop(bounds)
     if category in _SEPARATE_CROP_CATEGORIES:
         if bounds := reference_box_pixels(image, box, min_size=8 if category == "tie" else 30):
             return _fit_square_white_canvas(image.crop(bounds), category, target_square=1536)
@@ -583,6 +593,7 @@ def build_seedream_cloth_prompt(plan: dict[str, Any]) -> str:
     """Describe the catalog product directly from the garment analysis."""
     subject = plan.get("garment_description") or plan.get("recognized_label") or plan.get("category") or "garment"
     category = plan.get("category")
+    partial = plan.get("cropped_by_frame") and not plan.get("outfit_component_count")
     accessory_instruction = (
         "Keep the selected tie and remove all other accessories, clothing and jewelry."
         if category == "tie"
@@ -599,11 +610,17 @@ def build_seedream_cloth_prompt(plan: dict[str, Any]) -> str:
         "and closures. Use close-ups for surface details only and the first image for garment construction. "
         "Keep open fronts open and preserve the observed lapel outline and fastening positions. "
         "Retain the fabric's original grain and tonal variation under the new lighting. "
-        "Extend the observed design conservatively into hidden areas.",
-        "Show the complete garment by itself in a ghost mannequin presentation, with empty garment openings "
-        "and generous margins on a seamless pure white studio background. Match original colors, silhouette, "
-        "construction, fabric texture, embroidery, borders, buttons, closures and visible graphics. "
-        "Use soft studio lighting and keep the entire hem in frame.",
+        "Match the original fabric weight, brushed or smooth surface, button scale, construction and graphics. "
+        "Preserve the relative widths and color order of all bands across a pattern repeat.",
+        (
+            "Match the source crop and isolate only the photographed portion on pure white. Let fabric continue "
+            "past the same frame edges where it is cut off in the photo. Do not reconstruct off-frame hems, "
+            "cuffs, pockets or buttons. Keep hidden design features out of view."
+            if partial else
+            "Show the complete garment by itself in a ghost mannequin presentation, with empty garment openings "
+            "and generous margins on a seamless pure white studio background. Use soft studio lighting and "
+            "keep the entire hem in frame. Extend the observed design conservatively into hidden areas."
+        ),
         accessory_instruction,
     ]
     isolation = None
@@ -625,6 +642,8 @@ def build_seedream_cloth_prompt(plan: dict[str, Any]) -> str:
         isolation = "Isolate exactly one skirt from its waistband to its hem. Omit the top and any other garments."
     elif category in {"scarf", "stole", "shawl", "dupatta"} and not plan.get("outfit_component_count"):
         isolation = "Isolate only the selected draped textile. Show its fabric and edges without a torso or adjacent layers."
+    if partial:
+        isolation = "Isolate the visible portion of the selected garment. Remove the wearer and neighboring garments."
     if isolation:
         lines.insert(1, isolation)
     details = plan.get("distinctive_details")
@@ -643,7 +662,7 @@ def build_seedream_cloth_prompt(plan: dict[str, Any]) -> str:
         lines.append("Keep each original piece visible in one assembled outfit, with all borders in their original places.")
     if styling := plan.get("studio_styling"):
         lines.append(f"Additional presentation instructions for the selected product only: {styling}")
-    if isolation:
+    if isolation and not partial:
         lines.append("Show one centered product only, with no extra views, duplicates or fabric from neighboring garments.")
     return "\n".join(lines)
 
@@ -684,7 +703,7 @@ def build_seedream_cloth_inputs(
         if index <= trim_count + 1:
             prompt += f" <image{index}> shows original trim on this garment. Preserve its mounting and fine details."
         else:
-            prompt += f" <image{index}> shows visible fabric on this garment. Match its dye, weave and construction."
+            prompt += f" <image{index}> shows visible fabric on this garment. Match its dye, weave and pattern repeat."
     return references, prompt
 
 
