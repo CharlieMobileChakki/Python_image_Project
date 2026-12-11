@@ -969,11 +969,9 @@ def execute_jewelry_studio_pipeline(
             generated, reviewed = _prepare_jewelry_cutout(source, bounds, jewelry_plan)
             reference_mode = "cutout"
         except JewelryCutoutError:
-            if stand_type != "necklace_bust":
+            if stand_type != "necklace_bust" and not (stand_type == "ring_display_block" and bounds):
                 raise
-            # A handheld necklace can overlap skin too closely for local segmentation.
-            # Seedream gets the original evidence and the finished render still receives review.
-            logger.info("Using original necklace reference after local isolation failed | job=%s", job_id)
+            logger.info("Using original jewelry reference after local isolation failed | job=%s category=%s", job_id, cat)
             generated, reviewed = source, False
             reference_mode = "original_photo"
     composite_time_ms = round((time.perf_counter() - t_composite_start) * 1000, 2)
@@ -1022,6 +1020,12 @@ def execute_jewelry_studio_pipeline(
             target += "Use the supplied cutout as the design reference. "
         else:
             target += "Select only the specified product from the full reference photo. "
+            if stand_type == "ring_display_block" and box:
+                target += (
+                    f"The selected ring is in normalized source bounds {box} in top, left, bottom, right order "
+                    "on a 0–1000 scale. Remove the wearer or props while preserving the ring's visible band "
+                    "opening, setting, color and tilt. "
+                )
             if is_necklace:
                 target += (
                     "Remove the hand, fingers, and source props. Keep the visible chain, pendant and fringe as one "

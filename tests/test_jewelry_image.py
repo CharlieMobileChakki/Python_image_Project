@@ -847,13 +847,17 @@ def test_seedream_assigns_a_stand_from_the_detected_category(category, expected_
     assert jewelry_stand_for_product({"category": category})[0] == expected_stand
 
 
-def test_seedream_uses_original_handheld_necklace_when_cutout_review_fails(monkeypatch, tmp_path):
+@pytest.mark.parametrize(("category", "label", "stand"), [
+    ("necklace", "Gold necklace", "necklace_bust"),
+    ("ring", "Gold ring", "ring_display_block"),
+])
+def test_seedream_uses_original_photo_when_jewelry_cutout_review_fails(monkeypatch, tmp_path, category, label, stand):
     from app.core.image_processing.jewelry_display import JewelryCutoutError
 
     photo = Image.new("RGB", (320, 480), (185, 132, 110))
     finished = Image.new("RGB", (2048, 2048), "white")
     plan = {
-        "category": "necklace", "recognized_label": "Gold necklace", "item_count": 1,
+        "category": category, "recognized_label": label, "item_count": 1,
         "box_2d": [95, 60, 900, 950], "source_position": "held in a hand",
     }
     monkeypatch.setattr(studio_pipeline, "_prepare_jewelry_cutout", Mock(
@@ -874,13 +878,16 @@ def test_seedream_uses_original_handheld_necklace_when_cutout_review_fails(monke
     )
     generation.assert_called_once()
     assert generation.call_args.kwargs["reference_image"] is photo
-    assert "Remove the hand, fingers" in generation.call_args.kwargs["prompt"]
-    assert "visible chain, pendant and fringe as one necklace" in generation.call_args.kwargs["prompt"]
+    if category == "necklace":
+        assert "Remove the hand, fingers" in generation.call_args.kwargs["prompt"]
+        assert "visible chain, pendant and fringe as one necklace" in generation.call_args.kwargs["prompt"]
+    else:
+        assert "selected ring is in normalized source bounds" in generation.call_args.kwargs["prompt"]
     assert result["diagnostics"]["reference_mode"] == "original_photo"
-    assert result["garments"][0]["stand_type"] == "necklace_bust"
+    assert result["garments"][0]["stand_type"] == stand
     assert result["garments"][0]["gpu_job_id"] == "gen_held_necklace"
     assert review.call_args.args[:2] == (photo, finished)
-    assert "necklace bust" in review.call_args.kwargs["expected_stand"]
+    assert review.call_args.kwargs["expected_stand"]
 
 
 def test_seedream_stand_only_output_is_rejected(monkeypatch, tmp_path):
