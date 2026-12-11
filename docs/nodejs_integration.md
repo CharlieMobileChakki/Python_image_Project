@@ -1,86 +1,96 @@
-# Jewelry Studio API
+# Studio & Try-On API Reference
 
-## Endpoint
+Base URL (local): `http://127.0.0.1:8000` (replace with deployed FastAPI origin in production).
 
-`POST /api/generate-jewelry`
+---
 
-Local URL `http://127.0.0.1:8000/api/generate-jewelry`. In production, replace the local origin with the deployed FastAPI origin.
+## 1. Cloth Studio API
 
-## Description
+### Endpoint
 
-Generates one **2048 × 2048 studio PNG** per visible jewelry product. A necklace and two matching earrings produce two PNGs: one for the necklace and one containing both earrings. A single visible earring produces a PNG with one earring. Each uploaded photo contributes its own results, in upload order. The API validates all photos before starting generation.
+`POST /api/generate-cloth`
 
-The default is `generation_mode=seedream`. The same multipart upload and JSON response apply when the form omits `generation_mode`. If some products pass, the JSON response includes those images, `status: "partial"`, and `diagnostics.cutout_failures` with the affected products and source photo indexes.
+### Description
 
-To request local white-background cutouts explicitly, send `generation_mode=cutout`. This uses zero Seedream generation credits. Vision still analyzes uploads. A single already isolated transparent PNG uses its alpha channel directly and skips the cutout verification request. If every cutout fails, the API returns HTTP 422.
+Generates one **2048 × 2048** white-background studio PNG per detected clothing/garment item from an uploaded apparel image (model-worn or flat-lay). Jewelry categories are rejected on this endpoint (HTTP 422).
 
-The browser studio accepts one photo and submits `generation_mode=seedream`. This submits one paid Seedream job per detected product. For a photo containing multiple products, each job uses the original photo and instructions specifying its own product and which companions to exclude. The API assigns a display by detected category, such as a necklace bust, earring T-bar, low ring block, or bangle cradle. It checks the original visible jewelry, absence of companion ornaments, and assigned stand before publishing the PNG. Accepted outputs report the assigned `stand_type` and provider job ID in `gpu_job_id`. Set `FLUX1_API_KEY` on the API server to enable this mode.
+### Request
 
-The full stand fits inside the image. Earring renders show both ends of the velvet T-bar, the upright post and the base, with the earring drops hanging clear. Necklace renders show the bust from its crown through the pedestal.
-
-Rigid circular pieces such as rings and bangles keep the source viewpoint and tilt. The display supports a plain lower or rear edge, leaving original engravings, visible inner decoration, and the band opening clear. Verification compares these views with the original upload.
-
-If a standalone necklace cannot be isolated locally, Seedream mode uses the original photo as its reference. The render must still pass jewelry and stand verification. Local cutout mode requires a valid cutout.
-
-Seedream jobs run concurrently within the server's `MAX_CONCURRENT_JOBS` limit. Output order still follows the inventory. Diagnostics report inventory time, reference size, provider submission and wait times, download time, and final review time. Jobs using an original photo send a high-quality JPEG reference while retaining the requested 2048 × 2048 output.
-
-For two to five angles of one product, use `upload_mode=same_product_views`. The API checks that the photos belong to the same product and extracts the chosen hero photo. The original views return in an angle gallery at their source resolution.
-
-The default `upload_mode=source_angles` preserves each product's source view. The legacy `separate_products` and `catalog_stand` modes use the same white-background treatment.
-
-## Request
-
-Send `multipart/form-data`. Supported formats are JPEG, PNG, and WebP. The default limit is 15 MiB per photo.
+Send `multipart/form-data`.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `file` | File | Send at least one photo via `file` or `files` | — | Single photo. If both fields are sent, this photo is processed first. |
-| `files` | File | Send at least one photo via `file` or `files` | — | Repeat the exact field name `files` for each product photo or angle. |
-| `upload_mode` | String | No | `source_angles` | Use `source_angles` for each photo's source view or `same_product_views` for one hero image from 2–5 photographs. |
-| `generation_mode` | String | No | `seedream` | Hosted generation with Flux1 credits. Use `cutout` for local processing. |
-| `jewelry_type` | String | No | `auto` | Category hint, such as `necklace`, `ring`, `earrings`, or `bangles`. Use `auto` for mixed batches. |
-| `response_format` | String | No | `json` | Use `json` for multiple outputs or an angle gallery. `image_direct` returns a single PNG. |
-| `include_base64` | Boolean | No | `false` | Set to `true` to include a PNG data URI in each JSON result. |
-| `custom_prompt` | String | No | — | Legacy parameter. The background is fixed to white. |
-| `item_count_override` | Integer | No | — | Optional expected number of physical pieces per photo. A matching earring pair counts as two pieces and produces one image. A mismatch or an obscured count returns HTTP 422 before generation. With the default Auto count, identified products with obscured counts can still generate. Ignored in `same_product_views`. |
+| `file` | File | Yes | — | Input clothing/garment image (JPEG, PNG, WebP). |
+| `target_garment` | String | No | `all` | Target clothing filter: `all`, `upper_clothes`, `tie`, `pants`, `dress`, `skirt`, `saree`, `lehenga`. |
+| `include_base64` | Boolean | No | `false` | Set to `true` to include `output_png_base64` data URI in JSON. |
+| `response_format` | String | No | `json` | `json` (default) or `image_direct` for a binary PNG stream (single output only). |
+| `custom_prompt` | String | No | — | Optional custom prompt override. |
+| `item_count_override` | Integer | No | — | Optional manual quantity override. |
 
-The browser uses `response_format=stream_json` for Seedream in separate-product mode. It receives newline-delimited JSON events and shows each verified PNG as soon as it is available. Use `GET /api/jewelry-jobs/{job_id}/outputs` to recover saved images for a known job after a refresh. In the browser, `/ui?jewelry_job={job_id}` opens that job's saved results.
+### Response
 
-The Node.js example uploads one photo and returns the JSON response. Let `fetch` set the multipart content type and boundary.
+**HTTP 200** (`application/json` by default, or `image/png` when `response_format=image_direct`):
 
-```javascript
-import { readFile } from 'node:fs/promises';
-
-const baseUrl = process.env.JEWELRY_API_BASE_URL ?? 'http://127.0.0.1:8000';
-const form = new FormData();
-const photo = await readFile('./necklace-and-earrings.jpg');
-form.append('file', new Blob([photo], { type: 'image/jpeg' }), 'necklace-and-earrings.jpg');
-form.append('response_format', 'json');
-
-const response = await fetch(new URL('/api/generate-jewelry', baseUrl), {
-  method: 'POST',
-  headers: { Accept: 'application/json' },
-  body: form,
-  signal: AbortSignal.timeout(15 * 60_000),
-});
-
-if (!response.ok) {
-  const error = await response.json().catch(() => ({}));
-  throw new Error(
-    typeof error?.detail === 'string'
-      ? error.detail
-      : `Jewelry API returned HTTP ${response.status}`,
-  );
-}
-const result = await response.json();
-for (const item of result.garments) {
-  console.log(item.source_upload_index, item.output_png_url);
+```json
+{
+  "status": "success",
+  "success": true,
+  "job_id": "a1b2c3d4e5",
+  "total_garments": 1,
+  "garments": [
+    {
+      "garment_id": "garment_001",
+      "category": "upper_clothes",
+      "title": "White Cotton Shirt",
+      "output_png_url": "http://127.0.0.1:8000/api/outputs/a1b2c3d4e5_001_upper_clothes.png",
+      "resolution": "2048x2048",
+      "detected_item_count": 1,
+      "source_upload_index": 0
+    }
+  ]
 }
 ```
 
-## Response
+| Field | Description |
+| --- | --- |
+| `status`, `success` | `status` is `"success"` or `"partial"`. `success` is `true` when usable results are returned. |
+| `job_id` | ID of the generation request. |
+| `total_garments` | Number of generated garment images. |
+| `garments[]` | Generated items with `garment_id`, `category`, `title`, `output_png_url`, `resolution`, `detected_item_count`, `source_upload_index`, and optional `output_png_base64`. |
 
-**HTTP 200** returns JSON by default. This example shows the main fields.
+Errors return `{ "detail": "..." }` with HTTP `400`, `413`, `415`, `422`, `502`, `503`, or `500`.
+
+---
+
+## 2. Jewelry Studio API
+
+### Endpoint
+
+`POST /api/generate-jewelry`
+
+### Description
+
+Generates one **2048 × 2048** white-background studio PNG per visible jewelry product. A necklace and two matching earrings produce two PNGs (one for the necklace, one containing both earrings). Supports `source_angles` (default, per-photo source view) and `same_product_views` (2–5 angles of one product to produce one hero image + angle gallery).
+
+### Request
+
+Send `multipart/form-data` (JPEG, PNG, WebP; default limit 15 MiB per photo).
+
+| Field | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `file` | File | At least `file` or `files` | — | Single jewelry photo (processed first if both `file` and `files` are sent). |
+| `files` | File | At least `file` or `files` | — | Repeat `files` for multiple product photos or angles. |
+| `upload_mode` | String | No | `source_angles` | `source_angles` or `same_product_views` (2–5 angles of one product). |
+| `generation_mode` | String | No | `seedream` | `seedream` (hosted generation) or `cutout` (local white-background cutout). |
+| `jewelry_type` | String | No | `auto` | Category hint: `auto`, `necklace`, `ring`, `earrings`, `bangles`, etc. |
+| `response_format` | String | No | `json` | `json`, `image_direct` (single PNG), or `stream_json` (NDJSON progress). |
+| `include_base64` | Boolean | No | `false` | Set to `true` to include `output_png_base64` data URI in each result. |
+| `custom_prompt` | String | No | — | Legacy parameter (background is fixed to white). |
+| `item_count_override` | Integer | No | — | Optional expected physical piece count per photo (`>= 1`). |
+
+### Response
+
+**HTTP 200** (`application/json` by default, or `image/png` when `response_format=image_direct`):
 
 ```json
 {
@@ -113,32 +123,87 @@ for (const item of result.garments) {
 
 | Field | Description |
 | --- | --- |
-| `status`, `success` | Set to `"success"` and `true` when generation completes. |
+| `status`, `success` | `status` is `"success"` or `"partial"`. `success` is `true` when usable results are returned. |
 | `job_id` | ID of the generation request. |
 | `total_garments` | Number of generated jewelry images. |
-| `garments` | One result per visible jewelry product in each photo. Both matching earrings share one result. `same_product_views` returns one hero result. |
-| `garments[].garment_id` | ID of the result within the request. |
-| `garments[].category` | Detected jewelry category. |
-| `garments[].title` | Human-readable jewelry label. |
-| `garments[].output_png_url` | Download URL for the generated image. |
-| `garments[].resolution` | Output dimensions in pixels. |
-| `garments[].detected_item_count` | Number of jewelry pieces represented by this output. |
-| `garments[].source_upload_index` | Zero-based index of the source photo for a jewelry product output. |
-| `garments[].output_png_base64` | PNG data URI included when `include_base64=true`. |
-| `garments[].views_analyzed` | Number of uploaded views analyzed for this result. |
-| `garments[].source_angle` | Detected camera angle and visible side for a `source_angles` output, when available. |
-| `garments[].angle_gallery` | Grouped mode only. Original views in upload order. Each has `upload_index` (zero-based), `angle`, `details`, `url`, pixel `width` and `height`, and `is_hero_reference`. |
-| `garments[].suggested_angles` | Grouped mode only. Additional close-ups suggested when details are obscured. |
+| `garments[]` | Generated items with `garment_id`, `category`, `title`, `output_png_url`, `resolution`, `detected_item_count`, `source_upload_index`, and optional `output_png_base64`, `views_analyzed`, `source_angle`, `angle_gallery`, `suggested_angles`. |
 
-For one product with `response_format=image_direct`, HTTP 200 returns an `image/png` body.
+Errors return `{ "detail": "..." }` with HTTP `400`, `413`, `415`, `422`, `502`, `503`, or `500`.
 
-Errors return a JSON `detail` field.
+---
 
-| HTTP status | Description |
-| --- | --- |
-| `400` | Missing or empty upload, invalid angle count, or raw PNG requested for multiple outputs. |
-| `413` | A photo exceeds the upload limit. |
-| `415` | Unsupported image MIME type. |
-| `422` | The photo lacks clear jewelry, the products could not be separated, the render failed design review, or a form field is invalid. |
-| `503` | Image recognition, generation, or design review could not complete. |
-| `500` | Unexpected processing error. |
+## 3. Virtual Try-On API
+
+### Endpoint
+
+`POST /api/virtual-tryon`
+
+### Description
+
+Analyzes an uploaded user avatar, wardrobe garments, and accessories, curates outfit combinations, and generates photorealistic virtual try-on images preserving the user's exact face.
+
+### Request
+
+Send `multipart/form-data`.
+
+| Field | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `avatar` | File | Yes | — | User portrait/avatar image whose exact face must be preserved. |
+| `garments` | File[] | No | — | General wardrobe garment images (shirts, pants, dresses, kurtas, etc.). |
+| `tops` | File[] | No | — | Optional upper-body garments (max 6). |
+| `bottoms` | File[] | No | — | Optional lower-body garments. |
+| `outerwears` | File[] | No | — | Optional outerwear garments (max 4). |
+| `neckwears` | File[] | No | — | Optional neckwear garments (max 4). |
+| `drapes` | File[] | No | — | Optional draping garments (dupatta, stole, shawl, scarf). |
+| `accessories` | File[] | No | — | Optional accessories (watch, shoes, eyewear, bag, jewelry). |
+| `max_combinations` | Integer | No | `2` | Maximum curated outfit combinations to generate (`1` to `4`). |
+| `occasion` | String | No | `smart_casual` | Target styling occasion. |
+| `photography_style` | String | No | `auto` | `auto`, `premium_studio`, `editorial_lookbook`, `natural_casual`, `traditional_royal`, `streetwear_lifestyle`. |
+| `pose_preference` | String | No | `auto` | `auto`, `relaxed_casual`, `confident_executive`, `traditional_graceful`, `classic_catalog`. |
+| `quality` | String | No | `auto` | `auto` (1536×2048), `high` (1536×2048), `ultra` (1696×2528), `standard` (832×1152). |
+| `custom_prompt` | String | No | — | Optional extra styling prompt note. |
+| `include_base64` | Boolean | No | `false` | Set to `true` to include Base64 data URI in JSON. |
+| `seed` | Integer | No | — | Optional random seed for reproducibility. |
+
+### Response
+
+**HTTP 200** (`application/json`):
+
+Returns `VirtualTryOnResponse` with curated outfit combinations, generated try-on image URLs (and optional Base64 data URIs when `include_base64=true`), and job metadata.
+
+Errors return `{ "detail": "..." }` with HTTP `400`, `413`, `415`, `422`, `502`, `503`, or `500`.
+
+---
+
+## 4. Avatar Studio API
+
+### Endpoint
+
+`POST /api/generate-avatar` (alias: `POST /api/generate-avatar/photo`)
+
+### Description
+
+Generates a realistic Seedream profile picture with a pastel halo from an uploaded user photo, and reviews the face and expression against the original photograph before returning it.
+
+### Request
+
+Send `multipart/form-data`.
+
+| Field | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `file` | File | Yes | — | User photo (portrait, selfie, or full photo). |
+| `style` | String | No | `realistic` | Photo avatar style (legacy values resolve to `realistic`). |
+| `halo_color` | String | No | `auto` | `auto`, `soft_blue`, `periwinkle`, `lavender`, `blush_pink`, `mint_green`, `warm_amber`. |
+| `doodle_accent` | String | No | `none` | `none`, `auto`, `heart`, `sparks`, `stars`. |
+| `quality` | String | No | `standard` | `standard` (1536×1536) or `high` (2048×2048). |
+| `response_format` | String | No | `json` | `json` (default) or `image_direct` for a binary PNG stream. |
+| `include_base64` | Boolean | No | `false` | Set to `true` to include Base64 data URI in JSON. |
+| `custom_prompt` | String | No | — | Legacy field retained for compatibility. |
+
+### Response
+
+**HTTP 200** (`application/json` by default, or `image/png` when `response_format=image_direct`):
+
+Returns `AvatarGenerationResponse` with the generated avatar PNG URL (and optional Base64 data URI when `include_base64=true`).
+
+Errors return `{ "detail": "..." }` with HTTP `400`, `413`, `415`, `422`, `502`, `503`, or `500`.
