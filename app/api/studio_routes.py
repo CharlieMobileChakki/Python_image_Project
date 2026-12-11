@@ -326,7 +326,7 @@ async def jewelry_studio_endpoint(
     generation_mode: str = Form("seedream", description="Seedream studio generation by default, or cutout for local processing"),
     jewelry_type: str = Form("auto", description="Optional jewelry category hint, such as necklace, ring, or earrings"),
     custom_prompt: str | None = Form(None, description="Legacy field. Jewelry uses a fixed white background."),
-    include_base64: bool = Form(False, description="Include Base64 data URI in JSON"),
+    include_base64: bool = Form(False, description="Include Base64 in JSON. Accept: application/json also includes it."),
     response_format: str = Form("json", description="json, image_direct for one PNG, or stream_json for Seedream progress"),
     item_count_override: int | None = Form(None, ge=1, description="Optional expected piece count per photo"),
 ) -> Any:
@@ -343,6 +343,10 @@ async def jewelry_studio_endpoint(
     )
     upload_mode = upload_mode.strip().lower()
     response_format = response_format.strip().lower()
+    # Explicit JSON clients can recover the PNG even if the proxy cannot serve the output URL.
+    include_image_data = include_base64 or (
+        response_format == "json" and "application/json" in accept_hdr
+    )
     generation_mode = generation_mode.strip().lower()
     use_seedream = generation_mode == "seedream"
     grouped = upload_mode == "same_product_views"
@@ -392,7 +396,7 @@ async def jewelry_studio_endpoint(
                     image_rgb=images[0],
                     angle_images=images,
                     job_id=job_id,
-                    include_base64=include_base64,
+                    include_base64=include_image_data,
                     t_start=started,
                     jewelry_plan=plan,
                     use_seedream=use_seedream,
@@ -464,7 +468,7 @@ async def jewelry_studio_endpoint(
                                 execute_jewelry_studio_pipeline,
                                 image_rgb=seedream_sources[upload_index],
                                 job_id=product_job_id,
-                                include_base64=include_base64,
+                                include_base64=include_image_data,
                                 jewelry_plan=plan,
                                 use_seedream=True,
                             )
@@ -475,7 +479,7 @@ async def jewelry_studio_endpoint(
                             process_garment_pipeline,
                             image_bytes=legacy_image_bytes,
                             target_garment=jewelry_norm,
-                            include_base64=include_base64,
+                            include_base64=include_image_data,
                             force_jewelry=True,
                             jewelry_plan=plan,
                             job_id=product_job_id,
@@ -574,7 +578,7 @@ async def jewelry_studio_endpoint(
             )
 
     clean_items = _format_garment_items(
-        result, _resolve_base_url(request), include_base64, default_title="Luxury Jewelry Studio"
+        result, _resolve_base_url(request), include_image_data, default_title="Luxury Jewelry Studio"
     )
     total_time_sec = round(result.get("execution_time_ms", 0) / 1000.0, 1)
 

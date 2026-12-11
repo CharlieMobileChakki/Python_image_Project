@@ -408,7 +408,8 @@ def test_same_product_views_generate_one_hero_and_keep_all_original_angles(monke
     client = TestClient(app)
     response = client.post(
         "/api/generate-jewelry",
-        data={"upload_mode": "same_product_views", "generation_mode": "cutout"},
+        headers={"Accept": "application/json"},
+        data={"upload_mode": "same_product_views", "generation_mode": "cutout", "include_base64": "false"},
         files=[("files", (f"angle-{index}.png", png(photo), "image/png")) for index, photo in enumerate(originals)],
     )
 
@@ -427,7 +428,11 @@ def test_same_product_views_generate_one_hero_and_keep_all_original_angles(monke
     assert item["suggested_angles"] == ["Clasp close-up"]
     hero = client.get(item["output_png_url"])
     assert hero.status_code == 200
-    assert Image.open(BytesIO(hero.content)).size == (2048, 2048)
+    data_uri_prefix, encoded = item["output_png_base64"].split(",", 1)
+    assert data_uri_prefix == "data:image/png;base64"
+    with Image.open(BytesIO(hero.content)) as saved, Image.open(BytesIO(base64.b64decode(encoded))) as inline:
+        assert inline.size == saved.size == (2048, 2048)
+        assert inline.tobytes() == saved.tobytes()
     assert [angle["is_hero_reference"] for angle in item["angle_gallery"]] == [False] * 4 + [True]
     for index, angle in enumerate(item["angle_gallery"]):
         assert angle["upload_index"] == index
@@ -786,13 +791,26 @@ def test_jewelry_seedream_mode_posts_one_job_per_product(monkeypatch, tmp_path, 
         local = client.post("/api/generate-jewelry", data={"generation_mode": "cutout"}, files=files)
         assert local.status_code == (200 if local_mask_available else 422), local.text
         assert not submissions
-        generated = client.post("/api/generate-jewelry", data={"response_format": "json"}, files=files)
+        if local_mask_available:
+            assert all("output_png_base64" not in item for item in local.json()["garments"])
+        generated = client.post(
+            "/api/generate-jewelry",
+            headers={"Accept": "application/json"},
+            data={
+                "upload_mode": "source_angles", "generation_mode": "seedream", "jewelry_type": "auto",
+                "response_format": "json", "include_base64": "false",
+            },
+            files=files,
+        )
         assert generated.status_code == 200, generated.text
+        assert generated.headers["content-type"] == "application/json"
         for item in generated.json()["garments"]:
             download = client.get(item["output_png_url"])
             assert download.status_code == 200
-            with Image.open(BytesIO(download.content)) as saved:
-                assert saved.tobytes() == image.tobytes()
+            data_uri_prefix, encoded = item["output_png_base64"].split(",", 1)
+            assert data_uri_prefix == "data:image/png;base64"
+            with Image.open(BytesIO(download.content)) as saved, Image.open(BytesIO(base64.b64decode(encoded))) as inline:
+                assert inline.tobytes() == saved.tobytes() == image.tobytes()
 
     assert generated.status_code == 200, generated.text
     result = generated.json()
