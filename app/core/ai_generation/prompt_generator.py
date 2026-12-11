@@ -3304,7 +3304,9 @@ def review_jewelry_fidelity(
             "A white area where the original backing showed through an open gap is correct. "
             + presentation + product_scope + "Return JSON with status "
             "equal to match, mismatch, or uncertain. Only return match when the product is clearly present "
-            "and complete for its original visible view.",
+            "and complete for its original visible view. For mismatch or uncertain, return mismatch_reason "
+            "as one short sentence describing the specific missing part, altered detail, remaining background "
+            "or comparison uncertainty you can see. Describe the images and avoid upload advice.",
             f"Target: {label}. Visible pieces: {count or 'as visible in the source'}. "
             f"Source position: {plan.get('source_position') or 'primary subject'}."
             + (f" Other products in the original: {', '.join(companions)}." if companions else "")
@@ -3333,11 +3335,17 @@ def review_jewelry_fidelity(
     if expected_stand and result.get("source_pattern_matches") is not True:
         raise JewelryCutoutError("The original visible jewelry pattern could not be verified.")
     if status != "match" or (companions and result.get("extra_jewelry") is not False):
-        logger.info("Jewelry cutout review rejected category=%s status=%s", plan["category"], status)
+        reason = result.get("mismatch_reason")
+        reason = " ".join(reason.split())[:240] if isinstance(reason, str) else ""
+        if companions and result.get("extra_jewelry") is True:
+            reason = "The result includes jewelry outside the selected product."
+        logger.info("Jewelry review rejected category=%s stage=%s status=%s reason=%s",
+                    plan["category"], "stand" if expected_stand else "cutout", status, reason or "unspecified")
         if expected_stand:
-            raise JewelryCutoutError("The generated image did not pass review for the original visible jewelry design.")
+            raise JewelryCutoutError(reason or "The generated image did not pass review for the original visible jewelry design.")
         raise JewelryCutoutError(
-            "Could not isolate all visible jewelry on white. Upload a clearer close-up or a transparent PNG."
+            f"{label} cutout review failed. "
+            + (reason or "The review could not confirm that all visible jewelry was preserved on white.")
         )
 
 

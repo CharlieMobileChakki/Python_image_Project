@@ -687,7 +687,7 @@ def test_jewelry_fidelity_failure_does_not_publish_png(monkeypatch, tmp_path, re
     monkeypatch.setattr(prompt_generator, "_jewelry_vision", vision)
     monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
     monkeypatch.setattr(studio_pipeline, "render_jewelry_cutout", Mock(return_value=candidate))
-    with pytest.raises((ValueError, RuntimeError), match="verification is unavailable|Could not isolate"):
+    with pytest.raises((ValueError, RuntimeError), match="verification is unavailable|cutout review failed"):
         studio_pipeline.execute_jewelry_studio_pipeline(source, "ring", jewelry_plan={
             "category": "ring", "stand_type": "low_ivory_ring_box", "prompt": "Keep only the visible engraving.",
             "box_2d": [420, 420, 620, 650], "review_source_design": True,
@@ -850,6 +850,7 @@ def test_seedream_assigns_a_stand_from_the_detected_category(category, expected_
 @pytest.mark.parametrize(("category", "label", "stand"), [
     ("necklace", "Gold necklace", "necklace_bust"),
     ("ring", "Gold ring", "ring_display_block"),
+    ("earrings", "Gold earrings", "earring_t_bar"),
 ])
 def test_seedream_uses_original_photo_when_jewelry_cutout_review_fails(monkeypatch, tmp_path, category, label, stand):
     from app.core.image_processing.jewelry_display import JewelryCutoutError
@@ -881,13 +882,27 @@ def test_seedream_uses_original_photo_when_jewelry_cutout_review_fails(monkeypat
     if category == "necklace":
         assert "Remove the hand, fingers" in generation.call_args.kwargs["prompt"]
         assert "visible chain, pendant and fringe as one necklace" in generation.call_args.kwargs["prompt"]
-    else:
+    elif category == "ring":
         assert "selected ring is in normalized source bounds" in generation.call_args.kwargs["prompt"]
+    else:
+        assert "selected earrings are within normalized source bounds" in generation.call_args.kwargs["prompt"]
     assert result["diagnostics"]["reference_mode"] == "original_photo"
     assert result["garments"][0]["stand_type"] == stand
     assert result["garments"][0]["gpu_job_id"] == "gen_held_necklace"
     assert review.call_args.args[:2] == (photo, finished)
     assert review.call_args.kwargs["expected_stand"]
+
+
+def test_jewelry_cutout_reports_the_observed_failure(monkeypatch):
+    from app.core.ai_generation import prompt_generator
+    from app.core.image_processing.jewelry_display import JewelryCutoutError
+
+    photo = Image.new("RGB", (64, 64), "white")
+    monkeypatch.setattr(prompt_generator, "_jewelry_vision", Mock(return_value={
+        "status": "mismatch", "mismatch_reason": "The right earring's bottom drop is missing.",
+    }))
+    with pytest.raises(JewelryCutoutError, match="bottom drop is missing"):
+        prompt_generator.review_jewelry_fidelity(photo, photo, {"category": "earrings"})
 
 
 def test_seedream_stand_only_output_is_rejected(monkeypatch, tmp_path):

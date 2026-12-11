@@ -969,7 +969,7 @@ def execute_jewelry_studio_pipeline(
             generated, reviewed = _prepare_jewelry_cutout(source, bounds, jewelry_plan)
             reference_mode = "cutout"
         except JewelryCutoutError:
-            if stand_type != "necklace_bust" and not (stand_type == "ring_display_block" and bounds):
+            if stand_type != "necklace_bust" and not (stand_type in {"ring_display_block", "earring_t_bar"} and bounds):
                 raise
             logger.info("Using original jewelry reference after local isolation failed | job=%s category=%s", job_id, cat)
             generated, reviewed = source, False
@@ -1026,6 +1026,12 @@ def execute_jewelry_studio_pipeline(
                     "on a 0–1000 scale. Remove the wearer or props while preserving the ring's visible band "
                     "opening, setting, color and tilt. "
                 )
+            elif stand_type == "earring_t_bar" and box:
+                target += (
+                    f"The selected earrings are within normalized source bounds {box} in top, left, bottom, right "
+                    "order on a 0-1000 scale. Keep every visible post, setting, link and drop within the selected "
+                    "product and preserve the differences between the visible pieces. "
+                )
             if is_necklace:
                 target += (
                     "Remove the hand, fingers, and source props. Keep the visible chain, pendant and fringe as one "
@@ -1071,7 +1077,8 @@ def execute_jewelry_studio_pipeline(
                 compact_reference=reference_mode == "original_photo",
             )
         except RuntimeError as exc:
-            raise JewelrySeedreamError(str(exc)) from exc
+            logger.warning("Jewelry Seedream provider failure | job=%s category=%s reason=%s", job_id, cat, exc)
+            raise JewelrySeedreamError(f"Seedream generation failed. {exc}") from exc
         provider_job_id = provider.get("job_id")
         credits = provider.get("credits")
         provider_timings = provider.get("timings_ms", {})
@@ -1087,6 +1094,8 @@ def execute_jewelry_studio_pipeline(
             )
         except (JewelryCutoutError, RuntimeError) as exc:
             detail = str(exc) if isinstance(exc, JewelryCutoutError) else "Jewelry and stand review was unavailable."
+            logger.warning("Jewelry Seedream final review failed | job=%s provider_job=%s category=%s reason=%s",
+                           job_id, provider_job_id, cat, detail)
             raise JewelrySeedreamError(
                 f"Seedream job {provider_job_id} could not be verified for the original jewelry and its assigned stand. {detail}",
                 job_id=provider_job_id,
