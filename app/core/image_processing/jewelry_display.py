@@ -409,64 +409,6 @@ def extract_visible_jewelry(
     return foreground
 
 
-def constrain_generated_jewelry(
-    source: Image.Image, generated: Image.Image, alpha: Image.Image,
-) -> Image.Image:
-    """Register generated detail to the visible source outline and discard everything outside it."""
-    if not (bounds := alpha.getbbox()):
-        raise JewelryCutoutError("The visible jewelry outline is empty.")
-    detector = cv2.SIFT_create(nfeatures=2200)
-    reference = source.convert("L")
-    candidate = generated.convert("L")
-    reference.thumbnail((960, 960), Image.Resampling.LANCZOS)
-    candidate.thumbnail((960, 960), Image.Resampling.LANCZOS)
-    feature_mask = np.asarray(alpha.resize(reference.size, Image.Resampling.NEAREST))
-    feature_mask = cv2.erode(feature_mask, np.ones((7, 7), np.uint8))
-    ref_points, ref_descriptors = detector.detectAndCompute(np.asarray(reference), feature_mask)
-    gen_points, gen_descriptors = detector.detectAndCompute(np.asarray(candidate), None)
-    alignment_error = "The generated jewelry could not be aligned to the visible source."
-    if ref_descriptors is None or len(ref_descriptors) < 2 or gen_descriptors is None:
-        raise JewelryCutoutError(alignment_error)
-    matches = [
-        first for first, second in cv2.BFMatcher().knnMatch(gen_descriptors, ref_descriptors, k=2)
-        if first.distance < 0.77 * second.distance
-    ]
-    if len(matches) < 8:
-        raise JewelryCutoutError(alignment_error)
-    generated_points = np.float32([gen_points[match.queryIdx].pt for match in matches])
-    reference_points = np.float32([ref_points[match.trainIdx].pt for match in matches])
-    transform, inliers = cv2.estimateAffinePartial2D(
-        generated_points, reference_points, method=cv2.RANSAC, ransacReprojThreshold=4,
-    )
-    if transform is None or np.count_nonzero(inliers) < max(8, len(matches) * 0.30):
-        raise JewelryCutoutError(alignment_error)
-    matched_extent = np.ptp(reference_points[inliers.ravel() == 1], axis=0)
-    _, _, outline_width, outline_height = cv2.boundingRect(feature_mask)
-    if max(matched_extent / (outline_width, outline_height)) < 0.30:
-        raise JewelryCutoutError(alignment_error)
-
-    left, top, right, bottom = bounds
-    width, height = right - left, bottom - top
-    scale = 1760 / max(width, height)
-    source_to_canvas = np.array([
-        [scale, 0, (2048 - width * scale) / 2 - left * scale],
-        [0, scale, (2048 - height * scale) / 2 - top * scale],
-        [0, 0, 1],
-    ])
-    from_reference = np.diag([source.width / reference.width, source.height / reference.height, 1])
-    to_candidate = np.diag([candidate.width / generated.width, candidate.height / generated.height, 1])
-    aligned = source_to_canvas @ from_reference @ np.vstack([transform, [0, 0, 1]]) @ to_candidate
-    size = (2048, 2048)
-    generated_pixels = cv2.warpAffine(
-        np.asarray(generated.convert("RGB")), aligned[:2], size,
-        flags=cv2.INTER_LANCZOS4, borderValue=(255, 255, 255),
-    )
-    visible = cv2.warpAffine(np.asarray(alpha), source_to_canvas[:2], size, flags=cv2.INTER_LINEAR)
-    result = Image.new("RGB", size, "white")
-    result.paste(Image.fromarray(generated_pixels), mask=Image.fromarray(visible))
-    return result
-
-
 def render_jewelry_cutout(
     image: Image.Image, bounds: tuple[int, int, int, int] | None = None,
 ) -> Image.Image:
