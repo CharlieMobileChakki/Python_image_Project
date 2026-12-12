@@ -2935,11 +2935,15 @@ For rings, explicitly describe the visible band in ring_construction. Trace how 
 the rear band to the center setting. Record any splits, crossings, openings, relative band thickness, which
 sections have accent stones versus plain metal, and the visible center setting and prongs. State what is
 visible without assuming hidden details. Use null for ring_construction on photos without rings.
-For rigid bangles and cuffs, describe the visible band width, open or closed shape, outer motif and stone placement,
-and inner engraving or openwork in bangle_construction. Use null when no rigid wrist piece is visible.
+For rigid bangles and cuffs, describe the visible band width, outer motif and stone placement, and inner engraving
+or openwork in bangle_construction. Specify an open or closed shape only when the photo shows it.
+Use null when no rigid wrist piece is visible.
+Set partially_visible to true if the wearer, a prop, another object, or the frame edge hides a portion of the
+product in this view. A true design opening does not count. Describe where the visible jewelry stops in visibility_limits.
 Report existing supports and unrelated objects separately from the jewelry design. They are background.
 Return a JSON object with jewelry_item containing category, recognized_label, item_count, visible_piece_types,
-piece_descriptor, jewelry_description, ring_construction, bangle_construction, tight box_2d and source_angle.
+piece_descriptor, jewelry_description, ring_construction, bangle_construction, tight box_2d, source_angle,
+partially_visible and visibility_limits.
 Include visible_design_details as a list of short observations, each pairing the location of a distinctive
 feature with its visible color, shape or pattern. Preserve the order of different colors in repeated rows.
 Use [ymin, xmin, ymax, xmax] in 0?1000 coordinates for box_2d.
@@ -2985,6 +2989,7 @@ with an aggregate count, a description of the whole photo, or a list of jewelry 
         "visible_design_details": [],
         "source_position": "",
         "source_angle": "",
+        "partially_visible": false,
         "visibility_limits": "",
         "independent_attachment": null,
         "box_2d": []
@@ -3014,7 +3019,9 @@ description strictly factual and isolated to that item alone without copying mot
 counts for details that cannot be counted. Follow the source's order from left to right or top to bottom.
 For a colored feature, record its observed color and location together, including isolated accent colors.
 Describe rings and rigid bangles in ring_construction or bangle_construction when useful. For an engraving,
-describe its visible location and appearance. State where the product is obscured or cropped in visibility_limits.
+describe its visible location and appearance. Set partially_visible to true if the wearer, a prop, another object,
+or the frame edge hides a portion of the product. A true design opening does not count. State where the visible
+jewelry stops in visibility_limits.
 Replace each empty box_2d with four integers [ymin, xmin, ymax, xmax] in 0–1000 coordinates measured against
 the original full frame. Every listed product requires a populated, distinct box_2d. Include every visible edge
 of that product, even when rectangular bounds overlap another product's bounds. For a matching earring pair, cover
@@ -3190,7 +3197,8 @@ def _build_final_jewelry_prompt(jewelry_data: dict[str, Any], custom_prompt: str
     """Describe the white-background edit for older consumers of the inventory."""
     sections = [
         "Keep the original visible jewelry, angle, colors and details on a pure white background. "
-        "Exclude hands, existing stands, clothing and other objects. Preserve openings and partial shapes."
+        "Exclude hands, existing stands, clothing and other objects. Preserve openings and partial shapes. "
+        "Leave hidden or off-frame portions absent. Never connect visible ends across an occlusion or add unseen details."
     ]
     for key in ("piece_descriptor", "jewelry_description", "ring_construction", "bangle_construction"):
         if value := jewelry_data.get(key):
@@ -3317,14 +3325,20 @@ def review_jewelry_fidelity(
             "including the posts and drops of each requested earring. Other jewelry in the original must be "
             "absent. Check the number of visible pieces, their outline, engravings, stones, and openings. "
             "A white area where the original backing showed through an open gap is correct. "
+            "Trace what is actually visible in Image 1 before judging its outline. For example, a wrist can "
+            "hide the rear of a kada while leaving part of its inner rim visible. Keep the visible rim and leave "
+            "the region where the wrist hid the band white. Accept partial or disconnected shapes when they "
+            "match the source visibility. Reject removal of visible jewelry or additions across hidden or "
+            "off-frame regions, including a reconstructed rim, closed loop, or invented engraving. "
             "Require the jewelry alone on pure white. Reject if a display stand, holder, hand, or cloth remains. "
             "Return JSON with status "
             "equal to match, mismatch, or uncertain. Only return match when the product is clearly present "
-            "and complete for its original visible view. For mismatch or uncertain, return mismatch_reason "
+            "and preserves all of its visible portions. For mismatch or uncertain, return mismatch_reason "
             "as one short sentence describing the specific missing part, altered detail, remaining background "
             "or comparison uncertainty you can see. Describe the images and avoid upload advice.",
             f"Target: {label}. Visible pieces: {count or 'as visible in the source'}. "
-            f"Source position: {plan.get('source_position') or 'primary subject'}.",
+            f"Source position: {plan.get('source_position') or 'primary subject'}. "
+            f"Reported visibility limits (verify against Image 1): {plan.get('visibility_limits') or 'unspecified'}.",
             source, output,
         )
         status = result.get("status")
@@ -3359,6 +3373,7 @@ def analyze_jewelry_views(
                 "Return hero_index (zero-based), choosing the sharpest view showing the most distinctive design. "
                 "Return views in upload order, one object per image with jewelry (boolean), angle (short label), "
                 "visible_item_count (count of pieces visible in that image or null if obscured), "
+                "partially_visible and visibility_limits as defined above, evaluated independently for this photo, "
                 "details (only construction clearly visible in that photo), and box_2d (tight bounds around all "
                 "visible product jewelry, [ymin, xmin, ymax, xmax] on a 0–1000 scale). Return missing_views as short "
                 "labels for useful product angles or close-ups still needed to confirm obscured details. "
@@ -3405,6 +3420,8 @@ def analyze_jewelry_views(
         "visible_piece_types": inventory.get("visible_piece_types"),
         "source_angle": hero["angle"],
         "visible_design_details": [hero["details"]],
+        "partially_visible": views[hero_index].get("partially_visible"),
+        "visibility_limits": views[hero_index].get("visibility_limits"),
         "item_count": hero_count,
         "preserve_source_angle": True,
         "prompt_source": "openai_vision",

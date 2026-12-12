@@ -948,6 +948,8 @@ def execute_jewelry_studio_pipeline(
 
     cat = jewelry_plan["category"]
     label = jewelry_plan.get("recognized_label") or "Fine Jewelry"
+    # Preserve source pixels when a catalog render would have to invent hidden geometry.
+    use_seedream = use_seedream and jewelry_plan.get("partially_visible") is not True
     expected_count = jewelry_plan.get("item_count")
     if item_count_override and cat != "jewelry_set":
         expected_count = item_count_override
@@ -1098,6 +1100,8 @@ def execute_jewelry_studio_pipeline(
             "Edit the surroundings and support while preserving the reference jewelry itself. Keep each visible "
             "color at its original position, including isolated colored accents. Retain the arrangement of details "
             "and original differences between sides. The reference photo takes priority over any inventory text. "
+            "If any part is hidden or off-frame, leave it absent and retain the visible boundaries. "
+            "Never bridge gaps created by occlusion or invent a rear band, clasp, links, or engraving. "
         )
         if evidence := jewelry_design_evidence(jewelry_plan):
             target += f"\nObserved details of this product to preserve:\n{evidence}\n"

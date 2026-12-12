@@ -1122,6 +1122,47 @@ def test_jewelry_cutout_reports_the_observed_failure(monkeypatch):
         prompt_generator.review_jewelry_fidelity(photo, photo, {"category": "earrings"})
 
 
+def test_wrist_occlusion_stays_white_in_seedream_mode(monkeypatch, tmp_path):
+    from app.core.ai_generation import prompt_generator
+    from app.core.image_processing import jewelry_display
+    import numpy as np
+
+    metal = (68, 74, 80)
+    photo = Image.new("RGB", (120, 80), (185, 132, 110))
+    photo.paste(metal, (10, 15, 110, 30))
+    photo.paste(metal, (80, 55, 110, 65))
+    mask = np.zeros((80, 120), dtype=np.uint8)
+    mask[15:30, 10:110] = 1
+    mask[55:65, 80:110] = 1
+    inventory = {
+        "category": "bracelet", "recognized_label": "Kada", "item_count": 1,
+        "box_2d": [187, 83, 813, 917], "partially_visible": True,
+        "visibility_limits": "The wrist hides the middle of the rear band.",
+    }
+    vision = Mock(side_effect=[{"jewelry_item": inventory}, {"status": "match"}])
+    monkeypatch.setattr(prompt_generator, "_jewelry_vision", vision)
+    monkeypatch.setattr(jewelry_display, "_grabcut", Mock(return_value=((0, 0, 120, 80), mask)))
+    generation = Mock()
+    monkeypatch.setattr(studio_pipeline, "generate_image_via_flux1", generation)
+    monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
+
+    result = studio_pipeline.execute_jewelry_studio_pipeline(photo, "worn-kada", use_seedream=True)
+
+    generation.assert_not_called()
+    assert result["diagnostics"]["generation_mode"] == "cutout"
+    item = result["garments"][0]
+    assert item["presentation_mode"] == "white_background"
+    assert item["validation_metrics"] == {"jewelry_fidelity_review": "match"}
+    review_instruction, review_request, original, _ = vision.call_args.args
+    assert "Accept partial or disconnected shapes" in review_instruction
+    assert inventory["visibility_limits"] in review_request
+    assert original is photo
+    with Image.open(tmp_path / item["image"]) as output:
+        assert output.getpixel((1600, 700)) == metal
+        assert output.getpixel((1600, 1380)) == metal
+        assert output.getpixel((1600, 1024)) == (255, 255, 255)
+
+
 @pytest.mark.parametrize("response_format", ["json", "image_direct"])
 def test_seedream_returns_generated_image_without_final_review(monkeypatch, tmp_path, response_format):
     from app.api import studio_routes
