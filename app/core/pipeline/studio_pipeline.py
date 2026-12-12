@@ -1097,22 +1097,11 @@ def execute_jewelry_studio_pipeline(
             detail = str(exc) if isinstance(exc, JewelryCutoutError) else "Jewelry and stand review was unavailable."
             logger.warning("Jewelry Seedream final review failed | job=%s provider_job=%s category=%s reason=%s",
                            job_id, provider_job_id, cat, detail)
-            try:
-                if reference_mode == "original_photo":
-                    generated, reviewed = _prepare_jewelry_cutout(source, bounds, jewelry_plan)
-                if not reviewed:
-                    review_jewelry_fidelity(source, generated, jewelry_plan)
-                    reviewed = True
-            except (JewelryCutoutError, RuntimeError) as cutout_exc:
-                logger.warning("Jewelry cutout fallback failed | job=%s category=%s reason=%s", job_id, cat, cutout_exc)
-                raise JewelrySeedreamError(
-                    f"Seedream job {provider_job_id} could not be verified for the original jewelry and its assigned stand. {detail}",
-                    job_id=provider_job_id,
-                    credits=credits,
-                ) from cutout_exc
-            stand_type = None
-            seedream_fallback_reason = detail
-            logger.info("Returning verified jewelry cutout | job=%s provider_job=%s category=%s", job_id, provider_job_id, cat)
+            raise JewelrySeedreamError(
+                f"Seedream job {provider_job_id} could not be verified for the original jewelry and its assigned stand. {detail}",
+                job_id=provider_job_id,
+                credits=credits,
+            ) from exc
         else:
             generated = seedream_image
             engine = provider.get("model") or FLUX1_MODEL_LABEL

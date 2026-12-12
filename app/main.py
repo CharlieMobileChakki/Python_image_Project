@@ -25,8 +25,7 @@ except ImportError:
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
 
 from app.api.avatar import avatar_router
 from app.api.direct_cloth import reconstruction_router
@@ -36,9 +35,6 @@ from app.api.virtual_tryon import virtual_tryon_router
 from app.core.ai_generation.flux1_client import FLUX1_MODEL_LABEL, FLUX1_PARALLEL_JOBS, is_flux1_configured
 from app.core.pipeline.pipeline_config import OUTPUT_DIR
 from app.schemas import HealthResponse
-
-STATIC_DIR = Path(__file__).resolve().parent / "static"
-STATIC_DIR.mkdir(parents=True, exist_ok=True)
 
 OUTPUTS_DIR = OUTPUT_DIR
 OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -94,29 +90,10 @@ app.include_router(test_lab_router, prefix="/api")
 
 app.mount("/outputs", StaticFiles(directory=str(OUTPUTS_DIR)), name="outputs")
 
-if STATIC_DIR.exists():
-    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
-
-
-@app.get("/favicon.ico", include_in_schema=False)
-async def favicon():
-    fav = STATIC_DIR / "favicon.svg"
-    if fav.exists():
-        return FileResponse(fav, media_type="image/svg+xml")
-    raise HTTPException(status_code=404)
-
-
 @app.get("/")
-async def root_ui(request: Request):
-    """Serve Interactive Browser Studio UI or API discovery JSON."""
-    accept = request.headers.get("accept", "")
-    if "application/json" in accept or ("*/*" in accept and "text/html" not in accept):
-        return {"service": "arangtik-garment-ai", "docs": "/docs", "health": "/health"}
-
-    index_html = STATIC_DIR / "index.html"
-    if index_html.exists():
-        return HTMLResponse(content=index_html.read_text(encoding="utf-8"))
-    return HTMLResponse("<h1>Arangtik Garment AI</h1><p>Visit <a href='/docs'>/docs</a>.</p>")
+async def root_api():
+    """API discovery JSON."""
+    return {"service": "arangtik-garment-ai", "docs": "/docs", "health": "/health"}
 
 
 @app.get("/ui", response_class=HTMLResponse)

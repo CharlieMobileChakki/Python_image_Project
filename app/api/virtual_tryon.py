@@ -65,7 +65,7 @@ async def virtual_tryon(
     pose_preference: str = Form("auto", description="Pose style: auto (natural contrapposto), relaxed_casual, confident_executive, traditional_graceful, classic_catalog."),
     quality: str = Form("auto", description="Quality preset: auto (1536x2048 by default; configurable via TRYON env settings), high (1536x2048), ultra (1696x2528), standard (832x1152)."),
     custom_prompt: str | None = Form(None, description="Optional extra styling prompt note."),
-    include_base64: bool = Form(False),
+    include_base64: bool = Form(True),
     seed: int | None = Form(None),
 ):
     """Curate outfit pairings from multiple garments + accessories and render avatar try-on images."""

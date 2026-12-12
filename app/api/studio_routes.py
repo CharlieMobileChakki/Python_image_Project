@@ -203,7 +203,7 @@ async def generate_garment_endpoint(
     request: Request,
     file: UploadFile = File(None, description="Input clothing/garment image (model-worn or flat-lay apparel only)"),
     target_garment: str = Form("all", description="Target clothing filter: 'all', 'upper_clothes', 'tie', 'pants', 'dress', 'skirt', 'saree', 'lehenga'"),
-    include_base64: bool = Form(False, description="Include Base64 data URI in JSON"),
+    include_base64: bool = Form(True, description="Include Base64 data URI in JSON"),
     response_format: str = Form("json", description="'json' (default for API / UI) or 'image_direct' for binary PNG stream"),
     custom_prompt: str | None = Form(None, description="Optional custom prompt override"),
     item_count_override: int | None = Form(None, description="Optional manual quantity override"),
@@ -326,7 +326,7 @@ async def jewelry_studio_endpoint(
     generation_mode: str = Form("seedream", description="Seedream studio generation by default, or cutout for local processing"),
     jewelry_type: str = Form("auto", description="Optional jewelry category hint, such as necklace, ring, or earrings"),
     custom_prompt: str | None = Form(None, description="Legacy field. Jewelry uses a fixed white background."),
-    include_base64: bool = Form(False, description="Include Base64 in JSON. Accept: application/json also includes it."),
+    include_base64: bool = Form(True, description="Include Base64 in JSON. Accept: application/json also includes it."),
     response_format: str = Form("json", description="json, image_direct for one PNG, or stream_json for Seedream progress"),
     item_count_override: int | None = Form(None, ge=1, description="Optional expected piece count per photo"),
 ) -> Any:
@@ -356,7 +356,7 @@ async def jewelry_studio_endpoint(
     inventory_time_ms = None
 
     try:
-        if response_format == "stream_json" and (not use_seedream or grouped or wants_image or include_base64):
+        if response_format == "stream_json" and (not use_seedream or grouped or wants_image):
             raise HTTPException(status_code=422, detail="stream_json requires Seedream in separate-product mode.")
         if generation_mode not in {"cutout", "seedream"}:
             raise HTTPException(status_code=422, detail="Use 'cutout' or 'seedream' for generation_mode.")

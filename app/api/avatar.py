@@ -49,7 +49,7 @@ async def generate_avatar_endpoint(
     doodle_accent: str = Form("none", description="Doodle accent: 'none', 'auto', 'heart', 'sparks', 'stars'"),
     quality: str = Form("standard", description="Quality: 'standard' (1536x1536) or 'high' (2048x2048)"),
     response_format: str = Form("json", description="'json' (default for API / UI) or 'image_direct' for binary PNG stream"),
-    include_base64: bool = Form(False, description="Include Base64 data URI in JSON"),
+    include_base64: bool = Form(True, description="Include Base64 data URI in JSON"),
     custom_prompt: str | None = Form(None, description="Legacy field retained for compatibility"),
 ) -> Any:
     """Generate a reviewed photographic avatar on either supported route."""
