@@ -1115,16 +1115,20 @@ def test_seedream_uses_original_photo_when_jewelry_cutout_review_fails(monkeypat
     review.assert_not_called()
 
 
-def test_jewelry_cutout_reports_the_observed_failure(monkeypatch):
+@pytest.mark.parametrize("recovery", [False, True])
+def test_jewelry_cutout_reports_the_observed_failure(monkeypatch, recovery):
     from app.core.ai_generation import prompt_generator
     from app.core.image_processing.jewelry_display import JewelryCutoutError
 
     photo = Image.new("RGB", (64, 64), "white")
-    monkeypatch.setattr(prompt_generator, "_jewelry_vision", Mock(return_value={
+    review = Mock(return_value={
         "status": "mismatch", "mismatch_reason": "The right earring's bottom drop is missing.",
-    }))
+    })
+    monkeypatch.setattr(prompt_generator, "_compare_product_images", review)
+    removed = Image.new("RGB", photo.size, "gray") if recovery else None
     with pytest.raises(JewelryCutoutError, match="bottom drop is missing"):
-        prompt_generator.review_jewelry_fidelity(photo, photo, {"category": "earrings"})
+        prompt_generator.review_jewelry_fidelity(photo, photo, {"category": "earrings"}, removed_pixels=removed)
+    assert review.call_args.args[2:] == ((photo, photo, removed) if recovery else (photo, photo))
 
 
 def test_wrist_occlusion_stays_white_in_seedream_mode(monkeypatch, tmp_path):
@@ -1170,10 +1174,13 @@ def test_wrist_occlusion_stays_white_in_seedream_mode(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("isolate_product", [False, True])
 def test_cutout_recovers_visible_pieces_outside_inventory_bounds(monkeypatch, tmp_path, isolate_product):
+    from app.api import studio_routes
     from app.core.image_processing.jewelry_display import JewelryCutoutError
+    from app.main import app
 
     metal = (85, 88, 91)
-    photo = Image.new("RGB", (260, 220), (180, 120, 80))
+    background = (180, 120, 80)
+    photo = Image.new("RGB", (260, 220), background)
     photo.paste(metal, (35, 40, 215, 85))
     photo.paste(metal, (160, 100, 205, 125))
     plan = {
@@ -1185,30 +1192,48 @@ def test_cutout_recovers_visible_pieces_outside_inventory_bounds(monkeypatch, tm
     ))
     review = Mock(return_value=False)
     generation = Mock()
+    monkeypatch.setattr(studio_routes, "analyze_jewelry_and_build_prompts", Mock(return_value=plan))
+    monkeypatch.setattr(studio_routes, "is_flux1_configured", lambda: True)
     monkeypatch.setattr(studio_pipeline, "review_jewelry_fidelity", review)
     monkeypatch.setattr(studio_pipeline, "generate_image_via_flux1", generation)
     monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(studio_routes, "OUTPUT_DIR", tmp_path)
 
+    client = TestClient(app)
+    response = client.post(
+        "/api/generate-jewelry",
+        headers={"Accept": "application/json"},
+        files={"file": ("bracelet.png", png(photo), "image/png")},
+    )
+    generation.assert_not_called()
     if isolate_product:
-        with pytest.raises(JewelryCutoutError, match="visible band is clipped"):
-            studio_pipeline.execute_jewelry_studio_pipeline(photo, "recover-band", jewelry_plan=plan, use_seedream=True)
+        assert response.status_code == 422
+        assert "visible band is clipped" in response.json()["detail"]
         review.assert_not_called()
-        generation.assert_not_called()
         assert not list(tmp_path.glob("*.png"))
         return
 
-    result = studio_pipeline.execute_jewelry_studio_pipeline(photo, "recover-band", jewelry_plan=plan, use_seedream=True)
-
-    generation.assert_not_called()
+    assert response.status_code == 200
+    result = response.json()
     original, aligned, _ = review.call_args.args
-    assert original is photo
-    assert review.call_args.kwargs == {"source_aligned": True}
+    removed = review.call_args.kwargs["removed_pixels"]
+    assert original.size == removed.size == photo.size
     assert aligned.size == original.size
-    assert aligned.getpixel((45, 50)) == metal
-    assert aligned.getpixel((190, 110)) == metal
+    assert aligned.getpixel((45, 50)) == original.getpixel((45, 50))
+    assert aligned.getpixel((190, 110)) == original.getpixel((190, 110))
     assert aligned.getpixel((190, 93)) == (255, 255, 255)
+    assert removed.getpixel((45, 50)) == (255, 255, 255)
+    assert removed.getpixel((190, 93)) == original.getpixel((190, 93))
     assert result["diagnostics"]["generation_mode"] == "cutout"
-    assert result["garments"][0]["validation_metrics"]["jewelry_fidelity_review"] == "match"
+    item = result["garments"][0]
+    assert item["validation_metrics"]["jewelry_fidelity_review"] == "match"
+    image_response = client.get(item["output_png_url"])
+    assert image_response.status_code == 200
+    assert image_response.headers["content-type"] == "image/png"
+    embedded_bytes = base64.b64decode(item["output_png_base64"].split(",", 1)[1])
+    with Image.open(BytesIO(embedded_bytes)) as embedded, Image.open(BytesIO(image_response.content)) as downloaded:
+        assert embedded.size == downloaded.size == (2048, 2048)
+        assert embedded.tobytes() == downloaded.tobytes()
 
 
 def test_texture_recovers_a_single_product_on_a_mixed_background():

@@ -3327,18 +3327,19 @@ def _finalize_jewelry_plan(plan: dict[str, Any], custom_prompt: str | None) -> d
 
 def review_jewelry_fidelity(
     source: Image.Image, output: Image.Image, plan: dict[str, Any],
-    *, source_aligned: bool = False,
+    *, removed_pixels: Image.Image | None = None,
 ) -> bool:
     """Check a local cutout against the original visible design."""
     label = plan.get("recognized_label") or plan["category"]
     count = plan.get("hero_item_count") if "hero_reference_index" in plan else plan.get("item_count")
+    photo_count = "three" if removed_pixels is not None else "two"
     try:
         instruction = (
-            "Compare two photos for catalog jewelry fidelity. Image 1 is the original source or a crop of it. Image 2 is "
+            f"Compare {photo_count} photos for catalog jewelry fidelity. Image 1 is the original source or a crop of it. Image 2 is "
             "the proposed result. Judge only the requested product, keeping every visible part of it, "
             "including the posts and drops of each requested earring. Other jewelry in the original must be "
             "absent. Check the number of visible pieces, their outline, engravings, stones, and openings. "
-            "A white area where the original backing showed through an open gap is correct. "
+            "The original background must be white in the output, including the background visible through openings. "
             "Trace what is actually visible in Image 1 before judging its outline. For example, a wrist can "
             "hide the rear of a kada while leaving part of its inner rim visible. Keep the visible rim and leave "
             "the region where the wrist hid the band white. Accept partial or disconnected shapes when they "
@@ -3361,21 +3362,24 @@ def review_jewelry_fidelity(
             f"Source position: {plan.get('source_position') or 'primary subject'}. "
             f"Reported visibility limits (verify against Image 1): {plan.get('visibility_limits') or 'unspecified'}."
         )
-        if source_aligned:
+        if removed_pixels is not None:
             instruction += (
-                " Both images use identical coordinates and scale. The second image is a source-pixel mask. "
-                "Compare the same locations to distinguish masking errors from areas already hidden in the source. "
+                " All three images use identical coordinates and scale. Image 2 shows the kept pixels on white. "
+                "Image 3 shows only the removed source pixels on white. White in Image 3 means those pixels were kept. "
+                "If you think a visible edge or feature was removed, locate the same recognizable jewelry detail "
+                "in both Image 1 and Image 3. A wrist, support, shadow cast onto the wearer, or background in Image 3 "
+                "is expected removal. The absence of a hidden section or of the original background is not a defect. "
                 "Minor edge pixels are acceptable if there is no identifiable remaining background or occluder."
             )
             try:
                 result = _compare_product_images(
-                    instruction, request, source, output,
+                    instruction, request, source, output, removed_pixels,
                     model=os.getenv("OPENAI_JEWELRY_RECOVERY_MODEL", "gpt-4.1").strip(),
                 )
             except httpx.HTTPStatusError as exc:
                 if exc.response.status_code not in (400, 404):
                     raise
-                result = _jewelry_vision(instruction, request, source, output, prompt_analysis=False)
+                result = _jewelry_vision(instruction, request, source, output, removed_pixels, prompt_analysis=False)
         else:
             result = _jewelry_vision(instruction, request, source, output, prompt_analysis=False)
         status = result.get("status")

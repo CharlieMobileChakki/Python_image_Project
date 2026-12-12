@@ -11,7 +11,7 @@ import uuid
 
 import cv2
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 from app.core.ai_generation import (
     analyze_garment_and_build_prompts,
@@ -941,8 +941,10 @@ def _review_recovered_jewelry_cutout(
                 continue
         aligned = Image.new("RGB", source.size, "white")
         aligned.paste(source, mask=alpha)
+        removed = Image.new("RGB", source.size, "white")
+        removed.paste(source, mask=ImageOps.invert(alpha))
         try:
-            review_jewelry_fidelity(source, aligned, plan, source_aligned=True)
+            review_jewelry_fidelity(source, aligned, plan, removed_pixels=removed)
         except JewelryCutoutError:
             continue
         return render_jewelry_cutout(recovered)
@@ -1005,9 +1007,11 @@ def execute_jewelry_studio_pipeline(
         try:
             generated, reviewed, partially_visible = _prepare_jewelry_cutout(source, bounds, jewelry_plan)
             reference_mode = "cutout"
-        except JewelryCutoutError:
+        except JewelryCutoutError as initial_error:
+            logger.info("Reviewing alternative jewelry cutouts | job=%s category=%s reason=%s", job_id, cat, initial_error)
             recovered = _review_recovered_jewelry_cutout(source, bounds, jewelry_plan)
             if recovered is not None:
+                logger.info("Recovered jewelry cutout passed review | job=%s category=%s", job_id, cat)
                 generated = recovered
                 reviewed = True
                 reference_mode = "cutout"
