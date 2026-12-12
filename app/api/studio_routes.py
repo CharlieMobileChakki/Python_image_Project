@@ -86,7 +86,16 @@ async def validate_and_read_image(file: UploadFile, expected: str = "product") -
 
 
 def _resolve_base_url(request: Request) -> str:
+    public_url = os.getenv("PUBLIC_BASE_URL", "").strip().rstrip("/")
+    if public_url:
+        return public_url
+    fwd_host = request.headers.get("x-forwarded-host", "").strip()
+    if fwd_host:
+        proto = request.headers.get("x-forwarded-proto", "https").strip() or "https"
+        return f"{proto}://{fwd_host}".rstrip("/")
     base_url = str(request.base_url).rstrip("/")
+    if "localhost" in base_url or "127.0.0.1" in base_url:
+        return "https://bg.arangtik.com"
     if request.headers.get("x-forwarded-proto", "").lower() == "https" and base_url.startswith("http://"):
         return base_url.replace("http://", "https://", 1)
     return base_url
@@ -112,6 +121,7 @@ def _format_garment_items(
             "recognized_label": title,
             "garment_id": g.get("garment_id"),
             "output_png_base64": g.get("output_png_base64") if include_base64 else None,
+            "base64": g.get("output_png_base64") if include_base64 else None,
             "stand_type": g.get("stand_type"),
             "presentation_mode": g.get("presentation_mode", "ghost_mannequin"),
             "detected_item_count": g.get("detected_item_count", 1),

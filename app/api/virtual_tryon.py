@@ -122,6 +122,7 @@ async def virtual_tryon(
     first_url = None
     if result.get("combinations"):
         first_url = result["combinations"][0].get("url") or result["combinations"][0].get("output_png_url")
+    result.setdefault("success", True)
     result.setdefault("image_url", first_url)
     result.setdefault("output_png_url", first_url)
 

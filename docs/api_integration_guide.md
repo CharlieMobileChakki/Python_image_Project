@@ -13,7 +13,7 @@ Generates a `2048×2048` white-background studio PNG for clothing/garments (reje
 | :--- | :--- | :--- | :--- |
 | `file` | File | **Required** | Input clothing/garment image (model-worn or flat-lay). |
 | `target_garment` | string | `"all"` | Filter: `"all"`, `"upper_clothes"`, `"tie"`, `"pants"`, `"dress"`, `"skirt"`, `"saree"`, `"lehenga"`. |
-| `include_base64` | boolean | `false` | Set `true` to include Base64 data URI in JSON response. |
+| `include_base64` | boolean | `true` | Include Base64 data URI in JSON response. |
 | `response_format` | string | `"json"` | `"json"` or `"image_direct"` (returns raw `image/png` binary if 1 garment). |
 | `custom_prompt` | string | `null` | Optional custom prompt override. |
 | `item_count_override` | integer | `null` | Optional manual quantity override. |
@@ -58,7 +58,7 @@ Generates `2048×2048` white-background studio images for jewelry (via Seedream 
 | `upload_mode` | string | `"source_angles"` | `"source_angles"`, `"separate_products"`, `"catalog_stand"`, or `"same_product_views"` (2–6 angles of 1 product). |
 | `generation_mode` | string | `"seedream"` | `"seedream"` (studio generation) or `"cutout"` (local background removal). |
 | `jewelry_type` | string | `"auto"` | Hint: `"auto"`, `"necklace"`, `"ring"`, `"earrings"`, `"bracelet"`, etc. |
-| `include_base64` | boolean | `false` | Set `true` to include Base64 in JSON. (Also auto-included if `Accept: application/json` header is sent.) |
+| `include_base64` | boolean | `true` | Include Base64 in JSON. |
 | `response_format` | string | `"json"` | `"json"`, `"image_direct"` (single image only), or `"stream_json"` (NDJSON progress stream). |
 | `item_count_override` | integer | `null` | Optional expected piece count per photo (`>= 1`). |
 | `custom_prompt` | string | `null` | Legacy field (jewelry uses a fixed white background). |
@@ -83,7 +83,7 @@ Generates a realistic Seedream profile picture with a pastel halo from a user po
 | `doodle_accent` | string | `"none"` | `"none"`, `"auto"`, `"heart"`, `"sparks"`, `"stars"`. |
 | `quality` | string | `"standard"` | `"standard"` (`1536×1536`) or `"high"` (`2048×2048`). |
 | `response_format` | string | `"json"` | `"json"` or `"image_direct"` (binary PNG stream). |
-| `include_base64` | boolean | `false` | Set `true` to include Base64 data URI in JSON. |
+| `include_base64` | boolean | `true` | Include Base64 data URI in JSON. |
 | `custom_prompt` | string | `null` | Legacy compatibility field. |
 
 ### Response (`200 OK` JSON)
@@ -112,7 +112,7 @@ Curates 1–4 outfit combinations from uploaded garments/accessories and renders
 | `pose_preference` | string | `"auto"` | `"auto"`, `"relaxed_casual"`, `"confident_executive"`, `"traditional_graceful"`, `"classic_catalog"`. |
 | `quality` | string | `"auto"` | `"auto"` (`1536×2048`), `"high"` (`1536×2048`), `"ultra"` (`1696×2528`), `"standard"` (`832×1152`). |
 | `custom_prompt` | string | `null` | Optional extra styling note. |
-| `include_base64` | boolean | `false` | Set `true` to include Base64 in each combination. |
+| `include_base64` | boolean | `true` | Include Base64 in each combination. |
 | `seed` | integer | `null` | Optional seed. |
 
 ### Response (`200 OK` JSON)
