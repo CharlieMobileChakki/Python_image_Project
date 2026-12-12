@@ -370,6 +370,8 @@ async def jewelry_studio_endpoint(
             raise HTTPException(status_code=422, detail="stream_json requires Seedream in separate-product mode.")
         if generation_mode not in {"cutout", "seedream"}:
             raise HTTPException(status_code=422, detail="Use 'cutout' or 'seedream' for generation_mode.")
+        if wants_image and not use_seedream:
+            raise HTTPException(status_code=422, detail="Use Seedream to return a generated PNG.")
         if upload_mode not in {"separate_products", "same_product_views", "source_angles", "catalog_stand"}:
             raise HTTPException(status_code=422, detail="Invalid jewelry upload_mode.")
         if grouped and not 2 <= len(uploads) <= MAX_JEWELRY_ANGLES:
@@ -410,6 +412,7 @@ async def jewelry_studio_endpoint(
                     t_start=started,
                     jewelry_plan=plan,
                     use_seedream=use_seedream,
+                    generate_visible_only=wants_image,
                 )
                 results = [result]
         else:
@@ -482,7 +485,7 @@ async def jewelry_studio_endpoint(
                                 jewelry_plan=plan,
                                 use_seedream=True,
                                 generate_visible_only=(
-                                    upload_mode == "catalog_stand"
+                                    wants_image or upload_mode == "catalog_stand"
                                     or (upload_mode == "source_angles" and output_count == 1
                                         and not plan.get("isolate_product"))
                                 ),
@@ -575,22 +578,26 @@ async def jewelry_studio_endpoint(
         result = results[0]
     result.setdefault("diagnostics", {})["inventory_time_ms"] = inventory_time_ms
 
-    if wants_image and result.get("garments"):
-        top_item = result["garments"][0]
+    if wants_image:
+        items = result.get("garments", [])
+        if len(items) != 1:
+            raise HTTPException(status_code=500, detail="The generated image could not be returned.")
+        top_item = items[0]
         png_path = OUTPUT_DIR / Path(top_item["output_png_url"]).name
-        if png_path.exists():
-            return FileResponse(
-                path=png_path,
-                media_type="image/png",
-                filename=png_path.name,
-                headers={
-                    "X-Flow-Mode": result.get("mode", "jewelry_studio"),
-                    "X-Garment-Category": top_item["category"],
-                    "X-Garment-Label": top_item["recognized_label"],
-                    "X-Execution-Time-Ms": str(result.get("execution_time_ms", 0)),
-                    "X-Canvas-Size": "2048x2048",
-                },
-            )
+        if not png_path.is_file():
+            raise HTTPException(status_code=500, detail="The generated image file is unavailable.")
+        return FileResponse(
+            path=png_path,
+            media_type="image/png",
+            filename=png_path.name,
+            headers={
+                "X-Flow-Mode": result.get("mode", "jewelry_studio"),
+                "X-Garment-Category": top_item["category"],
+                "X-Garment-Label": top_item["recognized_label"],
+                "X-Execution-Time-Ms": str(result.get("execution_time_ms", 0)),
+                "X-Canvas-Size": "2048x2048",
+            },
+        )
 
     clean_items = _format_garment_items(
         result, _resolve_base_url(request), include_image_data, default_title="Luxury Jewelry Studio"

@@ -249,7 +249,7 @@ def test_jewelry_endpoint_generates_one_image_per_product(
 
 
 @pytest.mark.parametrize(("form", "second_product_count", "status"), [
-    ({"response_format": "image_direct"}, 1, 400),
+    ({"response_format": "image_direct"}, 1, 422),
     ({"item_count_override": "3"}, 1, 422),
     ({}, 0, 422),
 ])
@@ -1131,7 +1131,7 @@ def test_jewelry_cutout_reports_the_observed_failure(monkeypatch, recovery):
     assert review.call_args.args[2:] == ((photo, photo, removed) if recovery else (photo, photo))
 
 
-def test_wrist_occlusion_stays_white_in_seedream_mode(monkeypatch, tmp_path):
+def test_wrist_occlusion_stays_white_in_explicit_cutout_mode(monkeypatch, tmp_path):
     from app.core.ai_generation import prompt_generator
     from app.core.image_processing import jewelry_display
     import numpy as np
@@ -1155,7 +1155,7 @@ def test_wrist_occlusion_stays_white_in_seedream_mode(monkeypatch, tmp_path):
     monkeypatch.setattr(studio_pipeline, "generate_image_via_flux1", generation)
     monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
 
-    result = studio_pipeline.execute_jewelry_studio_pipeline(photo, "worn-kada", use_seedream=True)
+    result = studio_pipeline.execute_jewelry_studio_pipeline(photo, "worn-kada")
 
     generation.assert_not_called()
     assert result["diagnostics"]["generation_mode"] == "cutout"
@@ -1254,19 +1254,17 @@ def test_texture_recovers_a_single_product_on_a_mixed_background():
     assert recover_textured_jewelry_cutout(photo, wrong_bounds, isolate_product=True) is None
 
 
-def test_seedream_generates_from_original_and_excludes_hidden_regions(monkeypatch, tmp_path):
+@pytest.mark.parametrize(("response_format", "upload_mode"), [
+    ("image_direct", "source_angles"),
+    ("json", "separate_products"),
+])
+def test_seedream_returns_provider_pixels_without_a_cutout(monkeypatch, tmp_path, response_format, upload_mode):
     from app.api import studio_routes
     from app.main import app
-    import numpy as np
 
-    photo = Image.new("RGBA", (300, 260))
-    generated = Image.new("RGB", photo.size, "white")
-    rng = np.random.default_rng(12)
-    for y in (35, 150):
-        texture = rng.integers(35, 165, size=(65, 230), dtype=np.uint8)
-        photo.paste(Image.fromarray(texture).convert("RGBA"), (35, y))
-        generated.paste(Image.fromarray(texture + 35).convert("RGB"), (35, y))
-    generated.paste((220, 20, 20), (125, 100, 170, 150))
+    photo = Image.new("RGB", (300, 260), (143, 100, 70))
+    generated = Image.new("RGB", (2048, 2048), "white")
+    generated.paste((220, 20, 20), (925, 900, 1100, 1150))
     plan = {"category": "bracelet", "item_count": 1, "partially_visible": True}
     provider = Mock(return_value=(generated, {"job_id": "gen_visible", "credits": 3}))
     review = Mock(return_value=True)
@@ -1278,29 +1276,33 @@ def test_seedream_generates_from_original_and_excludes_hidden_regions(monkeypatc
         side_effect=AssertionError("The original cutout must not become the returned image."),
     ))
     monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(studio_routes, "OUTPUT_DIR", tmp_path)
 
-    response = TestClient(app).post(
+    client = TestClient(app)
+    response = client.post(
         "/api/generate-jewelry",
-        data={"generation_mode": "seedream", "include_base64": "false"},
+        data={"generation_mode": "seedream", "upload_mode": upload_mode, "response_format": response_format},
         files={"file": ("bracelet.png", png(photo), "image/png")},
     )
 
     assert response.status_code == 200
     provider.assert_called_once()
     reference = provider.call_args.kwargs["reference_image"]
-    assert reference.size == photo.size and reference.getchannel("A").tobytes() == photo.getchannel("A").tobytes()
-    assert review.call_args.kwargs == {"generated": True}
-    result = response.json()
-    item = result["garments"][0]
-    assert item["gpu_job_id"] == "gen_visible"
-    assert item["presentation_mode"] == "white_background"
-    assert result["diagnostics"]["generation_mode"] == "seedream"
-    assert result["diagnostics"]["flux1_credits"] == 3
-    with Image.open(tmp_path / Path(item["output_png_url"]).name) as output:
-        assert output.size == (2048, 2048)
-        assert output.getpixel((1024, 1024)) == (255, 255, 255)
-        assert 120 < np.asarray(output.crop((350, 400, 1650, 700))).mean() < 155
-        assert output.crop((350, 1400, 1650, 1600)).getextrema()[0][0] < 140
+    assert reference.size == photo.size
+    assert "Keep the exact visible geometry" in provider.call_args.kwargs["prompt"]
+    review.assert_not_called()
+    if response_format == "json":
+        result = response.json()
+        item = result["garments"][0]
+        assert item["gpu_job_id"] == "gen_visible"
+        assert result["diagnostics"]["generation_mode"] == "seedream"
+        assert result["diagnostics"]["flux1_credits"] == 3
+        image_response = client.get(item["output_png_url"])
+    else:
+        image_response = response
+    assert image_response.headers["content-type"] == "image/png"
+    with Image.open(BytesIO(image_response.content)) as output:
+        assert output.tobytes() == generated.tobytes()
 
 
 @pytest.mark.parametrize("response_format", ["json", "image_direct"])
