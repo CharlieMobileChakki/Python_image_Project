@@ -309,6 +309,44 @@ def test_bridal_portrait_recovers_missing_product_groups_and_allows_an_obscured_
     generate.assert_not_called()
 
 
+@pytest.mark.parametrize("recovered_count", [3, 5])
+def test_bridal_tray_recovers_missing_inventory_rows(monkeypatch, recovered_count):
+    from app.core.ai_generation import prompt_generator
+    from app.core.image_processing import content_validation
+
+    products = [
+        {"category": category, "recognized_label": label, "item_count": count, "box_2d": box}
+        for category, label, count, box in [
+            ("necklace", "Necklace", 1, [140, 120, 795, 800]),
+            ("earrings", "Earrings", 2, [125, 325, 365, 670]),
+            ("nose_ring", "Nath", 1, [565, 790, 760, 950]),
+            ("maang_tikka", "Maang tikka", 1, [85, 440, 435, 560]),
+            ("bracelet", "Bracelet", 1, [873, 134, 997, 904]),
+        ]
+    ]
+    initial_products = [*products[:2], {**products[2], "category": "ring", "recognized_label": "Gold ring"}]
+    validate = Mock(return_value={"jewelry_item": {"visible_product_count": 5, "products": initial_products}})
+    recover = Mock(return_value={"jewelry_item": {"products": products[:recovered_count]}})
+    monkeypatch.setattr(content_validation, "validate_image_subject", validate)
+    monkeypatch.setattr(prompt_generator, "_jewelry_vision", recover)
+    photo = Image.new("RGB", (416, 416))
+
+    if recovered_count == 5:
+        inventory = prompt_generator.analyze_jewelry_and_build_prompts(
+            photo, validate_upload=True, group_products=True,
+        )
+        assert [plan["category"] for plan in inventory["product_plans"]] == [
+            product["category"] for product in products
+        ]
+        assert inventory["product_plans"][1]["item_count"] == 2
+    else:
+        with pytest.raises(ValueError, match="Could not separate all visible jewelry products"):
+            prompt_generator.analyze_jewelry_and_build_prompts(photo, validate_upload=True, group_products=True)
+    assert "lower compartment" in validate.call_args.kwargs["prompt_instruction"]
+    recover.assert_called_once()
+    assert "first scan counted 5 products" in recover.call_args.args[1]
+
+
 @pytest.mark.parametrize("recovered", ["still_mixed", "missing_earrings"])
 def test_jewelry_api_rejects_incomplete_separation_before_generation(monkeypatch, recovered):
     from app.core.ai_generation import prompt_generator

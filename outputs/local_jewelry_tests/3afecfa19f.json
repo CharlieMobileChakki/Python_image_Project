@@ -1,0 +1,250 @@
+{
+  "source_photo": "D:\\my codes\\python project\\input\\jwellery\\image copy.png",
+  "http_status": 200,
+  "elapsed_seconds": 25.57,
+  "total_garments": 5,
+  "flux1_credits": 3,
+  "images": [
+    {
+      "category": "necklace",
+      "label": "gold necklace",
+      "path": "D:\\my codes\\python project\\outputs\\3afecfa19f_001_jewelry_necklace.png",
+      "width": 2048,
+      "height": 2048
+    },
+    {
+      "category": "earrings",
+      "label": "gold earrings",
+      "path": "D:\\my codes\\python project\\outputs\\3afecfa19f_002_jewelry_earrings.png",
+      "width": 2048,
+      "height": 2048
+    },
+    {
+      "category": "bracelet",
+      "label": "gold bracelet",
+      "path": "D:\\my codes\\python project\\outputs\\3afecfa19f_003_jewelry_bracelet.png",
+      "width": 2048,
+      "height": 2048
+    },
+    {
+      "category": "nath",
+      "label": "gold nath",
+      "path": "D:\\my codes\\python project\\outputs\\3afecfa19f_004_jewelry_nath.png",
+      "width": 2048,
+      "height": 2048
+    },
+    {
+      "category": "maang_tikka",
+      "label": "gold maang tikka",
+      "path": "D:\\my codes\\python project\\outputs\\3afecfa19f_005_jewelry_maang_tikka.png",
+      "width": 2048,
+      "height": 2048
+    }
+  ],
+  "verification_errors": [],
+  "response": {
+    "status": "success",
+    "total_garments": 5,
+    "garments": [
+      {
+        "category": "necklace",
+        "title": "gold necklace",
+        "url": "http://testserver/api/outputs/3afecfa19f_001_jewelry_necklace.png",
+        "resolution": "2048x2048",
+        "output_png_url": "http://testserver/api/outputs/3afecfa19f_001_jewelry_necklace.png",
+        "recognized_label": "gold necklace",
+        "garment_id": "jewelry_001",
+        "stand_type": "necklace_bust",
+        "presentation_mode": "studio_stand",
+        "source_upload_index": 0,
+        "validation_metrics": {
+          "jewelry_fidelity_review": "skipped"
+        },
+        "engine": "Seedream 5.0 Flash (Flux1.ai)",
+        "gpu_job_id": "gen_wefwK5LXfdsZQ16GEElX3cLe",
+        "views_analyzed": 1,
+        "source_angle": "front",
+        "is_part_of_ensemble": false,
+        "validation_errors": []
+      },
+      {
+        "category": "earrings",
+        "title": "gold earrings",
+        "url": "http://testserver/api/outputs/3afecfa19f_002_jewelry_earrings.png",
+        "resolution": "2048x2048",
+        "output_png_url": "http://testserver/api/outputs/3afecfa19f_002_jewelry_earrings.png",
+        "recognized_label": "gold earrings",
+        "garment_id": "jewelry_002",
+        "stand_type": "earring_t_bar",
+        "presentation_mode": "studio_stand",
+        "detected_item_count": 2,
+        "source_upload_index": 0,
+        "validation_metrics": {
+          "jewelry_fidelity_review": "skipped"
+        },
+        "engine": "Seedream 5.0 Flash (Flux1.ai)",
+        "gpu_job_id": "gen_5UUuQQdE4HtlpVRogbKgs0zR",
+        "views_analyzed": 1,
+        "source_angle": "front",
+        "is_part_of_ensemble": false,
+        "validation_errors": []
+      },
+      {
+        "category": "bracelet",
+        "title": "gold bracelet",
+        "url": "http://testserver/api/outputs/3afecfa19f_003_jewelry_bracelet.png",
+        "resolution": "2048x2048",
+        "output_png_url": "http://testserver/api/outputs/3afecfa19f_003_jewelry_bracelet.png",
+        "recognized_label": "gold bracelet",
+        "garment_id": "jewelry_003",
+        "stand_type": "bracelet_bar",
+        "presentation_mode": "studio_stand",
+        "source_upload_index": 0,
+        "validation_metrics": {
+          "jewelry_fidelity_review": "skipped"
+        },
+        "engine": "Seedream 5.0 Flash (Flux1.ai)",
+        "gpu_job_id": "gen_fjMV2MJQQdhFfBoDvuammTCN",
+        "views_analyzed": 1,
+        "source_angle": "front",
+        "is_part_of_ensemble": false,
+        "validation_errors": []
+      },
+      {
+        "category": "nath",
+        "title": "gold nath",
+        "url": "http://testserver/api/outputs/3afecfa19f_004_jewelry_nath.png",
+        "resolution": "2048x2048",
+        "output_png_url": "http://testserver/api/outputs/3afecfa19f_004_jewelry_nath.png",
+        "recognized_label": "gold nath",
+        "garment_id": "jewelry_004",
+        "stand_type": "nose_jewelry_pedestal",
+        "presentation_mode": "studio_stand",
+        "source_upload_index": 0,
+        "validation_metrics": {
+          "jewelry_fidelity_review": "skipped"
+        },
+        "engine": "Seedream 5.0 Flash (Flux1.ai)",
+        "gpu_job_id": "gen_0vD6PtMyaODSMy6a0fc3atHH",
+        "views_analyzed": 1,
+        "source_angle": "front",
+        "is_part_of_ensemble": false,
+        "validation_errors": []
+      },
+      {
+        "category": "maang_tikka",
+        "title": "gold maang tikka",
+        "url": "http://testserver/api/outputs/3afecfa19f_005_jewelry_maang_tikka.png",
+        "resolution": "2048x2048",
+        "output_png_url": "http://testserver/api/outputs/3afecfa19f_005_jewelry_maang_tikka.png",
+        "recognized_label": "gold maang tikka",
+        "garment_id": "jewelry_005",
+        "stand_type": "head_jewelry_display",
+        "presentation_mode": "studio_stand",
+        "source_upload_index": 0,
+        "validation_metrics": {
+          "jewelry_fidelity_review": "skipped"
+        },
+        "engine": "Seedream 5.0 Flash (Flux1.ai)",
+        "gpu_job_id": "gen_Z03YFnvUMloPyhOXSYJnD4X6",
+        "views_analyzed": 1,
+        "source_angle": "front",
+        "is_part_of_ensemble": false,
+        "validation_errors": []
+      }
+    ],
+    "processing_time_sec": 25.4,
+    "job_id": "3afecfa19f",
+    "success": true,
+    "execution_time_ms": 25435.44,
+    "mode": "jewelry_studio",
+    "diagnostics": {
+      "generation_mode": "seedream",
+      "flux1_credits": 3,
+      "cutout_failures": [],
+      "products": [
+        {
+          "category": "necklace",
+          "source_item_count": null,
+          "expected_count": null,
+          "views_analyzed": 1,
+          "prompt_time_ms": 0.0,
+          "composite_time_ms": 0.02,
+          "seedream_timings_ms": {},
+          "seedream_request_bytes": null,
+          "generation_mode": "seedream",
+          "reference_mode": "original_photo",
+          "flux1_credits": 0
+        },
+        {
+          "category": "earrings",
+          "source_item_count": 2,
+          "expected_count": 2,
+          "views_analyzed": 1,
+          "prompt_time_ms": 0.0,
+          "composite_time_ms": 0.03,
+          "seedream_timings_ms": {},
+          "seedream_request_bytes": null,
+          "generation_mode": "seedream",
+          "reference_mode": "original_photo",
+          "flux1_credits": 0
+        },
+        {
+          "category": "bracelet",
+          "source_item_count": null,
+          "expected_count": null,
+          "views_analyzed": 1,
+          "prompt_time_ms": 0.0,
+          "composite_time_ms": 0.05,
+          "seedream_timings_ms": {},
+          "seedream_request_bytes": null,
+          "generation_mode": "seedream",
+          "reference_mode": "original_photo",
+          "flux1_credits": 0
+        },
+        {
+          "category": "nath",
+          "source_item_count": null,
+          "expected_count": null,
+          "views_analyzed": 1,
+          "prompt_time_ms": 0.0,
+          "composite_time_ms": 0.02,
+          "seedream_timings_ms": {},
+          "seedream_request_bytes": null,
+          "generation_mode": "seedream",
+          "reference_mode": "original_photo",
+          "flux1_credits": 0
+        },
+        {
+          "category": "maang_tikka",
+          "source_item_count": null,
+          "expected_count": null,
+          "views_analyzed": 1,
+          "prompt_time_ms": 0.0,
+          "composite_time_ms": 0.02,
+          "seedream_timings_ms": {
+            "encode": 2.39,
+            "submit": 2443.45,
+            "provider_wait": 13365.58,
+            "download": 510.78
+          },
+          "seedream_request_bytes": 101611,
+          "generation_mode": "seedream",
+          "reference_mode": "original_photo",
+          "flux1_credits": 3
+        }
+      ],
+      "inventory_time_ms": 8687.7
+    }
+  },
+  "verification_run": {
+    "reused_categories": [
+      "necklace",
+      "earrings",
+      "bracelet",
+      "nose_ring"
+    ],
+    "source_job_id": "de123f4427",
+    "live_generation": "maang_tikka"
+  }
+}

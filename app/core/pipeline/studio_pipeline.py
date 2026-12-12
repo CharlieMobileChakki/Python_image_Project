@@ -1030,6 +1030,13 @@ def execute_jewelry_studio_pipeline(
                     "order on a 0-1000 scale. Keep every visible post, setting, link and drop within the selected "
                     "product and preserve the differences between the visible pieces. "
                 )
+            elif stand_type == "head_jewelry_display" and box:
+                target += (
+                    f"Use approximate normalized source bounds {box} in top, left, bottom, right order on a 0-1000 "
+                    "scale to locate the forehead ornament. Follow its own vertical chain between the earrings down "
+                    "to the dangling forehead pendant, even if the chain or pendant extends past those bounds. "
+                    "Preserve the visible upper attachment, chain and drop together as one ornament. "
+                )
             if is_necklace:
                 target += (
                     "Remove the hand, fingers, and source props. Keep the visible chain, pendant and fringe as one "

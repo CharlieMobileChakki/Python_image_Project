@@ -2950,11 +2950,24 @@ Inventory only the visible jewelry. Ignore the wearer, garments and sewn decorat
 the hairline, ears, nose, neck, wrists and hands for ornaments such as a maang tikka, nath, earrings, layered
 necklaces, bangle stacks and rings. Omit loose wrist threads and indistinct objects.
 
+For boxed sets, display trays, and flat lays, scan the entire frame before listing products. Inspect the center
+between and above the earrings, all side recesses, and the full bottom edge or lower compartment. Include visible
+smaller or partly cropped ornaments alongside the main necklace. Trace each chain to its own ornament. In a bridal
+tray, a strip or chain laid along the upper edge may turn down into a vertical chain with a dangling forehead
+ornament between the two earrings. Follow that chain from end to end and record it together with its drop and any
+connected upper strip as one maang_tikka, with bounds covering its full length. A horizontal strip on its own is
+not evidence of a bangle. A bangle needs a visible rigid curved band. Check every separate side hoop and lower wrist piece.
+A bridal tray can contain a necklace, an earrings pair, a maang tikka, a nath (nose ring), and a bracelet as five
+distinct products. Use snake_case categories such as maang_tikka, nose_ring, and bracelet when the visible shape
+supports them. An open hoop with ornamentation along one side may be a nath rather than a finger ring. Report only
+the pieces supported by the image. An empty holder or matching design alone does not establish a product.
+
 For eligible jewelry, add jewelry_item to the response using this structure, also when there is only one product.
 Keep all requested eligibility fields alongside jewelry_item at the top level. Do not replace the products array
 with an aggregate count, a description of the whole photo, or a list of jewelry types.
 {
   "jewelry_item": {
+    "visible_product_count": null,
     "products": [
       {
         "category": "",
@@ -2967,12 +2980,14 @@ with an aggregate count, a description of the whole photo, or a list of jewelry 
         "source_position": "",
         "source_angle": "",
         "visibility_limits": "",
-        "box_2d": null
+        "box_2d": []
       }
     ]
   }
 }
-Fill the template from the photo and repeat the entry for every identified product. Check the forehead, nose,
+Count the distinct products found in the full-frame scan as visible_product_count. Count a matching earring pair
+as one product here. Fill one products entry per counted product and check the list against the photo for omissions.
+Check the forehead, nose,
 neck, ears, both wrists, and fingers for missed ornaments. A matching necklace and earring pair are TWO
 products: one necklace entry and one earrings entry. Never group different types into a jewelry_set even if
 they were sold together or share the same motifs. Keep both visible matching earrings together in ONE entry
@@ -2987,7 +3002,8 @@ counts for details that cannot be counted. Follow the source's order from left t
 For a colored feature, record its observed color and location together, including isolated accent colors.
 Describe rings and rigid bangles in ring_construction or bangle_construction when useful. For an engraving,
 describe its visible location and appearance. State where the product is obscured or cropped in visibility_limits.
-Give tight [ymin, xmin, ymax, xmax] bounds in 0–1000 coordinates for every product. Include every visible edge
+Replace each empty box_2d with four integers [ymin, xmin, ymax, xmax] in 0–1000 coordinates measured against
+the original full frame. Every listed product requires a populated, distinct box_2d. Include every visible edge
 of that product, even when rectangular bounds overlap another product's bounds. For a matching earring pair, cover
 both earrings from posts to drop tips. For a necklace include its visible cords and lowest drop. Always give an observed source_position
 to distinguish nearby products. Category hints are secondary to the photo.
@@ -3400,8 +3416,13 @@ def analyze_jewelry_and_build_prompts(
 
     inventory = parsed.get("jewelry_item", {} if validate_upload else parsed)
     needs_separation_review = False
+    missing_products = False
     if group_products and isinstance(inventory, dict):
         products = inventory.get("products")
+        visible_product_count = inventory.get("visible_product_count")
+        missing_products = type(visible_product_count) is int and visible_product_count > (
+            len(products) if isinstance(products, list) else 0
+        )
         candidates = products if isinstance(products, list) and products else [inventory]
         candidates = [
             product for product in candidates if isinstance(product, dict)
@@ -3411,7 +3432,7 @@ def analyze_jewelry_and_build_prompts(
             product.get("item_count") == 1 and _jewelry_product_types(product) == {"earrings"}
             for product in candidates
         )
-        needs_separation_review = any(map(_needs_jewelry_split, candidates)) or single_earrings > 1
+        needs_separation_review = missing_products or any(map(_needs_jewelry_split, candidates)) or single_earrings > 1
         if len(candidates) > 1:
             bounds = [reference_box_pixels(image, product.get("box_2d"), min_size=1) for product in candidates]
             needs_separation_review |= None in bounds or len(set(bounds)) != len(bounds)
@@ -3425,16 +3446,29 @@ def analyze_jewelry_and_build_prompts(
                 "Return the populated jewelry_item.products array. Recheck product boundaries in the original "
                 "photo. Separate different jewelry types, independent rings and independent necklaces. Check any individual "
                 "earrings for a visible counterpart with the same design. Keep both matching earrings in "
-                "one row, and retain any distinct visible products.",
+                "one row, and retain any distinct visible products. For each row, prioritize category, recognized_label, "
+                "item_count, source_position, and a populated box_2d of four integer coordinates; omit optional "
+                "design fields if needed. Never return null or an empty array for box_2d."
+                + (
+                    f" The first scan counted {visible_product_count} products. Check the center, sides and "
+                    "bottom of the photo for missing entries. Only include visible products."
+                    if missing_products else ""
+                ),
                 image,
             )
         except (httpx.HTTPError, RuntimeError, ValueError, KeyError, IndexError, TypeError) as exc:
             raise RuntimeError("Jewelry product separation is temporarily unavailable. Please retry.") from exc
         recovered = inspected.get("jewelry_item", inspected)
         products = recovered.get("products") if isinstance(recovered, dict) else None
-        if not isinstance(products, list) or not products or any(
+        recovered_types = set().union(*(
+            _jewelry_product_types(product) for product in products if isinstance(product, dict)
+        )) if isinstance(products, list) else set()
+        if "nose_jewelry" in recovered_types and "nose_jewelry" not in observed_types:
+            # A second look can identify a hoop previously labeled as a ring.
+            observed_types.discard("ring")
+        if not isinstance(products, list) or not products or (missing_products and len(products) < visible_product_count) or any(
             not isinstance(product, dict) or _needs_jewelry_split(product) for product in products
-        ) or not observed_types.issubset(set().union(*(_jewelry_product_types(product) for product in products))):
+        ) or not observed_types.issubset(recovered_types):
             raise ValueError("Could not separate all visible jewelry products. Upload a clearer photo or close-ups.")
         inventory = recovered
 
@@ -3474,6 +3508,7 @@ def analyze_jewelry_and_build_prompts(
     if group_products:
         count = plan.get("item_count")
         products = plan.get("products")
+        visible_product_count = plan.get("visible_product_count")
         if products or type(count) is not int or count != 1:
             grouping_error = "Could not identify separate jewelry products. Upload a clearer photo or close-ups."
             if not isinstance(products, list) or not products:
@@ -3483,6 +3518,8 @@ def analyze_jewelry_and_build_prompts(
                         or str(product.get("category", "")).strip().lower() not in APPAREL_ONLY_CATEGORIES]
             if not products:
                 raise ValueError("No jewelry product was identified in the photo.")
+            if type(visible_product_count) is int and len(products) < visible_product_count:
+                raise ValueError(grouping_error)
             bounds = [
                 reference_box_pixels(image, product.get("box_2d"), min_size=1) if isinstance(product, dict) else None
                 for product in products

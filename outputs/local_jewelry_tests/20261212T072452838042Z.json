@@ -1,0 +1,12 @@
+{
+  "source_photo": "D:\\my codes\\python project\\input\\jwellery\\Ornate Bridal Jewelry Portrait.png",
+  "http_status": 422,
+  "elapsed_seconds": 20.56,
+  "total_garments": null,
+  "flux1_credits": null,
+  "images": [],
+  "verification_errors": [],
+  "response": {
+    "detail": "Could not identify separate jewelry products. Upload a clearer photo or close-ups."
+  }
+}

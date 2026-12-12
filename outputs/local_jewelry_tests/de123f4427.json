@@ -1,0 +1,260 @@
+{
+  "source_photo": "D:\\my codes\\python project\\input\\jwellery\\image copy.png",
+  "http_status": 200,
+  "elapsed_seconds": 67.2,
+  "total_garments": 5,
+  "flux1_credits": 15,
+  "images": [
+    {
+      "category": "necklace",
+      "label": "gold necklace",
+      "path": "D:\\my codes\\python project\\outputs\\de123f4427_001_jewelry_necklace.png",
+      "width": 2048,
+      "height": 2048
+    },
+    {
+      "category": "earrings",
+      "label": "gold earrings",
+      "path": "D:\\my codes\\python project\\outputs\\de123f4427_002_jewelry_earrings.png",
+      "width": 2048,
+      "height": 2048
+    },
+    {
+      "category": "bracelet",
+      "label": "gold bracelet",
+      "path": "D:\\my codes\\python project\\outputs\\de123f4427_003_jewelry_bracelet.png",
+      "width": 2048,
+      "height": 2048
+    },
+    {
+      "category": "nose_ring",
+      "label": "gold nose ring",
+      "path": "D:\\my codes\\python project\\outputs\\de123f4427_004_jewelry_nose_ring.png",
+      "width": 2048,
+      "height": 2048
+    },
+    {
+      "category": "bangle",
+      "label": "gold bangle",
+      "path": "D:\\my codes\\python project\\outputs\\de123f4427_005_jewelry_bangle.png",
+      "width": 2048,
+      "height": 2048
+    }
+  ],
+  "verification_errors": [],
+  "response": {
+    "status": "success",
+    "total_garments": 5,
+    "garments": [
+      {
+        "category": "necklace",
+        "title": "gold necklace",
+        "url": "http://testserver/api/outputs/de123f4427_001_jewelry_necklace.png",
+        "resolution": "2048x2048",
+        "output_png_url": "http://testserver/api/outputs/de123f4427_001_jewelry_necklace.png",
+        "recognized_label": "gold necklace",
+        "garment_id": "jewelry_001",
+        "stand_type": "necklace_bust",
+        "presentation_mode": "studio_stand",
+        "source_upload_index": 0,
+        "validation_metrics": {
+          "jewelry_fidelity_review": "skipped"
+        },
+        "engine": "Seedream 5.0 Flash (Flux1.ai)",
+        "gpu_job_id": "gen_wefwK5LXfdsZQ16GEElX3cLe",
+        "views_analyzed": 1,
+        "source_angle": "front",
+        "is_part_of_ensemble": false,
+        "validation_errors": []
+      },
+      {
+        "category": "earrings",
+        "title": "gold earrings",
+        "url": "http://testserver/api/outputs/de123f4427_002_jewelry_earrings.png",
+        "resolution": "2048x2048",
+        "output_png_url": "http://testserver/api/outputs/de123f4427_002_jewelry_earrings.png",
+        "recognized_label": "gold earrings",
+        "garment_id": "jewelry_002",
+        "stand_type": "earring_t_bar",
+        "presentation_mode": "studio_stand",
+        "detected_item_count": 2,
+        "source_upload_index": 0,
+        "validation_metrics": {
+          "jewelry_fidelity_review": "skipped"
+        },
+        "engine": "Seedream 5.0 Flash (Flux1.ai)",
+        "gpu_job_id": "gen_5UUuQQdE4HtlpVRogbKgs0zR",
+        "views_analyzed": 1,
+        "source_angle": "front",
+        "is_part_of_ensemble": false,
+        "validation_errors": []
+      },
+      {
+        "category": "bracelet",
+        "title": "gold bracelet",
+        "url": "http://testserver/api/outputs/de123f4427_003_jewelry_bracelet.png",
+        "resolution": "2048x2048",
+        "output_png_url": "http://testserver/api/outputs/de123f4427_003_jewelry_bracelet.png",
+        "recognized_label": "gold bracelet",
+        "garment_id": "jewelry_003",
+        "stand_type": "bracelet_bar",
+        "presentation_mode": "studio_stand",
+        "source_upload_index": 0,
+        "validation_metrics": {
+          "jewelry_fidelity_review": "skipped"
+        },
+        "engine": "Seedream 5.0 Flash (Flux1.ai)",
+        "gpu_job_id": "gen_fjMV2MJQQdhFfBoDvuammTCN",
+        "views_analyzed": 1,
+        "source_angle": "front",
+        "is_part_of_ensemble": false,
+        "validation_errors": []
+      },
+      {
+        "category": "nose_ring",
+        "title": "gold nose ring",
+        "url": "http://testserver/api/outputs/de123f4427_004_jewelry_nose_ring.png",
+        "resolution": "2048x2048",
+        "output_png_url": "http://testserver/api/outputs/de123f4427_004_jewelry_nose_ring.png",
+        "recognized_label": "gold nose ring",
+        "garment_id": "jewelry_004",
+        "stand_type": "nose_jewelry_pedestal",
+        "presentation_mode": "studio_stand",
+        "source_upload_index": 0,
+        "validation_metrics": {
+          "jewelry_fidelity_review": "skipped"
+        },
+        "engine": "Seedream 5.0 Flash (Flux1.ai)",
+        "gpu_job_id": "gen_0vD6PtMyaODSMy6a0fc3atHH",
+        "views_analyzed": 1,
+        "source_angle": "front",
+        "is_part_of_ensemble": false,
+        "validation_errors": []
+      },
+      {
+        "category": "bangle",
+        "title": "gold bangle",
+        "url": "http://testserver/api/outputs/de123f4427_005_jewelry_bangle.png",
+        "resolution": "2048x2048",
+        "output_png_url": "http://testserver/api/outputs/de123f4427_005_jewelry_bangle.png",
+        "recognized_label": "gold bangle",
+        "garment_id": "jewelry_005",
+        "stand_type": "bangle_rim_cradle",
+        "presentation_mode": "studio_stand",
+        "source_upload_index": 0,
+        "validation_metrics": {
+          "jewelry_fidelity_review": "skipped"
+        },
+        "engine": "Seedream 5.0 Flash (Flux1.ai)",
+        "gpu_job_id": "gen_BIIfrcEPBadbSR3i2fKVREgT",
+        "views_analyzed": 1,
+        "source_angle": "front",
+        "is_part_of_ensemble": false,
+        "validation_errors": []
+      }
+    ],
+    "processing_time_sec": 67.1,
+    "job_id": "de123f4427",
+    "success": true,
+    "execution_time_ms": 67070.19,
+    "mode": "jewelry_studio",
+    "diagnostics": {
+      "generation_mode": "seedream",
+      "flux1_credits": 15,
+      "cutout_failures": [],
+      "products": [
+        {
+          "category": "necklace",
+          "source_item_count": null,
+          "expected_count": null,
+          "views_analyzed": 1,
+          "prompt_time_ms": 0.0,
+          "composite_time_ms": 0.01,
+          "seedream_timings_ms": {
+            "encode": 2.22,
+            "submit": 3497.76,
+            "provider_wait": 16735.72,
+            "download": 606.66
+          },
+          "seedream_request_bytes": 101974,
+          "generation_mode": "seedream",
+          "reference_mode": "original_photo",
+          "flux1_credits": 3
+        },
+        {
+          "category": "earrings",
+          "source_item_count": 2,
+          "expected_count": 2,
+          "views_analyzed": 1,
+          "prompt_time_ms": 0.0,
+          "composite_time_ms": 0.02,
+          "seedream_timings_ms": {
+            "encode": 3.98,
+            "submit": 2487.33,
+            "provider_wait": 19646.65,
+            "download": 495.18
+          },
+          "seedream_request_bytes": 102044,
+          "generation_mode": "seedream",
+          "reference_mode": "original_photo",
+          "flux1_credits": 3
+        },
+        {
+          "category": "bracelet",
+          "source_item_count": null,
+          "expected_count": null,
+          "views_analyzed": 1,
+          "prompt_time_ms": 0.0,
+          "composite_time_ms": 0.02,
+          "seedream_timings_ms": {
+            "encode": 2.02,
+            "submit": 2560.77,
+            "provider_wait": 13149.74,
+            "download": 1074.66
+          },
+          "seedream_request_bytes": 101223,
+          "generation_mode": "seedream",
+          "reference_mode": "original_photo",
+          "flux1_credits": 3
+        },
+        {
+          "category": "nose_ring",
+          "source_item_count": null,
+          "expected_count": null,
+          "views_analyzed": 1,
+          "prompt_time_ms": 0.0,
+          "composite_time_ms": 0.02,
+          "seedream_timings_ms": {
+            "encode": 2.28,
+            "submit": 2095.68,
+            "provider_wait": 13973.42,
+            "download": 487.34
+          },
+          "seedream_request_bytes": 101226,
+          "generation_mode": "seedream",
+          "reference_mode": "original_photo",
+          "flux1_credits": 3
+        },
+        {
+          "category": "bangle",
+          "source_item_count": null,
+          "expected_count": null,
+          "views_analyzed": 1,
+          "prompt_time_ms": 0.0,
+          "composite_time_ms": 0.03,
+          "seedream_timings_ms": {
+            "encode": 2.46,
+            "submit": 2530.11,
+            "provider_wait": 16523.63,
+            "download": 489.37
+          },
+          "seedream_request_bytes": 101610,
+          "generation_mode": "seedream",
+          "reference_mode": "original_photo",
+          "flux1_credits": 3
+        }
+      ],
+      "inventory_time_ms": 9568.9
+    }
+  }
+}
