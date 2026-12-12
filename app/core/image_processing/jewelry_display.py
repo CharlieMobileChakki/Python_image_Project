@@ -142,6 +142,60 @@ def _neutral_ring_cutout(image: Image.Image, bounds: tuple[int, int, int, int]) 
     return _with_alpha(crop, cv2.resize(mask, crop.size, interpolation=cv2.INTER_NEAREST))
 
 
+def find_nested_jewelry_cutout(
+    source: Image.Image, bounds: tuple[int, int, int, int], category: str,
+) -> Image.Image | None:
+    """Separate a necklace and a physically disconnected drop on a dark display."""
+    image = source.convert("RGB")
+    image.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
+    red, green, blue = np.moveaxis(np.asarray(image, dtype=np.int16), -1, 0)
+    peak = np.maximum.reduce((red, green, blue))
+    dark = (peak < 90) & (peak - np.minimum.reduce((red, green, blue)) < 30)
+    scale_x, scale_y = image.width / source.width, image.height / source.height
+    left, top, right, bottom = (round(value * scale) for value, scale in zip(
+        bounds, (scale_x, scale_y, scale_x, scale_y), strict=True,
+    ))
+    if right <= left or bottom <= top or dark[top:bottom, left:right].mean() < 0.30:
+        return None
+
+    metal = (red > 75) & (red - blue > 25) & (green - blue > 10)
+    red_cord = (red > 75) & (red - green > 32) & (red - blue > 30)
+    gap = max(3, round(min(image.size) * 0.003) | 1)
+    _, components, stats, _ = cv2.connectedComponentsWithStats(_close_mask(metal | red_cord, gap))
+    necklaces = [
+        index for index, (x, y, width, height, area) in enumerate(stats[1:], 1)
+        if 0 < x < x + width < image.width and width >= image.width * 0.35
+        and 0 < y < y + height < image.height
+        and area >= image.width * image.height * 0.018
+    ]
+    if len(necklaces) != 1:
+        return None
+
+    necklace = necklaces[0]
+    nx, ny, nw, nh, necklace_area = stats[necklace]
+    drops = [
+        index for index, (x, y, width, height, area) in enumerate(stats[1:], 1)
+        if nx < x < x + width < nx + nw and ny < y < y + height < ny + nh
+        and nx + nw * 0.22 < x + width / 2 < nx + nw * 0.78
+        and height >= width * 0.8 and necklace_area * 0.05 <= area <= necklace_area * 0.45
+    ]
+    if len(drops) != 1:
+        return None
+
+    selected = necklace if category == "necklace" else drops[0]
+    mask = components == selected
+    margin = round(min(image.size) * 0.06)
+    target_region = mask[max(0, top - margin):bottom + margin, max(0, left - margin):right + margin]
+    if np.count_nonzero(target_region) < stats[selected, cv2.CC_STAT_AREA] * 0.025:
+        return None
+    edges = cv2.dilate(mask.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
+    visible = (mask | edges) & (peak > 45) & (red - blue > 12)
+    alpha = Image.fromarray(visible.astype(np.uint8) * 255).resize(source.size, Image.Resampling.NEAREST)
+    cutout = source.convert("RGBA")
+    cutout.putalpha(alpha)
+    return cutout
+
+
 def find_high_contrast_jewelry(
     image: Image.Image, bounds: tuple[int, int, int, int] | None, plan: dict,
 ) -> Image.Image | None:

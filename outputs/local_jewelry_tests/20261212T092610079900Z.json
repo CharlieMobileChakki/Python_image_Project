@@ -1,0 +1,12 @@
+{
+  "source_photo": "C:\\Users\\admin\\Downloads\\Screenshot_20261212-131210.png",
+  "http_status": 422,
+  "elapsed_seconds": 12.43,
+  "total_garments": null,
+  "flux1_credits": null,
+  "images": [],
+  "verification_errors": [],
+  "response": {
+    "detail": "The inventory describes the same jewelry more than once. Upload clearer product views."
+  }
+}

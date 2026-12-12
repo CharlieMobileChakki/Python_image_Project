@@ -1,0 +1,121 @@
+{
+  "source_photo": "C:\\Users\\admin\\Downloads\\Screenshot_20261212-131210.png",
+  "http_status": 200,
+  "elapsed_seconds": 18.24,
+  "total_garments": 2,
+  "flux1_credits": 6,
+  "images": [
+    {
+      "category": "necklace",
+      "label": "Gold necklace with red tie",
+      "path": "D:\\my codes\\python project\\outputs\\42e52d2a6c_001_jewelry_necklace.png",
+      "width": 2048,
+      "height": 2048
+    },
+    {
+      "category": "pendant",
+      "label": "Leaf pendant with its own chain",
+      "path": "D:\\my codes\\python project\\outputs\\42e52d2a6c_002_jewelry_pendant.png",
+      "width": 2048,
+      "height": 2048
+    }
+  ],
+  "verification_errors": [],
+  "response": {
+    "status": "success",
+    "total_garments": 2,
+    "garments": [
+      {
+        "category": "necklace",
+        "title": "Gold necklace with red tie",
+        "url": "http://testserver/api/outputs/42e52d2a6c_001_jewelry_necklace.png",
+        "resolution": "2048x2048",
+        "output_png_url": "http://testserver/api/outputs/42e52d2a6c_001_jewelry_necklace.png",
+        "recognized_label": "Gold necklace with red tie",
+        "garment_id": "jewelry_001",
+        "stand_type": "necklace_bust",
+        "presentation_mode": "studio_stand",
+        "detected_item_count": 1,
+        "source_upload_index": 0,
+        "validation_metrics": {
+          "jewelry_fidelity_review": "skipped"
+        },
+        "engine": "Seedream 5.0 Flash (Flux1.ai)",
+        "gpu_job_id": "gen_7V17tY7v0kQxr74aHRzKhgTO",
+        "views_analyzed": 1,
+        "is_part_of_ensemble": false,
+        "validation_errors": []
+      },
+      {
+        "category": "pendant",
+        "title": "Leaf pendant with its own chain",
+        "url": "http://testserver/api/outputs/42e52d2a6c_002_jewelry_pendant.png",
+        "resolution": "2048x2048",
+        "output_png_url": "http://testserver/api/outputs/42e52d2a6c_002_jewelry_pendant.png",
+        "recognized_label": "Leaf pendant with its own chain",
+        "garment_id": "jewelry_002",
+        "stand_type": "jewelry_display_pedestal",
+        "presentation_mode": "studio_stand",
+        "detected_item_count": 1,
+        "source_upload_index": 0,
+        "validation_metrics": {
+          "jewelry_fidelity_review": "skipped"
+        },
+        "engine": "Seedream 5.0 Flash (Flux1.ai)",
+        "gpu_job_id": "gen_wVexiyEJqJ6apCtR4g79cYwh",
+        "views_analyzed": 1,
+        "is_part_of_ensemble": false,
+        "validation_errors": []
+      }
+    ],
+    "processing_time_sec": 18.1,
+    "job_id": "42e52d2a6c",
+    "success": true,
+    "execution_time_ms": 18115.17,
+    "mode": "jewelry_studio",
+    "diagnostics": {
+      "generation_mode": "seedream",
+      "flux1_credits": 6,
+      "cutout_failures": [],
+      "products": [
+        {
+          "category": "necklace",
+          "source_item_count": 1,
+          "expected_count": 1,
+          "views_analyzed": 1,
+          "prompt_time_ms": 0.0,
+          "composite_time_ms": 170.74,
+          "seedream_timings_ms": {
+            "encode": 166.17,
+            "submit": 3309.55,
+            "provider_wait": 13535.24,
+            "download": 541.49
+          },
+          "seedream_request_bytes": 1160530,
+          "generation_mode": "seedream",
+          "reference_mode": "cutout",
+          "flux1_credits": 3
+        },
+        {
+          "category": "pendant",
+          "source_item_count": 1,
+          "expected_count": 1,
+          "views_analyzed": 1,
+          "prompt_time_ms": 0.0,
+          "composite_time_ms": 147.76,
+          "seedream_timings_ms": {
+            "encode": 150.19,
+            "submit": 3411.59,
+            "provider_wait": 13609.39,
+            "download": 577.78
+          },
+          "seedream_request_bytes": 633472,
+          "generation_mode": "seedream",
+          "reference_mode": "cutout",
+          "flux1_credits": 3
+        }
+      ],
+      "inventory_time_ms": 86.42
+    }
+  }
+}

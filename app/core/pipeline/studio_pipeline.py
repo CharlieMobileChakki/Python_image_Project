@@ -38,6 +38,7 @@ from app.core.image_processing.image_utils import reference_box_pixels
 from app.core.image_processing.jewelry_display import (
     JewelryCutoutError,
     find_high_contrast_jewelry,
+    find_nested_jewelry_cutout,
     has_jewelry_cutout,
     jewelry_reference_crop,
     render_jewelry_cutout,
@@ -958,7 +959,13 @@ def execute_jewelry_studio_pipeline(
     bounds = reference_box_pixels(source, box, min_size=1)
     companions = jewelry_plan.get("companion_products", [])
     stand_type, stand_description = jewelry_stand_for_product(jewelry_plan) if use_seedream else (None, None)
-    if use_seedream and companions and bounds:
+    isolated = None
+    if use_seedream and bounds and jewelry_plan.get("has_nested_necklace_product"):
+        isolated = find_nested_jewelry_cutout(source, bounds, cat)
+    if isolated is not None:
+        generated, reviewed = render_jewelry_cutout(isolated), False
+        reference_mode = "cutout"
+    elif use_seedream and companions and bounds:
         # The verified inventory identifies the target. Keeping the full reference avoids
         # clipping adjacent products during masking and a second Vision call before submission.
         generated, reviewed = source, False
@@ -983,7 +990,9 @@ def execute_jewelry_studio_pipeline(
     if use_seedream:
         preserve_pose = stand_type in SOURCE_POSE_JEWELRY_STANDS
         is_necklace = stand_type == "necklace_bust"
-        independent_ornament = cat in {"pendant", "chain"} and jewelry_plan.get("independent_attachment") is True
+        independent_ornament = cat in {"pendant", "chain"} and (
+            jewelry_plan.get("independent_attachment") is True or isolated is not None
+        )
         reference_images = generated
         if independent_ornament:
             stand_description = "a low, flat matte ivory jewelry tray photographed directly from above"
@@ -1001,7 +1010,12 @@ def execute_jewelry_studio_pipeline(
             "as a whole only if its original visible face and component layout stay intact. "
         )
         staging = ""
-        if stand_type == "earring_t_bar":
+        if independent_ornament:
+            staging = (
+                "Lay the selected ornament flat on the tray. Preserve the visible chain length, its open ends "
+                "and their spacing. Show only this chain and its own drop if present. "
+            )
+        elif stand_type == "earring_t_bar":
             staging = (
                 "Mount the visible earrings by their original top fittings. For a matching pair, hang one on each "
                 "side of the center post at the same height, facing the camera with clear space between them. "
@@ -1010,12 +1024,18 @@ def execute_jewelry_studio_pipeline(
             )
         elif is_necklace:
             staging = (
+                "Photograph the necklace and bust straight on, with the camera centered at necklace height. "
+                "Keep the bust vertical, its shoulders level and both attachment points at the same height. "
+                "Center the necklace on the bust by adjusting how the whole piece sits on the shoulders. "
+                "Align a central centerpiece with the vertical centerline of the bust and let any freely hanging drop "
+                "hang straight down. Correct the camera angle or drape of the source photo while keeping the original "
+                "motif, its attachment, and intentional off-center design details. "
                 "Use a compact bust sized to the necklace, with minimal bare velvet below the lowest visible drop. "
                 "Aim for the necklace to span roughly 50 to 55 percent of the image width if the source proportions "
                 "allow. Scale the entire necklace uniformly so the chain, pendant, and fringe keep their original "
-                "relative sizes. Seat the necklace naturally around both shoulders and let any pendant hang forward "
-                "clear of the base. Show the entire bust from the crown through the pedestal. "
+                "relative sizes. Keep any pendant clear of the base. Show the entire bust from the crown through the pedestal. "
             )
+            viewpoint = "The reference is for the jewelry design. Use the straight-on, level mounting described above for placement. "
         target = f"Create one catalog image of only this requested jewelry product: {label}. "
         if position := jewelry_plan.get("source_position"):
             target += f"Its position in the original photo is {position}. "
@@ -1024,17 +1044,27 @@ def execute_jewelry_studio_pipeline(
             target += "Use the supplied cutout as the design reference. "
         else:
             target += "Select only the specified product from the full reference photo. "
-            if independent_ornament and bounds:
+            if bounds:
+                target += (
+                    f"Use approximate original-image bounds {box} in top, left, bottom, right order to locate the target. "
+                    "Follow the complete visible product in the full photo wherever it extends beyond those bounds. "
+                )
+            if bounds and (companions or independent_ornament):
                 left, top, right, bottom = bounds
-                margin = round(0.35 * max(right - left, bottom - top))
-                detail = source.crop((
+                margin = round(0.08 * max(right - left, bottom - top))
+                detail_bounds = (
                     max(0, left - margin), max(0, top - margin),
                     min(source.width, right + margin), min(source.height, bottom + margin),
-                ))
-                reference_images = [source, detail]
+                )
+                if detail_bounds != (0, 0, *source.size):
+                    reference_images = [source, source.crop(detail_bounds)]
+                    target += (
+                        "Reference image 2 is a close-up of the target area in reference image 1. "
+                        "Use it to read the target's design. Ignore neighboring products that also appear in the crop. "
+                    )
+            if independent_ornament and bounds:
                 target += (
-                    "Reference image 2 is a close-up of the target area in reference image 1. Trace the selected "
-                    "ornament to its own chain or attachment and preserve only that independent piece, including "
+                    "Trace the selected ornament to its own chain or attachment and preserve only that independent piece, including "
                     "any visible ends outside the close-up. Keep the original visible chain length, open ends and "
                     "path on the tray. Exclude the larger necklace and its attached centerpiece even when they "
                     "surround the selected ornament. Use a flat lay. Never arrange the chain into a closed "
@@ -1098,6 +1128,8 @@ def execute_jewelry_studio_pipeline(
                     "invented or repeated motifs, merged beads, oversized stand"
                     + (", forced frontal view, rotated or mirrored engraving, covered inner rim, blocked band opening"
                        if preserve_pose else "")
+                    + (", off-center necklace centerpiece, uneven shoulder attachment heights, tilted bust, three-quarter view"
+                       if is_necklace else "")
                     + (", necklace bust, mannequin neck, extended chain, invented chain links" if independent_ornament else "")
                     + companion_exclusions
                 ),

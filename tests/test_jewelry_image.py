@@ -401,6 +401,104 @@ def test_independent_pendant_uses_a_closeup_and_flat_tray(monkeypatch, tmp_path)
     assert result["garments"][0]["category"] == "pendant"
 
 
+@pytest.mark.parametrize(("vision_category", "label", "expected_category"), [
+    ("necklace", "Leaf pendant", "pendant"),
+    ("pendant", "Leaf pendant", "pendant"),
+    ("necklace", "Gold chain", "chain"),
+])
+def test_nested_pendant_and_necklace_use_separate_seedream_references(
+    monkeypatch, tmp_path, vision_category, label, expected_category,
+):
+    from PIL import ImageDraw
+    from app.core.ai_generation import prompt_generator
+
+    source = Image.new("RGB", (600, 600), (25, 25, 25))
+    draw = ImageDraw.Draw(source)
+    gold = (194, 132, 31)
+    draw.ellipse((90, 60, 510, 540), outline=gold, width=34)
+    draw.line((250, 235, 290, 305), fill=gold, width=9)
+    draw.ellipse((260, 300, 330, 382), fill=gold)
+    draw.arc((285, 145, 397, 195), 0, 260, fill=gold, width=9)
+    initial = [
+        {"category": "necklace", "recognized_label": "Gold necklace", "box_2d": [100, 150, 900, 850]},
+        {"category": vision_category, "recognized_label": label, "box_2d": [390, 410, 640, 560]},
+    ]
+    monkeypatch.setattr(prompt_generator, "_jewelry_vision", Mock(return_value={
+        "jewelry_item": {"visible_product_count": 2, "products": initial},
+    }))
+    plans = prompt_generator.analyze_jewelry_and_build_prompts(source, group_products=True)["product_plans"]
+    assert [plan["category"] for plan in plans] == ["necklace", expected_category]
+    provider = Mock(return_value=(Image.new("RGB", (2048, 2048)), {"credits": 3}))
+    monkeypatch.setattr(studio_pipeline, "generate_image_via_flux1", provider)
+    monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
+
+    for plan in plans:
+        studio_pipeline.execute_jewelry_studio_pipeline(source, plan["category"], jewelry_plan=plan, use_seedream=True)
+
+    necklace_call, pendant_call = [call.kwargs for call in provider.call_args_list]
+    for call in [necklace_call, pendant_call]:
+        assert isinstance(call["reference_image"], Image.Image)
+        assert call["reference_image"].size == (2048, 2048)
+        assert not call["compact_reference"]
+    assert necklace_call["reference_image"].getpixel((1024, 1024)) == (255, 255, 255)
+    assert "flat matte ivory jewelry tray" in pendant_call["prompt"]
+
+
+def test_jewelry_submits_each_distinct_product_and_keeps_earring_pairs_together(monkeypatch, tmp_path):
+    from app.api import studio_routes
+    from app.core.ai_generation import prompt_generator
+    from app.core.image_processing import content_validation
+    from app.main import app
+
+    products = [
+        {"category": category, "recognized_label": label, "item_count": count,
+         "box_2d": box, "visible_design_details": [detail]}
+        for category, label, count, box, detail in [
+            ("necklace", "Floral necklace", 1, [75, 100, 900, 900], "Red tie cord"),
+            ("pendant", "Leaf pendant", 1, [300, 300, 600, 570], "Leaf-shaped drop"),
+            ("chain", "Fine chain", 1, [170, 400, 280, 620], "Oval links"),
+            ("earrings", "Flower earrings", 2, [520, 25, 810, 235], "Five-petal studs"),
+            ("earrings", "Hoop earrings", 2, [510, 760, 840, 970], "Smooth hoop rims"),
+        ]
+    ]
+    for product in products[1:3]:
+        product["independent_attachment"] = True
+    combined_earrings = {**products[3], "item_count": 4, "box_2d": [510, 25, 840, 970]}
+    monkeypatch.setattr(content_validation, "validate_image_subject", Mock(return_value={
+        "jewelry_item": {"products": [*products[:3], combined_earrings]},
+    }))
+    recover = Mock(return_value={"jewelry_item": {"visible_product_count": 5, "products": products}})
+    monkeypatch.setattr(prompt_generator, "_jewelry_vision", recover)
+    monkeypatch.setattr(studio_routes, "is_flux1_configured", lambda: True)
+    generated = Image.new("RGB", (2048, 2048), "white")
+    provider = Mock(return_value=(generated, {"credits": 3}))
+    monkeypatch.setattr(studio_pipeline, "generate_image_via_flux1", provider)
+    monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/generate-jewelry",
+            data={"include_base64": "false"},
+            files={"file": ("tray.png", png(Image.new("RGB", (600, 600))), "image/png")},
+        )
+
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["total_garments"] == provider.call_count == 5
+    assert payload["diagnostics"]["flux1_credits"] == 15
+    assert [item["detected_item_count"] for item in payload["garments"]] == [1, 1, 1, 2, 2]
+    assert len({item["output_png_url"] for item in payload["garments"]}) == 5
+    recover.assert_called_once()
+    prompts = [call.kwargs["prompt"] for call in provider.call_args_list]
+    for product in products:
+        target = f"only this requested jewelry product: {product['recognized_label']}."
+        prompt, = [prompt for prompt in prompts if target in prompt]
+        assert f"Keep exactly {product['item_count']} visible pieces" in prompt
+        assert [detail for row in products for detail in row["visible_design_details"] if detail in prompt] == (
+            product["visible_design_details"]
+        )
+
+
 @pytest.mark.parametrize("recovered", ["still_mixed", "missing_earrings"])
 def test_jewelry_api_rejects_incomplete_separation_before_generation(monkeypatch, recovered):
     from app.core.ai_generation import prompt_generator
@@ -920,17 +1018,25 @@ def test_jewelry_seedream_mode_posts_one_job_per_product(monkeypatch, tmp_path, 
             "seedream-5-0-flash", "2K", "1:1",
         )
         assert f"Keep exactly {index} visible pieces" in payload["prompt"]
-        assert "gently straighten" in payload["prompt"]
         assert "asymmetries" in payload["prompt"]
         assert "#FFFFFF" in payload["prompt"]
-        assert len(payload["images"]) == 1
+        assert len(payload["images"]) == 2
         reference_png = base64.b64decode(payload["images"][0].split(",", 1)[1])
         with Image.open(BytesIO(reference_png)) as reference:
             assert reference.getpixel((0, 0)) == photo.getpixel((0, 0))
         assert payload["images"][0].startswith("data:image/jpeg")
+        detail_bytes = base64.b64decode(payload["images"][1].split(",", 1)[1])
+        with Image.open(BytesIO(detail_bytes)) as detail:
+            assert detail.width < photo.width or detail.height < photo.height
+        assert "Reference image 2 is a close-up" in payload["prompt"]
     necklace, earrings = (payload for _, payload in sorted(submissions))
     assert "necklace bust" in necklace["prompt"]
+    assert "Photograph the necklace and bust straight on" in necklace["prompt"]
+    assert "both attachment points at the same height" in necklace["prompt"]
+    assert "Align a central centerpiece with the vertical centerline" in necklace["prompt"]
+    assert "intentional off-center design details" in necklace["prompt"]
     assert "T-bar" in earrings["prompt"]
+    assert "gently straighten" in earrings["prompt"]
     assert "An amber stone at the pendant center" in necklace["prompt"]
     assert "Blue beads below the hooks" not in necklace["prompt"]
     assert "Blue beads below the hooks" in earrings["prompt"]

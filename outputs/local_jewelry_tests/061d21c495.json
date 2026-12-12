@@ -1,0 +1,68 @@
+{
+  "source_photo": "C:\\Users\\admin\\Downloads\\Screenshot_20261212-131210.png",
+  "http_status": 200,
+  "elapsed_seconds": 21.83,
+  "total_garments": 1,
+  "flux1_credits": 3,
+  "images": [
+    {
+      "category": "necklace",
+      "label": "Gold necklace with red tie",
+      "path": "D:\\my codes\\python project\\outputs\\061d21c495_jewelry_necklace.png",
+      "width": 2048,
+      "height": 2048
+    }
+  ],
+  "verification_errors": [],
+  "response": {
+    "status": "success",
+    "total_garments": 1,
+    "garments": [
+      {
+        "category": "necklace",
+        "title": "Gold necklace with red tie",
+        "url": "http://testserver/api/outputs/061d21c495_jewelry_necklace.png",
+        "resolution": "2048x2048",
+        "output_png_url": "http://testserver/api/outputs/061d21c495_jewelry_necklace.png",
+        "recognized_label": "Gold necklace with red tie",
+        "garment_id": "jewelry_001",
+        "stand_type": "necklace_bust",
+        "presentation_mode": "studio_stand",
+        "detected_item_count": 1,
+        "source_upload_index": 0,
+        "validation_metrics": {
+          "jewelry_fidelity_review": "skipped"
+        },
+        "engine": "Seedream 5.0 Flash (Flux1.ai)",
+        "gpu_job_id": "gen_822ITBErLkzQOMoAHxrydyg9",
+        "views_analyzed": 1,
+        "is_part_of_ensemble": false,
+        "validation_errors": []
+      }
+    ],
+    "processing_time_sec": 21.6,
+    "job_id": "061d21c495",
+    "success": true,
+    "execution_time_ms": 21615.37,
+    "mode": "jewelry_studio",
+    "diagnostics": {
+      "category": "necklace",
+      "source_item_count": 1,
+      "expected_count": 1,
+      "views_analyzed": 1,
+      "prompt_time_ms": 0.0,
+      "composite_time_ms": 127.66,
+      "seedream_timings_ms": {
+        "encode": 150.88,
+        "submit": 3832.27,
+        "provider_wait": 16803.49,
+        "download": 555.91
+      },
+      "seedream_request_bytes": 1161030,
+      "generation_mode": "seedream",
+      "reference_mode": "cutout",
+      "flux1_credits": 3,
+      "inventory_time_ms": 82.05
+    }
+  }
+}

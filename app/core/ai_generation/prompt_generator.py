@@ -18,7 +18,7 @@ import httpx
 from PIL import Image
 
 from app.core.image_processing.image_utils import reference_box_pixels
-from app.core.image_processing.jewelry_display import JewelryCutoutError
+from app.core.image_processing.jewelry_display import JewelryCutoutError, find_nested_jewelry_cutout
 
 logger = logging.getLogger(__name__)
 
@@ -2958,8 +2958,13 @@ ornament between the two earrings. Follow that chain from end to end and record 
 connected upper strip as one maang_tikka, with bounds covering its full length. A horizontal strip on its own is
 not evidence of a bangle. A bangle needs a visible rigid curved band. Check every separate side hoop and lower wrist piece.
 Trace each component to its physical item before counting. A pendant visibly attached to a necklace, a clasp,
-and an extender or loose fastening chain are components and do not get their own rows. A separate ornament
+and an extender or loose fastening chain are components and do not get their own rows. In the opening of a
+large necklace, check the upper center and lower center separately for small chains and drops. Follow every
+visible chain from end to end before deciding which product it belongs to. A separate ornament
 with its own chain and end fitting can overlap the necklace's bounding box and still be an independent product.
+When a short chain is visibly complete and independently wearable, inventory it separately even if it has no drop
+and shares the same gold color. Classify it by its visible construction, using chain when its wearable type is unclear.
+Check whether it is simply an extender or fastening hardware before counting it as a product.
 Use snake_case categories that match the visible jewelry. Look for the actual attachment to distinguish a
 forehead ornament from a necklace pendant. An empty holder or matching design alone does not establish a product.
 
@@ -2996,8 +3001,10 @@ in its parent product. Use null for products where this check does not apply.
 Check the forehead, nose,
 neck, ears, both wrists, and fingers for missed ornaments. A matching necklace and earring pair are TWO
 products: one necklace entry and one earrings entry. Never group different types into a jewelry_set even if
-they were sold together or share the same motifs. Keep both visible matching earrings together in ONE entry
-with item_count 2 and bounds covering both. If only one earring is visible, record one and do not infer a second.
+they were sold together or share the same motifs. Each earrings entry may contain at most two pieces. Pair earrings
+by matching posts, drops, motifs, and proportions. Give different pairs or visibly unmatched earrings their own rows.
+Use item_count 2 and bounds covering both members of each confirmed pair. item_count is a physical piece count,
+so never use 1 for two visible earrings. If only one earring is visible, record one.
 Keep a coordinated stack of bangles together. List independently worn necklaces, distinct earring pairs, and
 individual rings separately even if they share a category. Every visible piece belongs to just one product. Use a positive integer item_count when the pieces
 can be counted and null when the exact count is obscured. Do not add unseen pieces. Describe only verified
@@ -3011,8 +3018,10 @@ describe its visible location and appearance. State where the product is obscure
 Replace each empty box_2d with four integers [ymin, xmin, ymax, xmax] in 0–1000 coordinates measured against
 the original full frame. Every listed product requires a populated, distinct box_2d. Include every visible edge
 of that product, even when rectangular bounds overlap another product's bounds. For a matching earring pair, cover
-both earrings from posts to drop tips. For a necklace include its visible cords and lowest drop. Always give an observed source_position
-to distinguish nearby products. Category hints are secondary to the photo.
+both earrings from posts to drop tips. For a necklace include its visible cords and lowest drop. Check that the
+coordinates align with the product's actual position in the full frame. In source_position describe where the
+product starts and ends and give a nearby visible landmark when it helps distinguish close products.
+Category hints are secondary to the photo.
 """.strip()
 
 
@@ -3145,10 +3154,12 @@ def _is_mixed_jewelry_product(product: dict[str, Any]) -> bool:
 
 def _needs_jewelry_split(product: dict[str, Any]) -> bool:
     count = product.get("item_count")
-    return _is_mixed_jewelry_product(product) or (
-        type(count) is int and count > 1
-        and bool(_jewelry_product_types(product) & {"ring", "necklace", "toe_ring"})
-    )
+    if _is_mixed_jewelry_product(product):
+        return True
+    if type(count) is not int or count <= 1:
+        return False
+    types = _jewelry_product_types(product)
+    return bool(types & {"ring", "necklace", "toe_ring"}) or (count > 2 and types == {"earrings"})
 
 
 def _has_repeated_jewelry_products(image: Image.Image, products: list[dict[str, Any]]) -> bool:
@@ -3274,6 +3285,10 @@ def review_cloth_fidelity(
 
 def _finalize_jewelry_plan(plan: dict[str, Any], custom_prompt: str | None) -> dict[str, Any]:
     category = re.sub(r"[^a-z0-9_]+", "_", str(plan.get("category") or "").lower()).strip("_")
+    label = str(plan.get("recognized_label") or "").lower()
+    if category == "necklace" and not re.search(r"\bnecklace\b", label):
+        if ornament := re.search(r"\b(pendant|chain)$", label.strip()):
+            category = ornament.group(1)
     plan["category"] = category[:48] or "jewelry"
     count = plan.get("item_count")
     if type(count) is not int or count < 1:
@@ -3462,8 +3477,14 @@ def analyze_jewelry_and_build_prompts(
             product.get("item_count") == 1 and _jewelry_product_types(product) == {"earrings"}
             for product in candidates
         )
+        earring_count_conflict = any(
+            product.get("item_count") != 2
+            and _jewelry_product_types(product) == {"earrings"}
+            and re.search(r"\b(?:pair|two|both)\b", str(product.get("piece_descriptor") or ""), re.I)
+            for product in candidates
+        )
         needs_separation_review = (
-            missing_products or any(map(_needs_jewelry_split, candidates)) or single_earrings > 1
+            missing_products or any(map(_needs_jewelry_split, candidates)) or single_earrings > 1 or earring_count_conflict
             or _has_repeated_jewelry_products(image, candidates)
         )
         if len(candidates) > 1:
@@ -3477,14 +3498,16 @@ def analyze_jewelry_and_build_prompts(
             inspected = _jewelry_vision(
                 instruction,
                 "Return the populated jewelry_item.products array. Recheck product boundaries in the original "
-                "photo. Separate different jewelry types, independent rings and independent necklaces. Check any individual "
-                "earrings for a visible counterpart with the same design. Keep both matching earrings in "
-                "one row, and retain any distinct visible products. For each row, prioritize category, recognized_label, "
-                "item_count, source_position, and a populated box_2d of four integer coordinates; omit optional "
-                "design fields if needed. Never return null or an empty array for box_2d. "
+                "photo. Separate different jewelry types and independent products of the same type. Check any individual "
+                "earring for a counterpart with the same design. Give each matching pair one row with item_count 2 "
+                "and bounds that include both visible earrings. Count physical earrings, not pairs. For each row "
+                "return category, recognized_label, item_count, source_position, "
+                "a populated box_2d of four integer coordinates, and concise visible_design_details about that product. "
+                "Never return null or an empty array for box_2d. "
                 "Check whether any listed pendant is physically attached to a listed necklace. In that case use "
                 "one necklace row. If a separate pendant has its own visible chain or fitting, trace that chain "
-                "and set independent_attachment to true for that row. Do not count loose clasp hardware."
+                "and set independent_attachment to true for that row. Inspect the space inside the necklace for any "
+                "other complete, independently wearable chains. Do not count loose clasp hardware."
                 + (
                     f" The first scan counted {visible_product_count} products. Check the center, sides and "
                     "bottom of the photo for missing entries. Only include visible products."
@@ -3588,6 +3611,21 @@ def analyze_jewelry_and_build_prompts(
                     "source_angle": str(product.get("source_angle") or "").strip()[:240],
                     "prompt_source": "openai_vision",
                 }, custom_prompt))
+            nested_indices = [index for index, plan in enumerate(product_plans)
+                              if plan["category"] in {"necklace", "pendant", "chain"}]
+            nested_categories = {product_plans[index]["category"] for index in nested_indices}
+            if len(nested_indices) == len(nested_categories) == 2 and "necklace" in nested_categories:
+                for index in nested_indices:
+                    product_plans[index]["has_nested_necklace_product"] = True
+                if _has_repeated_jewelry_products(image, products) and all(
+                    bounds[index] and find_nested_jewelry_cutout(image, bounds[index], product_plans[index]["category"])
+                    is not None for index in nested_indices
+                ):
+                    for index in nested_indices:
+                        category = product_plans[index]["category"]
+                        if category != "necklace":
+                            product_plans[index]["independent_attachment"] = True
+                            products[index] = {**products[index], "category": category, "independent_attachment": True}
             if _has_repeated_jewelry_products(image, products):
                 raise ValueError("The inventory describes the same jewelry more than once. Upload clearer product views.")
             return {"product_plans": product_plans}
