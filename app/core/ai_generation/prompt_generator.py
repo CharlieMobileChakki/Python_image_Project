@@ -3010,7 +3010,10 @@ they were sold together or share the same motifs. Each earrings entry may contai
 by matching posts, drops, motifs, and proportions. Give different pairs or visibly unmatched earrings their own rows.
 Use item_count 2 and bounds covering both members of each confirmed pair. item_count is a physical piece count,
 so never use 1 for two visible earrings. If only one earring is visible, record one.
-Keep a coordinated stack of bangles together. List independently worn necklaces, distinct earring pairs, and
+Keep a coordinated stack of bangles together. Count a contiguous stack worn on one wrist as one product entry,
+even when it contains different materials, colors or designs. Describe those differences in that one entry and
+use bounds covering the full stack. Keep stacks worn on different wrists separate.
+List independently worn necklaces, distinct earring pairs, and
 individual rings separately even if they share a category. Every visible piece belongs to just one product. Use a positive integer item_count when the pieces
 can be counted and null when the exact count is obscured. Do not add unseen pieces. Describe only verified
 features of each target in visible_design_details: visible stone shapes, number and arrangement, alternating
@@ -3219,11 +3222,13 @@ def jewelry_design_evidence(plan: dict[str, Any]) -> str:
     ))[:1000]
 
 
-def _compare_product_images(instruction: str, request: str, *images: Image.Image) -> dict[str, Any]:
+def _compare_product_images(
+    instruction: str, request: str, *images: Image.Image, model: str | None = None,
+) -> dict[str, Any]:
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError("Product vision is unavailable. Configure OPENAI_API_KEY.")
-    model = os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini").strip()
+    model = model or os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini").strip()
     base_url = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
     content = [{"type": "text", "text": request}]
     for image in images:
@@ -3259,8 +3264,16 @@ def _compare_product_images(instruction: str, request: str, *images: Image.Image
     return result
 
 
-def _jewelry_vision(instruction: str, request: str, *images: Image.Image) -> dict[str, Any]:
-    return _compare_product_images(instruction, request, *images)
+def _jewelry_prompt_model() -> str:
+    return os.getenv("OPENAI_JEWELRY_PROMPT_MODEL", "gpt-4.1").strip() or "gpt-4.1"
+
+
+def _jewelry_vision(
+    instruction: str, request: str, *images: Image.Image, prompt_analysis: bool = True,
+) -> dict[str, Any]:
+    return _compare_product_images(
+        instruction, request, *images, model=_jewelry_prompt_model() if prompt_analysis else None,
+    )
 
 
 def review_cloth_fidelity(
@@ -3314,12 +3327,13 @@ def _finalize_jewelry_plan(plan: dict[str, Any], custom_prompt: str | None) -> d
 
 def review_jewelry_fidelity(
     source: Image.Image, output: Image.Image, plan: dict[str, Any],
-) -> None:
+    *, source_aligned: bool = False,
+) -> bool:
     """Check a local cutout against the original visible design."""
     label = plan.get("recognized_label") or plan["category"]
     count = plan.get("hero_item_count") if "hero_reference_index" in plan else plan.get("item_count")
     try:
-        result = _jewelry_vision(
+        instruction = (
             "Compare two photos for catalog jewelry fidelity. Image 1 is the original source or a crop of it. Image 2 is "
             "the proposed result. Judge only the requested product, keeping every visible part of it, "
             "including the posts and drops of each requested earring. Other jewelry in the original must be "
@@ -3331,16 +3345,39 @@ def review_jewelry_fidelity(
             "match the source visibility. Reject removal of visible jewelry or additions across hidden or "
             "off-frame regions, including a reconstructed rim, closed loop, or invented engraving. "
             "Require the jewelry alone on pure white. Reject if a display stand, holder, hand, or cloth remains. "
+            "Before deciding, identify the distinct jewelry features actually visible in Image 1 and where they appear. "
+            "Reject a missing feature only if you can locate that visible metal or stone in Image 1. "
+            "If part of the rear band peeks out from behind skin, verify that exposed piece separately from the part behind skin. "
             "Return JSON with status "
             "equal to match, mismatch, or uncertain. Only return match when the product is clearly present "
-            "and preserves all of its visible portions. For mismatch or uncertain, return mismatch_reason "
+            "and preserves all of its visible portions. Also return partially_visible as a boolean: true if the wearer, "
+            "a prop, another object or the frame edge hides part of the jewelry in Image 1. "
+            "For mismatch or uncertain, return mismatch_reason "
             "as one short sentence describing the specific missing part, altered detail, remaining background "
-            "or comparison uncertainty you can see. Describe the images and avoid upload advice.",
+            "or comparison uncertainty you can see. Describe the images and avoid upload advice."
+        )
+        request = (
             f"Target: {label}. Visible pieces: {count or 'as visible in the source'}. "
             f"Source position: {plan.get('source_position') or 'primary subject'}. "
-            f"Reported visibility limits (verify against Image 1): {plan.get('visibility_limits') or 'unspecified'}.",
-            source, output,
+            f"Reported visibility limits (verify against Image 1): {plan.get('visibility_limits') or 'unspecified'}."
         )
+        if source_aligned:
+            instruction += (
+                " Both images use identical coordinates and scale. The second image is a source-pixel mask. "
+                "Compare the same locations to distinguish masking errors from areas already hidden in the source. "
+                "Minor edge pixels are acceptable if there is no identifiable remaining background or occluder."
+            )
+            try:
+                result = _compare_product_images(
+                    instruction, request, source, output,
+                    model=os.getenv("OPENAI_JEWELRY_RECOVERY_MODEL", "gpt-4.1").strip(),
+                )
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code not in (400, 404):
+                    raise
+                result = _jewelry_vision(instruction, request, source, output, prompt_analysis=False)
+        else:
+            result = _jewelry_vision(instruction, request, source, output, prompt_analysis=False)
         status = result.get("status")
         if status not in ("match", "mismatch", "uncertain"):
             raise ValueError("Invalid jewelry review status.")
@@ -3355,6 +3392,7 @@ def review_jewelry_fidelity(
             f"{label} cutout review failed. "
             + (reason or "The review could not confirm that all visible jewelry was preserved on white.")
         )
+    return result.get("partially_visible") is True
 
 
 def analyze_jewelry_views(
@@ -3464,6 +3502,7 @@ def analyze_jewelry_and_build_prompts(
             image,
             expected="jewelry",
             prompt_instruction=f"{instruction} Category hint: {jewelry_type}.",
+            model=_jewelry_prompt_model(),
         )
     else:
         try:

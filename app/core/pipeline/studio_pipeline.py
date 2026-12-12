@@ -41,6 +41,8 @@ from app.core.image_processing.jewelry_display import (
     find_nested_jewelry_cutout,
     has_jewelry_cutout,
     jewelry_reference_crop,
+    recover_chromatic_jewelry_cutout,
+    recover_textured_jewelry_cutout,
     render_jewelry_cutout,
 )
 from app.core.image_processing.smart_router import (
@@ -895,7 +897,7 @@ class JewelrySeedreamError(RuntimeError):
 
 def _prepare_jewelry_cutout(
     source: Image.Image, bounds: tuple[int, int, int, int] | None, plan: dict[str, Any],
-) -> tuple[Image.Image, bool]:
+) -> tuple[Image.Image, bool, bool]:
     supplied_cutout = has_jewelry_cutout(source)
     isolate_product = bool(plan.get("isolate_product"))
     if isolate_product and bounds is None:
@@ -907,18 +909,44 @@ def _prepare_jewelry_cutout(
         else render_jewelry_cutout(reference, None if supplied_cutout else bounds)
     )
     reviewed = not supplied_cutout or isolate_product
+    partially_visible = False
     if reviewed:
         comparison_source = source
         if refined is not None and plan["category"] == "earrings":
             comparison_source = jewelry_reference_crop(source, refined)
         try:
-            review_jewelry_fidelity(comparison_source, cutout, plan)
+            partially_visible = review_jewelry_fidelity(comparison_source, cutout, plan)
         except JewelryCutoutError:
             if refined is None or bounds is None:
                 raise
             cutout = render_jewelry_cutout(source, bounds)
-            review_jewelry_fidelity(source, cutout, plan)
-    return cutout, reviewed
+            partially_visible = review_jewelry_fidelity(source, cutout, plan)
+    return cutout, reviewed, partially_visible
+
+
+def _review_recovered_jewelry_cutout(
+    source: Image.Image, bounds: tuple[int, int, int, int] | None, plan: dict[str, Any],
+) -> Image.Image | None:
+    isolate_product = bool(plan.get("isolate_product"))
+    if has_jewelry_cutout(source) or (bounds is None and isolate_product):
+        return None
+    for recover in (recover_chromatic_jewelry_cutout, recover_textured_jewelry_cutout):
+        recovered = recover(source, bounds, isolate_product=isolate_product)
+        if recovered is None:
+            continue
+        alpha = recovered.getchannel("A")
+        if isolate_product and bounds is not None:
+            in_target = np.count_nonzero(alpha.crop(bounds))
+            if in_target * 2 < np.count_nonzero(alpha):
+                continue
+        aligned = Image.new("RGB", source.size, "white")
+        aligned.paste(source, mask=alpha)
+        try:
+            review_jewelry_fidelity(source, aligned, plan, source_aligned=True)
+        except JewelryCutoutError:
+            continue
+        return render_jewelry_cutout(recovered)
+    return None
 
 
 def execute_jewelry_studio_pipeline(
@@ -962,6 +990,7 @@ def execute_jewelry_studio_pipeline(
     companions = jewelry_plan.get("companion_products", [])
     stand_type, stand_description = jewelry_stand_for_product(jewelry_plan) if use_seedream else (None, None)
     isolated = None
+    partially_visible = False
     if use_seedream and bounds and jewelry_plan.get("has_nested_necklace_product"):
         isolated = find_nested_jewelry_cutout(source, bounds, cat)
     if isolated is not None:
@@ -974,14 +1003,26 @@ def execute_jewelry_studio_pipeline(
         reference_mode = "original_photo"
     else:
         try:
-            generated, reviewed = _prepare_jewelry_cutout(source, bounds, jewelry_plan)
+            generated, reviewed, partially_visible = _prepare_jewelry_cutout(source, bounds, jewelry_plan)
             reference_mode = "cutout"
         except JewelryCutoutError:
-            if stand_type != "necklace_bust" and not (stand_type in {"ring_display_block", "earring_t_bar"} and bounds):
-                raise
-            logger.info("Using original jewelry reference after local isolation failed | job=%s category=%s", job_id, cat)
-            generated, reviewed = source, False
-            reference_mode = "original_photo"
+            recovered = _review_recovered_jewelry_cutout(source, bounds, jewelry_plan)
+            if recovered is not None:
+                generated = recovered
+                reviewed = True
+                reference_mode = "cutout"
+                # Recovery verifies visible pixels without establishing the hidden geometry.
+                use_seedream = False
+                stand_type = None
+            else:
+                if stand_type != "necklace_bust" and not (stand_type in {"ring_display_block", "earring_t_bar"} and bounds):
+                    raise
+                logger.info("Using original jewelry reference after local isolation failed | job=%s category=%s", job_id, cat)
+                generated, reviewed = source, False
+                reference_mode = "original_photo"
+    if partially_visible is True:
+        use_seedream = False
+        stand_type = None
     composite_time_ms = round((time.perf_counter() - t_composite_start) * 1000, 2)
 
     engine = "Original Photo (Jewelry Cutout)"

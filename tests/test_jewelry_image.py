@@ -193,6 +193,8 @@ def test_jewelry_endpoint_generates_one_image_per_product(
     }
     ring = {**inventory, "jewelry_item": ring_product}
     monkeypatch.setenv("OPENAI_API_KEY", "test")
+    monkeypatch.setenv("OPENAI_JEWELRY_PROMPT_MODEL", "gpt-4.1")
+    monkeypatch.setenv("OPENAI_VISION_MODEL", "gpt-4o-mini")
     monkeypatch.setattr(studio_pipeline, "render_jewelry_cutout", generation)
     monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
     inventories = [inventory]
@@ -219,6 +221,9 @@ def test_jewelry_endpoint_generates_one_image_per_product(
     assert post.call_count == len(inventories)
     assert post.call_args.args[0].endswith("/chat/completions")
     output_count = len(products) + batch
+    request_models = [call.kwargs["json"]["model"] for call in post.call_args_list]
+    assert request_models[:-output_count] == ["gpt-4.1"] * (len(inventories) - output_count)
+    assert request_models[-output_count:] == ["gpt-4o-mini"] * output_count
     assert generation.call_count == output_count
     for call in generation.call_args_list:
         source, bounds = call.args
@@ -1161,6 +1166,66 @@ def test_wrist_occlusion_stays_white_in_seedream_mode(monkeypatch, tmp_path):
         assert output.getpixel((1600, 700)) == metal
         assert output.getpixel((1600, 1380)) == metal
         assert output.getpixel((1600, 1024)) == (255, 255, 255)
+
+
+@pytest.mark.parametrize("isolate_product", [False, True])
+def test_cutout_recovers_visible_pieces_outside_inventory_bounds(monkeypatch, tmp_path, isolate_product):
+    from app.core.image_processing.jewelry_display import JewelryCutoutError
+
+    metal = (85, 88, 91)
+    photo = Image.new("RGB", (260, 220), (180, 120, 80))
+    photo.paste(metal, (35, 40, 215, 85))
+    photo.paste(metal, (160, 100, 205, 125))
+    plan = {
+        "category": "bracelet", "item_count": 1, "partially_visible": False,
+        "box_2d": [182, 350, 386, 650], "isolate_product": isolate_product,
+    }
+    monkeypatch.setattr(studio_pipeline, "_prepare_jewelry_cutout", Mock(
+        side_effect=JewelryCutoutError("The visible band is clipped."),
+    ))
+    review = Mock(return_value=False)
+    generation = Mock()
+    monkeypatch.setattr(studio_pipeline, "review_jewelry_fidelity", review)
+    monkeypatch.setattr(studio_pipeline, "generate_image_via_flux1", generation)
+    monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
+
+    if isolate_product:
+        with pytest.raises(JewelryCutoutError, match="visible band is clipped"):
+            studio_pipeline.execute_jewelry_studio_pipeline(photo, "recover-band", jewelry_plan=plan, use_seedream=True)
+        review.assert_not_called()
+        generation.assert_not_called()
+        assert not list(tmp_path.glob("*.png"))
+        return
+
+    result = studio_pipeline.execute_jewelry_studio_pipeline(photo, "recover-band", jewelry_plan=plan, use_seedream=True)
+
+    generation.assert_not_called()
+    original, aligned, _ = review.call_args.args
+    assert original is photo
+    assert review.call_args.kwargs == {"source_aligned": True}
+    assert aligned.size == original.size
+    assert aligned.getpixel((45, 50)) == metal
+    assert aligned.getpixel((190, 110)) == metal
+    assert aligned.getpixel((190, 93)) == (255, 255, 255)
+    assert result["diagnostics"]["generation_mode"] == "cutout"
+    assert result["garments"][0]["validation_metrics"]["jewelry_fidelity_review"] == "match"
+
+
+def test_texture_recovers_a_single_product_on_a_mixed_background():
+    from app.core.image_processing.jewelry_display import recover_textured_jewelry_cutout
+
+    photo = Image.new("RGB", (240, 180), (175, 118, 76))
+    photo.paste((32, 22, 42), (147, 0, 240, 180))
+    for row in range(48, 132, 6):
+        for column in range(38, 200, 6):
+            shade = 115 if (column // 6 + row // 6) % 2 else 210
+            photo.paste((shade, shade, shade + 8), (column, row, column + 6, row + 6))
+
+    wrong_bounds = (0, 0, 20, 30)
+    recovered = recover_textured_jewelry_cutout(photo, wrong_bounds, isolate_product=False)
+    assert recovered is not None
+    assert recovered.getchannel("A").getbbox() == (38, 48, 200, 132)
+    assert recover_textured_jewelry_cutout(photo, wrong_bounds, isolate_product=True) is None
 
 
 @pytest.mark.parametrize("response_format", ["json", "image_direct"])

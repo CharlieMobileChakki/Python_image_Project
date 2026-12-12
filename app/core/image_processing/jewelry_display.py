@@ -233,6 +233,147 @@ def jewelry_reference_crop(source: Image.Image, cutout: Image.Image) -> Image.Im
     ))
 
 
+def recover_chromatic_jewelry_cutout(
+    source: Image.Image, bounds: tuple[int, int, int, int] | None, *, isolate_product: bool,
+) -> Image.Image | None:
+    """Recover a product that contrasts with a chromatically consistent surrounding."""
+    if bounds is None:
+        return None
+    work = source.convert("RGB")
+    work.thumbnail((780, 780), Image.Resampling.LANCZOS)
+    span = min(work.size)
+    if span < 40:
+        return None
+
+    lab = cv2.cvtColor(np.asarray(work), cv2.COLOR_RGB2LAB).astype(np.float32)
+    lightness = lab[:, :, 0]
+    chroma = lab[:, :, 1:] - 128
+    border_width = max(2, round(span * 0.02))
+    border = np.concatenate((
+        lab[:border_width].reshape(-1, 3), lab[-border_width:].reshape(-1, 3),
+        lab[:, :border_width].reshape(-1, 3), lab[:, -border_width:].reshape(-1, 3),
+    ))
+    border_chroma = border[:, 1:] - 128
+    cast = np.median(border_chroma, axis=0)
+    strength = np.linalg.norm(cast)
+    if strength < 12:
+        return None
+    cast /= strength
+    along_cast = border_chroma @ cast
+    if np.percentile(along_cast, 15) < strength * 0.65:
+        return None
+
+    # Compensate for shading so a shadow on the surroundings is not itself a foreground seed.
+    projected = (chroma @ cast) / (lightness + 85)
+    cutoff = np.percentile(along_cast / (border[:, 0] + 85), 35) * 0.93
+    seed = np.uint8(projected < cutoff)
+    cleanup = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+    seed = cv2.morphologyEx(seed, cv2.MORPH_OPEN, cleanup)
+    seed = _close_mask(seed, max(3, round(span * 0.012) | 1))
+    count, labels, stats, centers = cv2.connectedComponentsWithStats(seed)
+    eligible = stats[:, cv2.CC_STAT_AREA] >= work.width * work.height * 0.0018
+    border_labels = np.concatenate((labels[0], labels[-1], labels[:, 0], labels[:, -1]))
+    border_contact = np.bincount(border_labels, minlength=count)
+    eligible &= border_contact <= span * 0.05
+    eligible[0] = False
+
+    sx, sy = work.width / source.width, work.height / source.height
+    left, top, right, bottom = (
+        round(value * scale) for value, scale in zip(bounds, (sx, sy, sx, sy), strict=True)
+    )
+    overlap = np.bincount(labels[top:bottom, left:right].ravel(), minlength=count)
+    overlap[~eligible] = 0
+    if not overlap.any():
+        return None
+    x, y, width, height, _ = stats[overlap.argmax()]
+    # Nearby exposed pieces can belong to the target even when an occluder separates them.
+    margin = round(max(width, height) * 0.15)
+    center_x, center_y = centers.T
+    eligible &= (
+        (x - margin <= center_x) & (center_x <= x + width + margin)
+        & (y - margin <= center_y) & (center_y <= y + height + margin)
+    )
+    if isolate_product:
+        eligible &= overlap > 0
+    seed = eligible[labels].astype(np.uint8)
+
+    transition = max(3, round(span * 0.025) | 1)
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (transition, transition))
+    definite_foreground = cv2.erode(seed, kernel).astype(bool)
+    if not definite_foreground.any():
+        return None
+    mask = np.where(seed, cv2.GC_PR_FGD, cv2.GC_PR_BGD).astype(np.uint8)
+    mask[cv2.dilate(seed, kernel) == 0] = cv2.GC_BGD
+    mask[definite_foreground] = cv2.GC_FGD
+
+    across_cast = (chroma @ np.array([-cast[1], cast[0]])) / (lightness + 85)
+    features = np.clip(
+        np.stack((lightness, projected * 950, 128 + across_cast * 950), axis=-1), 0, 255,
+    ).astype(np.uint8)
+    try:
+        cv2.grabCut(
+            features, mask, None, np.zeros((1, 65)), np.zeros((1, 65)), 3, cv2.GC_INIT_WITH_MASK,
+        )
+    except cv2.error:
+        return None
+    alpha = cv2.resize(mask % 2, source.size, interpolation=cv2.INTER_NEAREST)
+    return _with_alpha(source, alpha)
+
+
+def recover_textured_jewelry_cutout(
+    source: Image.Image, bounds: tuple[int, int, int, int] | None, *, isolate_product: bool,
+) -> Image.Image | None:
+    """Use clustered fine detail to relocalize a target against a mixed background."""
+    work = source.convert("L")
+    work.thumbnail((780, 780), Image.Resampling.LANCZOS)
+    span = min(work.size)
+    if span < 40:
+        return None
+    gray = np.asarray(work, dtype=np.float32)
+    window = round(span * 0.03) | 1
+    detail_window = round(span * 0.043) | 1
+    mean = cv2.blur(gray, (window, window))
+    variance = np.maximum(cv2.blur(gray ** 2, (window, window)) - mean ** 2, 0)
+    edges = cv2.blur(np.abs(cv2.Laplacian(gray, cv2.CV_32F)), (detail_window, detail_window))
+    texture = edges * np.sqrt(variance)
+    seed = _close_mask(texture > np.percentile(texture, 70), window)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(seed)
+    area = stats[:, cv2.CC_STAT_AREA]
+    score = area.copy()
+    sx, sy = work.width / source.width, work.height / source.height
+    if bounds is not None:
+        left, top, right, bottom = (
+            round(value * scale) for value, scale in zip(bounds, (sx, sy, sx, sy), strict=True)
+        )
+        overlap = np.bincount(labels[top:bottom, left:right].ravel(), minlength=count)
+        score += overlap
+        if isolate_product:
+            score[overlap == 0] = 0
+    score[area < work.width * work.height * 0.01] = 0
+    score[0] = 0
+    if not score.any():
+        return None
+
+    x, y, width, height, _ = stats[score.argmax()]
+    margin = round(span * 0.05)
+    refined_bounds = (
+        max(0, round((x - margin) / sx)), max(0, round((y - margin) / sy)),
+        min(source.width, round((x + width + margin) / sx)),
+        min(source.height, round((y + height + margin) / sy)),
+    )
+    try:
+        crop, alpha = _grabcut(source, refined_bounds)
+    except JewelryCutoutError:
+        return None
+    full_alpha = Image.new("L", source.size)
+    full_alpha.paste(Image.fromarray(alpha * 255), crop)
+    if not full_alpha.getbbox():
+        return None
+    foreground = source.convert("RGBA")
+    foreground.putalpha(full_alpha)
+    return foreground
+
+
 def _grabcut(
     image: Image.Image, bounds: tuple[int, int, int, int],
 ) -> tuple[tuple[int, int, int, int], np.ndarray]:

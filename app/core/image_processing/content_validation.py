@@ -21,6 +21,7 @@ def validate_image_subject(
     expected: str = "product",
     *,
     prompt_instruction: str = "",
+    model: str | None = None,
 ) -> dict:
     """Validate the subject and optionally collect prompt details in the same request."""
     try:
@@ -110,7 +111,7 @@ def validate_image_subject(
                 os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/") + "/chat/completions",
                 headers={"Authorization": f"Bearer {api_key}"},
                 json={
-                    "model": os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini"),
+                    "model": model or os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini"),
                     "temperature": 0,
                     "max_tokens": 4096 if prompt_instruction else 300,
                     "response_format": {"type": "json_object"},
