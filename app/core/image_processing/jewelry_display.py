@@ -404,7 +404,6 @@ def _grabcut(
 
 def render_jewelry_cutout(
     image: Image.Image, bounds: tuple[int, int, int, int] | None = None,
-    *, transparent: bool = False,
 ) -> Image.Image:
     """Use the supplied alpha channel or estimate a mask with local image segmentation."""
     if has_jewelry_cutout(image):
@@ -419,11 +418,6 @@ def render_jewelry_cutout(
     if not (visible := alpha.getbbox()):
         raise JewelryCutoutError("No visible jewelry could be isolated. Upload a closer photo or a transparent PNG.")
     product = ImageOps.contain(foreground.crop(visible), (1760, 1760), Image.Resampling.LANCZOS)
-    position = ((2048 - product.width) // 2, (2048 - product.height) // 2)
-    if transparent:
-        canvas = Image.new("RGBA", (2048, 2048))
-        canvas.paste(product, position)
-        return canvas
     canvas = Image.new("RGB", (2048, 2048), "white")
-    canvas.paste(product, position, product.getchannel("A"))
+    canvas.paste(product, ((2048 - product.width) // 2, (2048 - product.height) // 2), product.getchannel("A"))
     return canvas
