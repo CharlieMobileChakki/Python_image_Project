@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 import hashlib
 import logging
 import os
@@ -897,6 +898,7 @@ class JewelrySeedreamError(RuntimeError):
 
 def _prepare_jewelry_cutout(
     source: Image.Image, bounds: tuple[int, int, int, int] | None, plan: dict[str, Any],
+    *, transparent: bool = False,
 ) -> tuple[Image.Image, bool, bool]:
     supplied_cutout = has_jewelry_cutout(source)
     isolate_product = bool(plan.get("isolate_product"))
@@ -904,9 +906,10 @@ def _prepare_jewelry_cutout(
         raise JewelryCutoutError("Could not locate this jewelry product. Upload a separate close-up.")
     reference = source.crop(bounds) if supplied_cutout and isolate_product else source
     refined = None if supplied_cutout else find_high_contrast_jewelry(source, bounds, plan)
+    render = partial(render_jewelry_cutout, transparent=True) if transparent else render_jewelry_cutout
     cutout = (
-        render_jewelry_cutout(refined) if refined is not None
-        else render_jewelry_cutout(reference, None if supplied_cutout else bounds)
+        render(refined) if refined is not None
+        else render(reference, None if supplied_cutout else bounds)
     )
     reviewed = not supplied_cutout or isolate_product
     partially_visible = False
@@ -919,13 +922,14 @@ def _prepare_jewelry_cutout(
         except JewelryCutoutError:
             if refined is None or bounds is None:
                 raise
-            cutout = render_jewelry_cutout(source, bounds)
+            cutout = render(source, bounds)
             partially_visible = review_jewelry_fidelity(source, cutout, plan)
     return cutout, reviewed, partially_visible
 
 
 def _review_recovered_jewelry_cutout(
     source: Image.Image, bounds: tuple[int, int, int, int] | None, plan: dict[str, Any],
+    *, transparent: bool = False,
 ) -> Image.Image | None:
     isolate_product = bool(plan.get("isolate_product"))
     if has_jewelry_cutout(source) or (bounds is None and isolate_product):
@@ -947,8 +951,36 @@ def _review_recovered_jewelry_cutout(
             review_jewelry_fidelity(source, aligned, plan, removed_pixels=removed)
         except JewelryCutoutError:
             continue
-        return render_jewelry_cutout(recovered)
+        return render_jewelry_cutout(recovered, transparent=True) if transparent else render_jewelry_cutout(recovered)
     return None
+
+
+def _generate_jewelry_studio_backdrop(foreground: Image.Image) -> tuple[Image.Image, dict]:
+    """Generate the set separately, then place the verified source pixels on it."""
+    if not (alpha_bounds := foreground.getchannel("A").getbbox()):
+        raise JewelryCutoutError("No visible jewelry could be isolated.")
+    plate = Image.linear_gradient("L").resize((1536, 1536))
+    plate = plate.point(lambda value: 247 - value // 20).convert("RGB")
+    draw = ImageDraw.Draw(plate)
+    draw.ellipse((168, 1050, 1368, 1350), fill="#dedbd6")
+    draw.rectangle((168, 1170, 1367, 1350), fill="#dedbd6")
+    draw.ellipse((168, 1050, 1368, 1290), fill="#f0eeeb")
+    try:
+        backdrop, provider = generate_image_via_flux1(
+            reference_image=plate,
+            prompt=(
+                "Studio photograph of a single light gray display plinth. Soft daylight, seamless white backdrop, "
+                "straight-on camera, centered composition."
+            ),
+            require_native_size=True,
+        )
+    except RuntimeError as exc:
+        raise JewelrySeedreamError(f"Seedream backdrop generation failed. {exc}") from exc
+
+    product = ImageOps.contain(foreground.crop(alpha_bounds), (1536, 1250), Image.Resampling.LANCZOS)
+    position = ((backdrop.width - product.width) // 2, round(backdrop.height * 0.71) - product.height)
+    backdrop.paste(product, position, product.getchannel("A"))
+    return backdrop, provider
 
 
 def execute_jewelry_studio_pipeline(
@@ -962,6 +994,7 @@ def execute_jewelry_studio_pipeline(
     jewelry_plan: dict[str, Any] | None = None,
     angle_images: list[Image.Image] | None = None,
     use_seedream: bool = False,
+    generate_studio_backdrop: bool = False,
 ) -> dict[str, Any]:
     """Isolate a visible product and optionally generate a Seedream edit from the cutout."""
     if t_start is None:
@@ -979,7 +1012,7 @@ def execute_jewelry_studio_pipeline(
     cat = jewelry_plan["category"]
     label = jewelry_plan.get("recognized_label") or "Fine Jewelry"
     # Preserve source pixels when a catalog render would have to invent hidden geometry.
-    use_seedream = use_seedream and jewelry_plan.get("partially_visible") is not True
+    use_seedream = use_seedream and not generate_studio_backdrop and jewelry_plan.get("partially_visible") is not True
     expected_count = jewelry_plan.get("item_count")
     if item_count_override and cat != "jewelry_set":
         expected_count = item_count_override
@@ -1005,11 +1038,15 @@ def execute_jewelry_studio_pipeline(
         reference_mode = "original_photo"
     else:
         try:
-            generated, reviewed, partially_visible = _prepare_jewelry_cutout(source, bounds, jewelry_plan)
+            generated, reviewed, partially_visible = _prepare_jewelry_cutout(
+                source, bounds, jewelry_plan, transparent=generate_studio_backdrop,
+            )
             reference_mode = "cutout"
         except JewelryCutoutError as initial_error:
             logger.info("Reviewing alternative jewelry cutouts | job=%s category=%s reason=%s", job_id, cat, initial_error)
-            recovered = _review_recovered_jewelry_cutout(source, bounds, jewelry_plan)
+            recovered = _review_recovered_jewelry_cutout(
+                source, bounds, jewelry_plan, transparent=generate_studio_backdrop,
+            )
             if recovered is not None:
                 logger.info("Recovered jewelry cutout passed review | job=%s category=%s", job_id, cat)
                 generated = recovered
@@ -1034,7 +1071,15 @@ def execute_jewelry_studio_pipeline(
     credits = 0
     provider_timings = {}
     provider_request_bytes = None
-    if use_seedream:
+    if generate_studio_backdrop:
+        generated, provider = _generate_jewelry_studio_backdrop(generated)
+        provider_job_id = provider.get("job_id")
+        credits = provider.get("credits")
+        provider_timings = provider.get("timings_ms", {})
+        provider_request_bytes = provider.get("request_bytes")
+        engine = f"{provider.get('model') or FLUX1_MODEL_LABEL} + source cutout"
+        stand_type = "jewelry_display_pedestal"
+    elif use_seedream:
         preserve_pose = stand_type in SOURCE_POSE_JEWELRY_STANDS
         is_necklace = stand_type == "necklace_bust"
         independent_ornament = cat in {"pendant", "chain"} and (
@@ -1271,7 +1316,7 @@ def execute_jewelry_studio_pipeline(
             "composite_time_ms": composite_time_ms,
             "seedream_timings_ms": provider_timings,
             "seedream_request_bytes": provider_request_bytes,
-            "generation_mode": "seedream" if use_seedream else "cutout",
+            "generation_mode": "seedream" if use_seedream or generate_studio_backdrop else "cutout",
             "reference_mode": reference_mode,
             "flux1_credits": credits,
         },

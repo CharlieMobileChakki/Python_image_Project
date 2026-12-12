@@ -1253,6 +1253,44 @@ def test_texture_recovers_a_single_product_on_a_mixed_background():
     assert recover_textured_jewelry_cutout(photo, wrong_bounds, isolate_product=True) is None
 
 
+def test_seedream_catalog_stand_generates_backdrop_behind_source_pixels(monkeypatch, tmp_path):
+    from app.api import studio_routes
+    from app.main import app
+
+    metal = (80, 73, 65, 255)
+    backdrop_color = (236, 231, 222)
+    photo = Image.new("RGBA", (120, 100))
+    photo.paste(metal, (20, 20, 100, 40))
+    photo.paste(metal, (70, 60, 100, 80))
+    plan = {"category": "bracelet", "item_count": 1, "partially_visible": True}
+    backdrop = Image.new("RGB", (2048, 2048), backdrop_color)
+    provider = Mock(return_value=(backdrop, {"job_id": "gen_backdrop", "credits": 3}))
+    monkeypatch.setattr(studio_routes, "is_flux1_configured", lambda: True)
+    monkeypatch.setattr(studio_routes, "analyze_jewelry_and_build_prompts", Mock(return_value=plan))
+    monkeypatch.setattr(studio_pipeline, "generate_image_via_flux1", provider)
+    monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
+
+    response = TestClient(app).post(
+        "/api/generate-jewelry",
+        data={"upload_mode": "catalog_stand", "generation_mode": "seedream", "include_base64": "false"},
+        files={"file": ("bracelet.png", png(photo), "image/png")},
+    )
+
+    assert response.status_code == 200
+    provider.assert_called_once()
+    reference = provider.call_args.kwargs["reference_image"]
+    assert reference.size == (1536, 1536) and metal[:3] not in {color for _, color in reference.getcolors()}
+    result = response.json()
+    item = result["garments"][0]
+    assert item["gpu_job_id"] == "gen_backdrop"
+    assert result["diagnostics"]["generation_mode"] == "seedream"
+    assert result["diagnostics"]["flux1_credits"] == 3
+    with Image.open(tmp_path / Path(item["output_png_url"]).name) as output:
+        assert output.getpixel((1400, 600)) == metal[:3]
+        assert output.getpixel((1400, 1000)) == backdrop_color
+        assert output.getpixel((1400, 1420)) == metal[:3]
+
+
 @pytest.mark.parametrize("response_format", ["json", "image_direct"])
 def test_seedream_returns_generated_image_without_final_review(monkeypatch, tmp_path, response_format):
     from app.api import studio_routes
