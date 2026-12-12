@@ -2957,10 +2957,11 @@ tray, a strip or chain laid along the upper edge may turn down into a vertical c
 ornament between the two earrings. Follow that chain from end to end and record it together with its drop and any
 connected upper strip as one maang_tikka, with bounds covering its full length. A horizontal strip on its own is
 not evidence of a bangle. A bangle needs a visible rigid curved band. Check every separate side hoop and lower wrist piece.
-A bridal tray can contain a necklace, an earrings pair, a maang tikka, a nath (nose ring), and a bracelet as five
-distinct products. Use snake_case categories such as maang_tikka, nose_ring, and bracelet when the visible shape
-supports them. An open hoop with ornamentation along one side may be a nath rather than a finger ring. Report only
-the pieces supported by the image. An empty holder or matching design alone does not establish a product.
+Trace each component to its physical item before counting. A pendant visibly attached to a necklace, a clasp,
+and an extender or loose fastening chain are components and do not get their own rows. A separate ornament
+with its own chain and end fitting can overlap the necklace's bounding box and still be an independent product.
+Use snake_case categories that match the visible jewelry. Look for the actual attachment to distinguish a
+forehead ornament from a necklace pendant. An empty holder or matching design alone does not establish a product.
 
 For eligible jewelry, add jewelry_item to the response using this structure, also when there is only one product.
 Keep all requested eligibility fields alongside jewelry_item at the top level. Do not replace the products array
@@ -2980,6 +2981,7 @@ with an aggregate count, a description of the whole photo, or a list of jewelry 
         "source_position": "",
         "source_angle": "",
         "visibility_limits": "",
+        "independent_attachment": null,
         "box_2d": []
       }
     ]
@@ -2987,6 +2989,10 @@ with an aggregate count, a description of the whole photo, or a list of jewelry 
 }
 Count the distinct products found in the full-frame scan as visible_product_count. Count a matching earring pair
 as one product here. Fill one products entry per counted product and check the list against the photo for omissions.
+When a separate pendant or chain is visible alongside a necklace, set independent_attachment to true only if
+you can trace its own chain or fitting, or see that the ornament is physically separate. Explain that evidence
+in piece_descriptor and include both the chain and the ornament in its bounds. Otherwise leave the component
+in its parent product. Use null for products where this check does not apply.
 Check the forehead, nose,
 neck, ears, both wrists, and fingers for missed ornaments. A matching necklace and earring pair are TWO
 products: one necklace entry and one earrings entry. Never group different types into a jewelry_set even if
@@ -3143,6 +3149,30 @@ def _needs_jewelry_split(product: dict[str, Any]) -> bool:
         type(count) is int and count > 1
         and bool(_jewelry_product_types(product) & {"ring", "necklace", "toe_ring"})
     )
+
+
+def _has_repeated_jewelry_products(image: Image.Image, products: list[dict[str, Any]]) -> bool:
+    has_necklace = any(
+        _jewelry_kind(str(product.get("category", ""))) == "necklace"
+        and str(product.get("category", "")).strip().lower() not in {"pendant", "chain"}
+        for product in products
+    )
+    localized = []
+    for product in products:
+        category = str(product.get("category", "")).strip().lower()
+        kind = _jewelry_kind(category)
+        if has_necklace and category in {"pendant", "chain"} and product.get("independent_attachment") is not True:
+            return True
+        box = reference_box_pixels(image, product.get("box_2d"), min_size=1)
+        if box and kind:
+            left, top, right, bottom = box
+            area = (right - left) * (bottom - top)
+            for other_kind, (x1, y1, x2, y2) in localized:
+                overlap = max(0, min(right, x2) - max(left, x1)) * max(0, min(bottom, y2) - max(top, y1))
+                if kind == other_kind and overlap >= 0.85 * max(area, (x2 - x1) * (y2 - y1)):
+                    return True
+            localized.append((kind, box))
+    return False
 
 
 def _build_final_jewelry_prompt(jewelry_data: dict[str, Any], custom_prompt: str | None = None) -> str:
@@ -3432,7 +3462,10 @@ def analyze_jewelry_and_build_prompts(
             product.get("item_count") == 1 and _jewelry_product_types(product) == {"earrings"}
             for product in candidates
         )
-        needs_separation_review = missing_products or any(map(_needs_jewelry_split, candidates)) or single_earrings > 1
+        needs_separation_review = (
+            missing_products or any(map(_needs_jewelry_split, candidates)) or single_earrings > 1
+            or _has_repeated_jewelry_products(image, candidates)
+        )
         if len(candidates) > 1:
             bounds = [reference_box_pixels(image, product.get("box_2d"), min_size=1) for product in candidates]
             needs_separation_review |= None in bounds or len(set(bounds)) != len(bounds)
@@ -3448,7 +3481,10 @@ def analyze_jewelry_and_build_prompts(
                 "earrings for a visible counterpart with the same design. Keep both matching earrings in "
                 "one row, and retain any distinct visible products. For each row, prioritize category, recognized_label, "
                 "item_count, source_position, and a populated box_2d of four integer coordinates; omit optional "
-                "design fields if needed. Never return null or an empty array for box_2d."
+                "design fields if needed. Never return null or an empty array for box_2d. "
+                "Check whether any listed pendant is physically attached to a listed necklace. In that case use "
+                "one necklace row. If a separate pendant has its own visible chain or fitting, trace that chain "
+                "and set independent_attachment to true for that row. Do not count loose clasp hardware."
                 + (
                     f" The first scan counted {visible_product_count} products. Check the center, sides and "
                     "bottom of the photo for missing entries. Only include visible products."
@@ -3552,6 +3588,8 @@ def analyze_jewelry_and_build_prompts(
                     "source_angle": str(product.get("source_angle") or "").strip()[:240],
                     "prompt_source": "openai_vision",
                 }, custom_prompt))
+            if _has_repeated_jewelry_products(image, products):
+                raise ValueError("The inventory describes the same jewelry more than once. Upload clearer product views.")
             return {"product_plans": product_plans}
 
         if str(plan.get("category", "")).strip().lower() in APPAREL_ONLY_CATEGORIES:

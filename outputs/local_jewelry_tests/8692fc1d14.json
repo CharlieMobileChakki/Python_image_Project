@@ -1,0 +1,167 @@
+{
+  "source_photo": "C:\\Users\\admin\\Downloads\\Screenshot_20261212-131210.png",
+  "http_status": 200,
+  "elapsed_seconds": 47.14,
+  "total_garments": 3,
+  "flux1_credits": 9,
+  "images": [
+    {
+      "category": "necklace",
+      "label": "gold necklace",
+      "path": "D:\\my codes\\python project\\outputs\\8692fc1d14_001_jewelry_necklace.png",
+      "width": 2048,
+      "height": 2048
+    },
+    {
+      "category": "pendant",
+      "label": "gold pendant",
+      "path": "D:\\my codes\\python project\\outputs\\8692fc1d14_002_jewelry_pendant.png",
+      "width": 2048,
+      "height": 2048
+    },
+    {
+      "category": "earrings",
+      "label": "gold earrings",
+      "path": "D:\\my codes\\python project\\outputs\\8692fc1d14_003_jewelry_earrings.png",
+      "width": 2048,
+      "height": 2048
+    }
+  ],
+  "verification_errors": [],
+  "response": {
+    "status": "success",
+    "total_garments": 3,
+    "garments": [
+      {
+        "category": "necklace",
+        "title": "gold necklace",
+        "url": "http://testserver/api/outputs/8692fc1d14_001_jewelry_necklace.png",
+        "resolution": "2048x2048",
+        "output_png_url": "http://testserver/api/outputs/8692fc1d14_001_jewelry_necklace.png",
+        "recognized_label": "gold necklace",
+        "garment_id": "jewelry_001",
+        "stand_type": "necklace_bust",
+        "presentation_mode": "studio_stand",
+        "detected_item_count": 1,
+        "source_upload_index": 0,
+        "validation_metrics": {
+          "jewelry_fidelity_review": "skipped"
+        },
+        "engine": "Seedream 5.0 Flash (Flux1.ai)",
+        "gpu_job_id": "gen_rMuoKWpg8sDN9zIS6qjSZNhl",
+        "views_analyzed": 1,
+        "is_part_of_ensemble": false,
+        "validation_errors": []
+      },
+      {
+        "category": "pendant",
+        "title": "gold pendant",
+        "url": "http://testserver/api/outputs/8692fc1d14_002_jewelry_pendant.png",
+        "resolution": "2048x2048",
+        "output_png_url": "http://testserver/api/outputs/8692fc1d14_002_jewelry_pendant.png",
+        "recognized_label": "gold pendant",
+        "garment_id": "jewelry_002",
+        "stand_type": "jewelry_display_pedestal",
+        "presentation_mode": "studio_stand",
+        "detected_item_count": 1,
+        "source_upload_index": 0,
+        "validation_metrics": {
+          "jewelry_fidelity_review": "skipped"
+        },
+        "engine": "Seedream 5.0 Flash (Flux1.ai)",
+        "gpu_job_id": "gen_pGjIkBETBmakoTEOd9pi2m9u",
+        "views_analyzed": 1,
+        "is_part_of_ensemble": false,
+        "validation_errors": []
+      },
+      {
+        "category": "earrings",
+        "title": "gold earrings",
+        "url": "http://testserver/api/outputs/8692fc1d14_003_jewelry_earrings.png",
+        "resolution": "2048x2048",
+        "output_png_url": "http://testserver/api/outputs/8692fc1d14_003_jewelry_earrings.png",
+        "recognized_label": "gold earrings",
+        "garment_id": "jewelry_003",
+        "stand_type": "earring_t_bar",
+        "presentation_mode": "studio_stand",
+        "detected_item_count": 2,
+        "source_upload_index": 0,
+        "validation_metrics": {
+          "jewelry_fidelity_review": "skipped"
+        },
+        "engine": "Seedream 5.0 Flash (Flux1.ai)",
+        "gpu_job_id": "gen_SOsnAaAt4WQ0TYcxcfFoAE0e",
+        "views_analyzed": 1,
+        "is_part_of_ensemble": false,
+        "validation_errors": []
+      }
+    ],
+    "processing_time_sec": 47.0,
+    "job_id": "8692fc1d14",
+    "success": true,
+    "execution_time_ms": 47009.77,
+    "mode": "jewelry_studio",
+    "diagnostics": {
+      "generation_mode": "seedream",
+      "flux1_credits": 9,
+      "cutout_failures": [],
+      "products": [
+        {
+          "category": "necklace",
+          "source_item_count": 1,
+          "expected_count": 1,
+          "views_analyzed": 1,
+          "prompt_time_ms": 0.0,
+          "composite_time_ms": 0.01,
+          "seedream_timings_ms": {
+            "encode": 15.86,
+            "submit": 3381.29,
+            "provider_wait": 16471.02,
+            "download": 509.52
+          },
+          "seedream_request_bytes": 486817,
+          "generation_mode": "seedream",
+          "reference_mode": "original_photo",
+          "flux1_credits": 3
+        },
+        {
+          "category": "pendant",
+          "source_item_count": 1,
+          "expected_count": 1,
+          "views_analyzed": 1,
+          "prompt_time_ms": 0.0,
+          "composite_time_ms": 0.01,
+          "seedream_timings_ms": {
+            "encode": 28.15,
+            "submit": 4198.88,
+            "provider_wait": 13343.23,
+            "download": 526.03
+          },
+          "seedream_request_bytes": 538014,
+          "generation_mode": "seedream",
+          "reference_mode": "original_photo",
+          "flux1_credits": 3
+        },
+        {
+          "category": "earrings",
+          "source_item_count": 2,
+          "expected_count": 2,
+          "views_analyzed": 1,
+          "prompt_time_ms": 0.0,
+          "composite_time_ms": 0.02,
+          "seedream_timings_ms": {
+            "encode": 17.36,
+            "submit": 2834.41,
+            "provider_wait": 16630.99,
+            "download": 517.46
+          },
+          "seedream_request_bytes": 486879,
+          "generation_mode": "seedream",
+          "reference_mode": "original_photo",
+          "flux1_credits": 3
+        }
+      ],
+      "inventory_time_ms": 8662.96
+    }
+  }
+}

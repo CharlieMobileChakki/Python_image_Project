@@ -983,6 +983,12 @@ def execute_jewelry_studio_pipeline(
     if use_seedream:
         preserve_pose = stand_type in SOURCE_POSE_JEWELRY_STANDS
         is_necklace = stand_type == "necklace_bust"
+        independent_ornament = cat in {"pendant", "chain"} and jewelry_plan.get("independent_attachment") is True
+        reference_images = generated
+        if independent_ornament:
+            stand_description = "a low, flat matte ivory jewelry tray photographed directly from above"
+            stand_type = "jewelry_display_pedestal"
+            is_necklace = False
         count_instruction = f"Keep exactly {expected_count} visible pieces. " if expected_count else ""
         viewpoint = (
             "Keep the exact visible source viewpoint and product tilt, including any diagonal orientation. "
@@ -1018,7 +1024,23 @@ def execute_jewelry_studio_pipeline(
             target += "Use the supplied cutout as the design reference. "
         else:
             target += "Select only the specified product from the full reference photo. "
-            if stand_type == "ring_display_block" and box:
+            if independent_ornament and bounds:
+                left, top, right, bottom = bounds
+                margin = round(0.35 * max(right - left, bottom - top))
+                detail = source.crop((
+                    max(0, left - margin), max(0, top - margin),
+                    min(source.width, right + margin), min(source.height, bottom + margin),
+                ))
+                reference_images = [source, detail]
+                target += (
+                    "Reference image 2 is a close-up of the target area in reference image 1. Trace the selected "
+                    "ornament to its own chain or attachment and preserve only that independent piece, including "
+                    "any visible ends outside the close-up. Keep the original visible chain length, open ends and "
+                    "path on the tray. Exclude the larger necklace and its attached centerpiece even when they "
+                    "surround the selected ornament. Use a flat lay. Never arrange the chain into a closed "
+                    "necklace loop or put it on a neck-shaped bust."
+                )
+            elif stand_type == "ring_display_block" and box:
                 target += (
                     f"The selected ring is in normalized source bounds {box} in top, left, bottom, right order "
                     "on a 0–1000 scale. Remove the wearer or props while preserving the ring's visible band "
@@ -1051,7 +1073,7 @@ def execute_jewelry_studio_pipeline(
             target += f"\nObserved details of this product to preserve:\n{evidence}\n"
         try:
             generated, provider = generate_image_via_flux1(
-                reference_image=generated,
+                reference_image=reference_images,
                 prompt=(
                     target
                     + companion_exclusions
@@ -1076,6 +1098,7 @@ def execute_jewelry_studio_pipeline(
                     "invented or repeated motifs, merged beads, oversized stand"
                     + (", forced frontal view, rotated or mirrored engraving, covered inner rim, blocked band opening"
                        if preserve_pose else "")
+                    + (", necklace bust, mannequin neck, extended chain, invented chain links" if independent_ornament else "")
                     + companion_exclusions
                 ),
                 require_native_size=True,

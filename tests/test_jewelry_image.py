@@ -347,6 +347,60 @@ def test_bridal_tray_recovers_missing_inventory_rows(monkeypatch, recovered_coun
     assert "first scan counted 5 products" in recover.call_args.args[1]
 
 
+@pytest.mark.parametrize("independent", [False, True])
+def test_necklace_inventory_rechecks_unconfirmed_pendant(monkeypatch, independent):
+    from app.core.ai_generation import prompt_generator
+    from app.core.image_processing import content_validation
+
+    necklace = {"category": "necklace", "recognized_label": "Necklace", "item_count": 1, "box_2d": [75, 100, 900, 900]}
+    earrings = {"category": "earrings", "recognized_label": "Earrings", "item_count": 2, "box_2d": [500, 25, 815, 235]}
+    pendant = {"category": "pendant", "recognized_label": "Pendant", "item_count": 1, "box_2d": [300, 300, 600, 570]}
+    initial_products = [necklace, earrings, pendant]
+    recovered_products = [necklace, earrings]
+    if independent:
+        recovered_products.append({**pendant, "independent_attachment": True, "piece_descriptor": "Own chain and fitting"})
+    monkeypatch.setattr(content_validation, "validate_image_subject", Mock(return_value={
+        "jewelry_item": {"visible_product_count": 3, "products": initial_products},
+    }))
+    recover = Mock(return_value={
+        "jewelry_item": {"visible_product_count": len(recovered_products), "products": recovered_products},
+    })
+    monkeypatch.setattr(prompt_generator, "_jewelry_vision", recover)
+
+    inventory = prompt_generator.analyze_jewelry_and_build_prompts(
+        Image.new("RGB", (416, 416)), validate_upload=True, group_products=True,
+    )
+
+    assert [p["category"] for p in inventory["product_plans"]] == [p["category"] for p in recovered_products]
+    recover.assert_called_once()
+
+
+def test_independent_pendant_uses_a_closeup_and_flat_tray(monkeypatch, tmp_path):
+    source = Image.new("RGB", (600, 600))
+    generate = Mock(return_value=(Image.new("RGB", (2048, 2048)), {"credits": 3}))
+    monkeypatch.setattr(studio_pipeline, "generate_image_via_flux1", generate)
+    monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
+
+    result = studio_pipeline.execute_jewelry_studio_pipeline(
+        source, "independent-pendant", use_seedream=True, jewelry_plan={
+            "category": "pendant",
+            "recognized_label": "Pendant with its own chain",
+            "independent_attachment": True,
+            "box_2d": [260, 300, 600, 590],
+            "companion_products": ["Gold necklace"],
+        },
+    )
+
+    generate.assert_called_once()
+    request = generate.call_args.kwargs
+    full, closeup = request["reference_image"]
+    assert full is source
+    assert closeup.width < source.width and closeup.height < source.height
+    assert "flat matte ivory jewelry tray" in request["prompt"]
+    assert "necklace bust" in request["negative_prompt"]
+    assert result["garments"][0]["category"] == "pendant"
+
+
 @pytest.mark.parametrize("recovered", ["still_mixed", "missing_earrings"])
 def test_jewelry_api_rejects_incomplete_separation_before_generation(monkeypatch, recovered):
     from app.core.ai_generation import prompt_generator
