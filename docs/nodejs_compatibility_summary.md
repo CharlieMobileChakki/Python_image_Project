@@ -121,7 +121,7 @@
 ### Error (`400` / `422` / `503` / `500`)
 ```json
 {
-  "detail": "Seedream job ... could not be verified..."
+  "detail": "Seedream generation failed. ..."
 }
 ```
 *(Original upload is never returned as success.)*

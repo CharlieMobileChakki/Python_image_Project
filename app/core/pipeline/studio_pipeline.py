@@ -41,7 +41,6 @@ from app.core.image_processing.jewelry_display import (
     has_jewelry_cutout,
     jewelry_reference_crop,
     render_jewelry_cutout,
-    silver_ring_axis_change,
 )
 from app.core.image_processing.smart_router import (
     ProcessingRoute,
@@ -981,8 +980,6 @@ def execute_jewelry_studio_pipeline(
     credits = 0
     provider_timings = {}
     provider_request_bytes = None
-    review_time_ms = None
-    seedream_fallback_reason = None
     if use_seedream:
         preserve_pose = stand_type in SOURCE_POSE_JEWELRY_STANDS
         is_necklace = stand_type == "necklace_bust"
@@ -1046,7 +1043,7 @@ def execute_jewelry_studio_pipeline(
         if evidence := jewelry_design_evidence(jewelry_plan):
             target += f"\nObserved details of this product to preserve:\n{evidence}\n"
         try:
-            seedream_image, provider = generate_image_via_flux1(
+            generated, provider = generate_image_via_flux1(
                 reference_image=generated,
                 prompt=(
                     target
@@ -1084,28 +1081,7 @@ def execute_jewelry_studio_pipeline(
         credits = provider.get("credits")
         provider_timings = provider.get("timings_ms", {})
         provider_request_bytes = provider.get("request_bytes")
-        review_started = time.perf_counter()
-        try:
-            if stand_type == "ring_display_block" and reference_mode == "cutout":
-                angle_change = silver_ring_axis_change(generated, seedream_image)
-                if angle_change is not None and angle_change > 18:
-                    raise JewelryCutoutError("The visible ring band was rotated away from its source tilt.")
-            review_jewelry_fidelity(
-                source, seedream_image, jewelry_plan, expected_stand=stand_description,
-            )
-        except (JewelryCutoutError, RuntimeError) as exc:
-            detail = str(exc) if isinstance(exc, JewelryCutoutError) else "Jewelry and stand review was unavailable."
-            logger.warning("Jewelry Seedream final review failed | job=%s provider_job=%s category=%s reason=%s",
-                           job_id, provider_job_id, cat, detail)
-            raise JewelrySeedreamError(
-                f"Seedream job {provider_job_id} could not be verified for the original jewelry and its assigned stand. {detail}",
-                job_id=provider_job_id,
-                credits=credits,
-            ) from exc
-        else:
-            generated = seedream_image
-            engine = provider.get("model") or FLUX1_MODEL_LABEL
-        review_time_ms = round((time.perf_counter() - review_started) * 1000, 2)
+        engine = provider.get("model") or FLUX1_MODEL_LABEL
 
     out_filename = f"{job_id}_jewelry_{cat}.png"
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -1155,7 +1131,9 @@ def execute_jewelry_studio_pipeline(
         "angle_gallery": angle_gallery or None,
         "suggested_angles": jewelry_plan.get("suggested_angles"),
         "output_png_base64": b64_data,
-        "validation_metrics": {"jewelry_fidelity_review": "match" if reviewed or stand_type else "source_pixels"},
+        "validation_metrics": {
+            "jewelry_fidelity_review": "skipped" if use_seedream else ("match" if reviewed else "source_pixels"),
+        },
         "validation_errors": [],
     }
 
@@ -1182,12 +1160,9 @@ def execute_jewelry_studio_pipeline(
             "composite_time_ms": composite_time_ms,
             "seedream_timings_ms": provider_timings,
             "seedream_request_bytes": provider_request_bytes,
-            "final_review_time_ms": review_time_ms,
             "generation_mode": "seedream" if use_seedream else "cutout",
             "reference_mode": reference_mode,
             "flux1_credits": credits,
-            **({"seedream_fallback_reason": seedream_fallback_reason, "seedream_job_id": provider_job_id}
-               if seedream_fallback_reason else {}),
         },
     }
 

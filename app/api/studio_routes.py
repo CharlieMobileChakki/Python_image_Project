@@ -162,7 +162,7 @@ MAX_JEWELRY_ANGLES = 5
 
 
 async def _stream_jewelry_products(job_id, jobs, run_product):
-    """Send each verified result as soon as it becomes available, with periodic progress."""
+    """Send each completed result as soon as it becomes available, with periodic progress."""
     tasks = {
         asyncio.create_task(run_product(index, upload_index, plan)): (index, upload_index, plan)
         for index, (upload_index, plan) in enumerate(jobs, 1)
@@ -607,7 +607,7 @@ async def jewelry_studio_endpoint(
 
 @router.get("/jewelry-jobs/{job_id}/outputs")
 async def get_saved_jewelry_outputs(job_id: str) -> dict[str, Any]:
-    """Recover verified images for one previously issued jewelry job ID."""
+    """Recover published images for one previously issued jewelry job ID."""
     if not re.fullmatch(r"[0-9a-f]{10}", job_id):
         raise HTTPException(status_code=404, detail="Jewelry job not found.")
     garments = []

@@ -3244,62 +3244,11 @@ def _finalize_jewelry_plan(plan: dict[str, Any], custom_prompt: str | None) -> d
 
 
 def review_jewelry_fidelity(
-    source: Image.Image, output: Image.Image, plan: dict[str, Any], *, expected_stand: str | None = None,
+    source: Image.Image, output: Image.Image, plan: dict[str, Any],
 ) -> None:
-    """Check the original visible design and the requested presentation."""
+    """Check a local cutout against the original visible design."""
     label = plan.get("recognized_label") or plan["category"]
     count = plan.get("hero_item_count") if "hero_reference_index" in plan else plan.get("item_count")
-    companions = plan.get("companion_products", []) if expected_stand else []
-    preserve_pose = bool(expected_stand) and jewelry_stand_for_product(plan)[0] in SOURCE_POSE_JEWELRY_STANDS
-    product_scope = (
-        "The output must contain exactly the requested product. Look across the entire image for companion "
-        "ornaments, including near the stand, hanging next to the product, or in the background. Treat an "
-        "attached pendant as part of its necklace. Two matching earrings comprise the requested pair. "
-        "Return the boolean extra_jewelry in addition to status. Set it true for any companion ornament "
-        "or additional piece shown in Image 2; any such presence is a mismatch. "
-        if companions else ""
-    )
-    presentation = (
-        f"Require {expected_stand} on a pure white backdrop. Allow a subtle contact shadow under the base. "
-        "The stand must visibly support the product "
-        "without obscuring any visible details. A stand alone, a wrong stand type, or a missing piece fails the check. "
-        "Return the boolean stand_fully_visible in addition to status. Set stand_fully_visible true only when "
-        "the whole stand, including all stated parts and its base, is visibly inside the frame. A clipped bar, "
-        "floating rail, hidden upright post, or missing base fails the check. "
-        "Allow the jewelry to overlap a small part of its support where it naturally hangs, if all stand parts "
-        "are still identifiable and lie within the frame. "
-        if expected_stand else
-        "Require the jewelry alone on pure white. Reject if a display stand, holder, hand, or cloth remains. "
-    )
-    if preserve_pose:
-        presentation += (
-            "Return boolean source_view_preserved and visible_pattern_unobstructed in addition to status. "
-            "Set source_view_preserved true only if the jewelry keeps the original camera angle, tilt, and visible face. "
-            "Compare the original projected band opening, which rim is in front, and the orientation of engravings. "
-            "If a bangle's inner rim is visible in Image 1 but is hidden by a frontal view in Image 2, the view changed. "
-            "Set visible_pattern_unobstructed true only if the original engraving, relief, decorated rims and "
-            "visible inner pattern are intact and fully visible. A support over any of those details fails the check. "
-            "Allow translation and uniform scaling. Leave parts hidden in Image 1 out of view. "
-        )
-    elif expected_stand:
-        presentation += "Allow minor leveling, centering, and straightening of the same visible face. "
-    if expected_stand:
-        presentation += (
-            "Allow uniform enlargement within the frame. Preserve the relative proportions of all parts and the "
-            "original asymmetries. Where discernible in Image 1, compare relief motifs, the order and color of "
-            "stones, filigree gaps, and the number and placement of bead or drop groups. Return mismatch if these "
-            "details are altered, obscured, or too blurred to distinguish in Image 2. Reject invented hidden surfaces. "
-            "Also return two required booleans: source_colors_match and source_pattern_matches. Compare identifiable "
-            "features at corresponding positions in the two images. Set source_colors_match false if any discernible "
-            "stone, bead, or metal region changes hue, loses its color, or is replaced by a neutral material. Allow "
-            "normal lighting differences that keep the original colors identifiable. Set source_pattern_matches false "
-            "if a motif, engraving, link, stone arrangement, or drop clearly identifiable in Image 1 "
-            "is changed, missing, or obscured in Image 2, or if Image 2 invents a detail in a clearly visible "
-            "part of the jewelry. Compare the patterns at equivalent scale and account for minor differences "
-            "in lighting and framing. Ignore the stand and details too indistinct to identify in Image 1. "
-            "Use inventory notes only to locate details and verify against Image 1. "
-        )
-    evidence = jewelry_design_evidence(plan) if expected_stand else ""
     try:
         result = _jewelry_vision(
             "Compare two photos for catalog jewelry fidelity. Image 1 is the original source or a crop of it. Image 2 is "
@@ -3307,15 +3256,14 @@ def review_jewelry_fidelity(
             "including the posts and drops of each requested earring. Other jewelry in the original must be "
             "absent. Check the number of visible pieces, their outline, engravings, stones, and openings. "
             "A white area where the original backing showed through an open gap is correct. "
-            + presentation + product_scope + "Return JSON with status "
+            "Require the jewelry alone on pure white. Reject if a display stand, holder, hand, or cloth remains. "
+            "Return JSON with status "
             "equal to match, mismatch, or uncertain. Only return match when the product is clearly present "
             "and complete for its original visible view. For mismatch or uncertain, return mismatch_reason "
             "as one short sentence describing the specific missing part, altered detail, remaining background "
             "or comparison uncertainty you can see. Describe the images and avoid upload advice.",
             f"Target: {label}. Visible pieces: {count or 'as visible in the source'}. "
-            f"Source position: {plan.get('source_position') or 'primary subject'}."
-            + (f" Other products in the original: {', '.join(companions)}." if companions else "")
-            + (f"\nSource inventory observations:\n{evidence}" if evidence else ""),
+            f"Source position: {plan.get('source_position') or 'primary subject'}.",
             source, output,
         )
         status = result.get("status")
@@ -3323,31 +3271,11 @@ def review_jewelry_fidelity(
             raise ValueError("Invalid jewelry review status.")
     except (httpx.HTTPError, RuntimeError, ValueError, KeyError, IndexError, TypeError) as exc:
         raise RuntimeError("Jewelry cutout verification is unavailable. Please retry.") from exc
-    stand_visible = result.get("stand_fully_visible") is True
-    if preserve_pose:
-        view_kept = result.get("source_view_preserved")
-        pattern_clear = result.get("visible_pattern_unobstructed")
-        if view_kept is False or (stand_visible and view_kept is not True):
-            raise JewelryCutoutError("The jewelry angle changed from the source photo.")
-        if pattern_clear is False or (stand_visible and pattern_clear is not True):
-            raise JewelryCutoutError("The visible jewelry pattern changed or was covered by the stand.")
-    if expected_stand and not stand_visible:
-        logger.info("Jewelry stand review rejected category=%s stand_fully_visible=%s",
-                    plan["category"], result.get("stand_fully_visible"))
-        raise JewelryCutoutError("The assigned stand was incomplete or cropped.")
-    if expected_stand and result.get("source_colors_match") is not True:
-        raise JewelryCutoutError("The original visible jewelry colors could not be verified.")
-    if expected_stand and result.get("source_pattern_matches") is not True:
-        raise JewelryCutoutError("The original visible jewelry pattern could not be verified.")
-    if status != "match" or (companions and result.get("extra_jewelry") is not False):
+    if status != "match":
         reason = result.get("mismatch_reason")
         reason = " ".join(reason.split())[:240] if isinstance(reason, str) else ""
-        if companions and result.get("extra_jewelry") is True:
-            reason = "The result includes jewelry outside the selected product."
-        logger.info("Jewelry review rejected category=%s stage=%s status=%s reason=%s",
-                    plan["category"], "stand" if expected_stand else "cutout", status, reason or "unspecified")
-        if expected_stand:
-            raise JewelryCutoutError(reason or "The generated image did not pass review for the original visible jewelry design.")
+        logger.info("Jewelry cutout review rejected category=%s status=%s reason=%s",
+                    plan["category"], status, reason or "unspecified")
         raise JewelryCutoutError(
             f"{label} cutout review failed. "
             + (reason or "The review could not confirm that all visible jewelry was preserved on white.")

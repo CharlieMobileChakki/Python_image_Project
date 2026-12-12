@@ -788,7 +788,11 @@ def test_jewelry_seedream_mode_posts_one_job_per_product(monkeypatch, tmp_path, 
 
     with TestClient(app) as client:
         files = {"file": ("jewelry.png", png(photo), "image/png")}
-        local = client.post("/api/generate-jewelry", data={"generation_mode": "cutout"}, files=files)
+        local = client.post(
+            "/api/generate-jewelry",
+            data={"generation_mode": "cutout", "include_base64": "false"},
+            files=files,
+        )
         assert local.status_code == (200 if local_mask_available else 422), local.text
         assert not submissions
         if local_mask_available:
@@ -841,9 +845,7 @@ def test_jewelry_seedream_mode_posts_one_job_per_product(monkeypatch, tmp_path, 
     assert "An amber stone at the pendant center" not in earrings["prompt"]
     assert "Exclude these other products entirely: Earrings" in necklace["prompt"]
     assert "Exclude these other products entirely: Necklace" in earrings["prompt"]
-    stand_checks = [call.kwargs["expected_stand"] for call in review.call_args_list if call.kwargs]
-    assert any("velvet necklace bust" in stand and "pedestal base" in stand for stand in stand_checks)
-    assert any("T-bar" in stand and "upright post" in stand and "weighted base" in stand for stand in stand_checks)
+    assert review.call_count == (2 if local_mask_available else 0)
     assert "both ends of the crossbar down to the base" in earrings["prompt"]
     assert "clear space between them" in earrings["prompt"]
     assert "entire bust from the crown through the pedestal" in necklace["prompt"]
@@ -907,8 +909,7 @@ def test_seedream_uses_original_photo_when_jewelry_cutout_review_fails(monkeypat
     assert result["diagnostics"]["reference_mode"] == "original_photo"
     assert result["garments"][0]["stand_type"] == stand
     assert result["garments"][0]["gpu_job_id"] == "gen_held_necklace"
-    assert review.call_args.args[:2] == (photo, finished)
-    assert review.call_args.kwargs["expected_stand"]
+    review.assert_not_called()
 
 
 def test_jewelry_cutout_reports_the_observed_failure(monkeypatch):
@@ -923,131 +924,54 @@ def test_jewelry_cutout_reports_the_observed_failure(monkeypatch):
         prompt_generator.review_jewelry_fidelity(photo, photo, {"category": "earrings"})
 
 
-@pytest.mark.parametrize(("category", "failed_check", "companions"), [
-    ("necklace", "source_pattern_matches", []),
-    ("earrings", "stand_fully_visible", ["matching necklace"]),
-])
-def test_seedream_review_failure_returns_cutout_to_json_client(monkeypatch, tmp_path, category, failed_check, companions):
+@pytest.mark.parametrize("response_format", ["json", "image_direct"])
+def test_seedream_returns_generated_image_without_final_review(monkeypatch, tmp_path, response_format):
     from app.api import studio_routes
-    from app.core.ai_generation import prompt_generator
     from app.main import app
 
     photo = Image.new("RGB", (100, 100), "gray")
-    rejected = Image.new("RGB", (2048, 2048), "red")
-    cutout = Image.new("RGB", (2048, 2048), "white")
-    cutout.paste("gold", (900, 550, 1150, 1400))
+    generated = Image.new("RGB", (2048, 2048), "gold")
     plan = {
-        "category": category, "item_count": 2 if category == "earrings" else 1,
-        "box_2d": [200, 200, 800, 800], "companion_products": companions, "isolate_product": bool(companions),
+        "category": "necklace",
+        "item_count": 1,
+        "box_2d": [200, 200, 800, 800],
+        "companion_products": ["matching earrings"],
+        "isolate_product": True,
     }
-    stand_review = {
-        "status": "match", "stand_fully_visible": True,
-        "source_colors_match": True, "source_pattern_matches": True, "extra_jewelry": False,
-    }
-    stand_review[failed_check] = False
-    cutout_review = {"status": "match"}
-    vision = Mock(side_effect=[stand_review, cutout_review] if companions else [cutout_review, stand_review])
-    provider = Mock(return_value=(rejected, {"job_id": "gen_rejected", "credits": 3}))
-    render = Mock(return_value=cutout)
+    provider = Mock(return_value=(generated, {"job_id": "gen_direct", "credits": 3}))
+    review = Mock(side_effect=AssertionError("The generated image must bypass final review."))
     monkeypatch.setattr(studio_routes, "is_flux1_configured", lambda: True)
     monkeypatch.setattr(studio_routes, "analyze_jewelry_and_build_prompts", Mock(return_value=plan))
     monkeypatch.setattr(studio_pipeline, "generate_image_via_flux1", provider)
-    monkeypatch.setattr(studio_pipeline, "has_jewelry_cutout", lambda source: False)
-    monkeypatch.setattr(studio_pipeline, "find_high_contrast_jewelry", Mock(return_value=None))
-    monkeypatch.setattr(studio_pipeline, "render_jewelry_cutout", render)
-    monkeypatch.setattr(prompt_generator, "_jewelry_vision", vision)
+    monkeypatch.setattr(studio_pipeline, "review_jewelry_fidelity", review)
     monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
     monkeypatch.setattr(studio_routes, "OUTPUT_DIR", tmp_path)
 
     client = TestClient(app)
     response = client.post(
         "/api/generate-jewelry",
-        headers={"Accept": "application/json"},
-        data={"generation_mode": "seedream", "response_format": "json", "include_base64": "false"},
+        headers={"Accept": "application/json" if response_format == "json" else "image/png"},
+        data={"generation_mode": "seedream", "response_format": response_format},
         files={"file": ("jewelry.png", png(photo), "image/png")},
     )
 
     assert response.status_code == 200, response.text
-    assert response.headers["content-type"] == "application/json"
-    payload = response.json()
-    assert payload["diagnostics"]["seedream_job_id"] == "gen_rejected"
-    assert payload["diagnostics"]["seedream_fallback_reason"]
-    assert payload["diagnostics"]["flux1_credits"] == 3
     provider.assert_called_once()
-    render.assert_called_once()
-    item, = payload["garments"]
-    assert item["presentation_mode"] == "white_background"
-    assert "stand_type" not in item
-    assert item["validation_metrics"]["jewelry_fidelity_review"] == "match"
-    download = client.get(item["output_png_url"])
-    assert download.status_code == 200
-    prefix, encoded = item["output_png_base64"].split(",", 1)
-    assert prefix == "data:image/png;base64"
-    with Image.open(BytesIO(download.content)) as saved, Image.open(BytesIO(base64.b64decode(encoded))) as inline:
-        assert saved.tobytes() == inline.tobytes() == cutout.tobytes()
-
-
-def test_seedream_stand_only_output_is_rejected(monkeypatch, tmp_path):
-    from app.core.ai_generation import prompt_generator
-
-    source = Image.new("RGBA", (120, 120))
-    source.paste((189, 139, 62, 255), (45, 32, 74, 86))
-    empty_stand = Image.new("RGB", (2048, 2048), "white")
-    provider = Mock(return_value=(empty_stand, {"job_id": "gen_stand", "credits": 3}))
-    vision = Mock(return_value={"status": "mismatch", "stand_fully_visible": True})
-    monkeypatch.setattr(studio_pipeline, "generate_image_via_flux1", provider)
-    monkeypatch.setattr(prompt_generator, "_jewelry_vision", vision)
-    monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
-
-    with pytest.raises(studio_pipeline.JewelrySeedreamError, match="assigned stand"):
-        studio_pipeline.execute_jewelry_studio_pipeline(
-            source, "stand-only", jewelry_plan={"category": "ring", "item_count": 1}, use_seedream=True,
-        )
-    assert "A stand alone" in vision.call_args_list[0].args[0]
-    provider.assert_called_once()
-    assert not list(tmp_path.iterdir())
-
-
-def test_stand_review_rejects_necklace_render_with_companion_earrings(monkeypatch):
-    from app.core.ai_generation import prompt_generator
-    from app.core.image_processing.jewelry_display import JewelryCutoutError
-
-    vision = Mock(return_value={"status": "match", "extra_jewelry": True, "stand_fully_visible": True,
-                                "source_colors_match": True, "source_pattern_matches": True})
-    monkeypatch.setattr(prompt_generator, "_jewelry_vision", vision)
-    photo = Image.new("RGB", (100, 100))
-    with pytest.raises(JewelryCutoutError):
-        prompt_generator.review_jewelry_fidelity(
-            photo, photo, {"category": "necklace", "recognized_label": "Necklace with attached pendant",
-                           "companion_products": ["matching jhumkas"]},
-            expected_stand="an upright matte ivory necklace bust",
-        )
-    assert "matching jhumkas" in vision.call_args.args[1]
-    assert "extra_jewelry" in vision.call_args.args[0]
-    assert "Allow uniform enlargement" in vision.call_args.args[0]
-    assert "number and placement of bead or drop groups" in vision.call_args.args[0]
-
-
-@pytest.mark.parametrize("stand_fully_visible", [False, True])
-def test_stand_review_requires_complete_earring_holder(monkeypatch, stand_fully_visible):
-    from app.core.ai_generation import prompt_generator
-    from app.core.image_processing.jewelry_display import JewelryCutoutError
-
-    vision = Mock(return_value={"status": "match", "stand_fully_visible": stand_fully_visible,
-                                "source_colors_match": True, "source_pattern_matches": True})
-    monkeypatch.setattr(prompt_generator, "_jewelry_vision", vision)
-    photo = Image.new("RGB", (100, 100))
-    plan = {"category": "earrings", "item_count": 2}
-    _, stand = prompt_generator.jewelry_stand_for_product(plan)
-
-    if stand_fully_visible:
-        prompt_generator.review_jewelry_fidelity(photo, photo, plan, expected_stand=stand)
+    review.assert_not_called()
+    if response_format == "json":
+        payload = response.json()
+        assert payload["diagnostics"]["flux1_credits"] == 3
+        item, = payload["garments"]
+        assert item["presentation_mode"] == "studio_stand"
+        assert item["gpu_job_id"] == "gen_direct"
+        assert item["validation_metrics"]["jewelry_fidelity_review"] == "skipped"
+        image_response = client.get(item["output_png_url"])
     else:
-        with pytest.raises(JewelryCutoutError, match="incomplete or cropped"):
-            prompt_generator.review_jewelry_fidelity(photo, photo, plan, expected_stand=stand)
-    assert "A clipped bar" in vision.call_args.args[0]
-    assert "upright post" in vision.call_args.args[0]
-    assert "weighted base" in vision.call_args.args[0]
+        image_response = response
+    assert image_response.status_code == 200
+    assert image_response.headers["content-type"] == "image/png"
+    with Image.open(BytesIO(image_response.content)) as saved:
+        assert saved.tobytes() == generated.tobytes()
 
 
 @pytest.mark.parametrize(("category", "label", "stand"), [
@@ -1074,86 +998,7 @@ def test_seedream_mounts_rigid_jewelry_in_its_source_pose(monkeypatch, tmp_path,
     assert "plain outer contact point" in prompt
     assert "projected opening" in prompt
     assert "straight on" not in prompt
-    assert review.call_args.args[0] is source
-
-
-@pytest.mark.parametrize(("category", "changed_flag", "message"), [
-    ("ring", "source_view_preserved", "angle changed"),
-    ("bangle", "visible_pattern_unobstructed", "pattern changed or was covered"),
-])
-def test_stand_review_rejects_hidden_details_in_rigid_jewelry(monkeypatch, category, changed_flag, message):
-    from app.core.ai_generation import prompt_generator
-    from app.core.image_processing.jewelry_display import JewelryCutoutError
-
-    answer = {"status": "match", "stand_fully_visible": True,
-              "source_colors_match": True, "source_pattern_matches": True,
-              "source_view_preserved": True, "visible_pattern_unobstructed": True}
-    vision = Mock(return_value=answer)
-    monkeypatch.setattr(prompt_generator, "_jewelry_vision", vision)
-    photo = Image.new("RGB", (100, 100))
-    plan = {"category": category, "item_count": 1}
-    _, stand_description = prompt_generator.jewelry_stand_for_product(plan)
-    prompt_generator.review_jewelry_fidelity(photo, photo, plan, expected_stand=stand_description)
-    answer[changed_flag] = False
-    with pytest.raises(JewelryCutoutError, match=message):
-        prompt_generator.review_jewelry_fidelity(photo, photo, plan, expected_stand=stand_description)
-
-
-@pytest.mark.parametrize(("category", "failed_check", "message"), [
-    ("necklace", "source_colors_match", "original visible jewelry colors"),
-    ("brooch", "source_pattern_matches", "original visible jewelry pattern"),
-])
-def test_stand_review_requires_explicit_color_and_pattern_matches(monkeypatch, category, failed_check, message):
-    from app.core.ai_generation import prompt_generator
-    from app.core.image_processing.jewelry_display import JewelryCutoutError
-
-    answer = {"status": "match", "stand_fully_visible": True,
-              "source_colors_match": True, "source_pattern_matches": True}
-    vision = Mock(return_value=answer)
-    monkeypatch.setattr(prompt_generator, "_jewelry_vision", vision)
-    source = Image.new("RGB", (100, 100), "purple")
-    output = Image.new("RGB", (100, 100), "white")
-    plan = {"category": category, "visible_design_details": ["Purple accent above the lower edge"]}
-    _, stand = prompt_generator.jewelry_stand_for_product(plan)
-
-    prompt_generator.review_jewelry_fidelity(source, output, plan, expected_stand=stand)
-    assert "Purple accent above the lower edge" in vision.call_args.args[1]
-    assert vision.call_args.args[2:] == (source, output)
-    answer[failed_check] = False
-    with pytest.raises(JewelryCutoutError, match=message):
-        prompt_generator.review_jewelry_fidelity(source, output, plan, expected_stand=stand)
-    del answer[failed_check]
-    with pytest.raises(JewelryCutoutError, match=message):
-        prompt_generator.review_jewelry_fidelity(source, output, plan, expected_stand=stand)
-
-
-def test_seedream_rejects_a_rotated_silver_band_before_vision_review(monkeypatch, tmp_path):
-    from PIL import ImageDraw
-
-    source = Image.new("RGBA", (400, 400))
-    ImageDraw.Draw(source).polygon(
-        [(100, 267), (237, 94), (287, 133), (149, 306)], fill=(153, 155, 159, 255),
-    )
-    render = Image.new("RGB", (2048, 2048), "white")
-    draw = ImageDraw.Draw(render)
-    draw.rectangle((610, 1400, 1438, 1700), fill=(226, 215, 192))
-    draw.rectangle((918, 570, 1130, 1430), fill=(151, 153, 157))
-    monkeypatch.setattr(studio_pipeline, "generate_image_via_flux1", Mock(
-        return_value=(render, {"job_id": "gen_rotated_silver", "credits": 3}),
-    ))
-    vision = Mock()
-    monkeypatch.setattr(studio_pipeline, "review_jewelry_fidelity", vision)
-    monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
-
-    result = studio_pipeline.execute_jewelry_studio_pipeline(
-        source, "rotated-band", jewelry_plan={"category": "ring", "item_count": 1}, use_seedream=True,
-    )
-    assert "rotated away from its source tilt" in result["diagnostics"]["seedream_fallback_reason"]
-    assert result["garments"][0]["presentation_mode"] == "white_background"
-    vision.assert_called_once()
-    assert not vision.call_args.kwargs
-    with Image.open(tmp_path / "rotated-band_jewelry_ring.png") as saved:
-        assert saved.tobytes() != render.tobytes()
+    review.assert_not_called()
 
 
 def test_jewelry_seedream_requires_provider_key_before_analyzing_upload(monkeypatch):
@@ -1183,7 +1028,7 @@ def test_jewelry_stream_yields_ready_earrings_before_necklace_finishes():
         async def run_product(index, upload_index, plan):
             if plan["category"] == "necklace":
                 await release_necklace.wait()
-                return JewelrySeedreamError("The stand could not be verified.")
+                return JewelrySeedreamError("Seedream generation failed.")
             return {"garments": [{"category": "earrings", "url": "/api/outputs/earrings.png"}]}
 
         stream = _stream_jewelry_products("0123456789", jobs, run_product)

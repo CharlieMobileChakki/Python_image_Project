@@ -68,6 +68,8 @@ Same `ProcessGarmentResponse` structure as Cloth Studio:
 - `garments[]` contains `url`, `output_png_url`, `category`, `recognized_label`, `resolution`, and `base64` (if requested).
 - `job_id`, `total_garments`, `execution_time_ms`, `status`, `success`.
 
+The API returns completed Seedream images directly. For these images, `validation_metrics.jewelry_fidelity_review` reports `skipped`. The `cutout` mode still checks the extracted jewelry against the source photo.
+
 ---
 
 ## 3. Avatar Studio — `POST /api/generate-avatar`
