@@ -249,7 +249,7 @@ def test_jewelry_endpoint_generates_one_image_per_product(
 
 
 @pytest.mark.parametrize(("form", "second_product_count", "status"), [
-    ({"response_format": "image_direct"}, 1, 422),
+    ({"response_format": "image_direct"}, 1, 400),
     ({"item_count_override": "3"}, 1, 422),
     ({}, 0, 422),
 ])

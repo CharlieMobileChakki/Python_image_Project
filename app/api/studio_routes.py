@@ -354,9 +354,9 @@ async def jewelry_studio_endpoint(
     upload_mode = upload_mode.strip().lower()
     response_format = response_format.strip().lower()
     # Explicit JSON clients can recover the PNG even if the proxy cannot serve the output URL.
-    include_image_data = include_base64 or (
+    include_image_data = not wants_image and (include_base64 or (
         response_format == "json" and "application/json" in accept_hdr
-    )
+    ))
     generation_mode = generation_mode.strip().lower()
     use_seedream = generation_mode == "seedream"
     grouped = upload_mode == "same_product_views"
@@ -370,8 +370,6 @@ async def jewelry_studio_endpoint(
             raise HTTPException(status_code=422, detail="stream_json requires Seedream in separate-product mode.")
         if generation_mode not in {"cutout", "seedream"}:
             raise HTTPException(status_code=422, detail="Use 'cutout' or 'seedream' for generation_mode.")
-        if wants_image and not use_seedream:
-            raise HTTPException(status_code=422, detail="Use Seedream to return a generated PNG.")
         if upload_mode not in {"separate_products", "same_product_views", "source_angles", "catalog_stand"}:
             raise HTTPException(status_code=422, detail="Invalid jewelry upload_mode.")
         if grouped and not 2 <= len(uploads) <= MAX_JEWELRY_ANGLES:
