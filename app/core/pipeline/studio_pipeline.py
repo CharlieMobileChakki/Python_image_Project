@@ -37,6 +37,8 @@ from app.core.pipeline.pipeline_config import CLOTH_CANVAS_SIZE, CLOTH_RESOLUTIO
 from app.core.image_processing.image_utils import reference_box_pixels
 from app.core.image_processing.jewelry_display import (
     JewelryCutoutError,
+    constrain_generated_jewelry,
+    extract_visible_jewelry,
     find_high_contrast_jewelry,
     find_nested_jewelry_cutout,
     has_jewelry_cutout,
@@ -924,7 +926,18 @@ def _prepare_jewelry_cutout(
     return cutout, reviewed, partially_visible
 
 
-def _review_recovered_jewelry_cutout(
+def _review_visible_jewelry_foreground(
+    source: Image.Image, foreground: Image.Image, plan: dict[str, Any],
+) -> None:
+    alpha = foreground.getchannel("A")
+    aligned = Image.new("RGB", source.size, "white")
+    aligned.paste(source, mask=alpha)
+    removed = Image.new("RGB", source.size, "white")
+    removed.paste(source, mask=ImageOps.invert(alpha))
+    review_jewelry_fidelity(source, aligned, plan, removed_pixels=removed)
+
+
+def _review_recovered_jewelry_foreground(
     source: Image.Image, bounds: tuple[int, int, int, int] | None, plan: dict[str, Any],
 ) -> Image.Image | None:
     isolate_product = bool(plan.get("isolate_product"))
@@ -939,19 +952,17 @@ def _review_recovered_jewelry_cutout(
             in_target = np.count_nonzero(alpha.crop(bounds))
             if in_target * 2 < np.count_nonzero(alpha):
                 continue
-        aligned = Image.new("RGB", source.size, "white")
-        aligned.paste(source, mask=alpha)
-        removed = Image.new("RGB", source.size, "white")
-        removed.paste(source, mask=ImageOps.invert(alpha))
         try:
-            review_jewelry_fidelity(source, aligned, plan, removed_pixels=removed)
+            _review_visible_jewelry_foreground(source, recovered, plan)
         except JewelryCutoutError:
             continue
-        return render_jewelry_cutout(recovered)
+        return recovered
     return None
 
 
-def _generate_visible_jewelry(source: Image.Image, plan: dict[str, Any]) -> tuple[Image.Image, dict]:
+def _generate_visible_jewelry(
+    source: Image.Image, bounds: tuple[int, int, int, int] | None, plan: dict[str, Any],
+) -> tuple[Image.Image, dict]:
     label = plan.get("recognized_label") or plan["category"]
     prompt = (
         f"Retouch the original photo as a 2D, source-angle product image of only this jewellery: {label}. "
@@ -968,11 +979,21 @@ def _generate_visible_jewelry(source: Image.Image, plan: dict[str, Any]) -> tupl
         prompt += f" The target appears at {position}."
     if companions := plan.get("companion_products"):
         prompt += f" Remove the other products: {', '.join(companions)}."
+    if has_jewelry_cutout(source) and not plan.get("isolate_product"):
+        visible = source
+    else:
+        visible = _review_recovered_jewelry_foreground(source, bounds, plan)
+        if visible is None:
+            if bounds is None:
+                raise JewelryCutoutError("Could not establish the visible jewelry outline.")
+            visible = extract_visible_jewelry(source, bounds)
+            _review_visible_jewelry_foreground(source, visible, plan)
     try:
         output, provider = generate_image_via_flux1(reference_image=source, prompt=prompt, require_native_size=True)
     except RuntimeError as exc:
         raise JewelrySeedreamError(f"Seedream generation failed. {exc}") from exc
     try:
+        output = constrain_generated_jewelry(source, output, visible.getchannel("A"))
         review_jewelry_fidelity(source, output, plan, generated=True)
     except (JewelryCutoutError, RuntimeError) as exc:
         raise JewelrySeedreamError(str(exc), job_id=provider.get("job_id"), credits=provider.get("credits")) from exc
@@ -1040,10 +1061,10 @@ def execute_jewelry_studio_pipeline(
             reference_mode = "cutout"
         except JewelryCutoutError as initial_error:
             logger.info("Reviewing alternative jewelry cutouts | job=%s category=%s reason=%s", job_id, cat, initial_error)
-            recovered = _review_recovered_jewelry_cutout(source, bounds, jewelry_plan)
+            recovered = _review_recovered_jewelry_foreground(source, bounds, jewelry_plan)
             if recovered is not None:
                 logger.info("Recovered jewelry cutout passed review | job=%s category=%s", job_id, cat)
-                generated = recovered
+                generated = render_jewelry_cutout(recovered)
                 reviewed = True
                 reference_mode = "cutout"
                 # Recovery verifies visible pixels without establishing the hidden geometry.
@@ -1067,7 +1088,7 @@ def execute_jewelry_studio_pipeline(
     provider_request_bytes = None
     provider = None
     if generate_visible_only:
-        generated, provider = _generate_visible_jewelry(source, jewelry_plan)
+        generated, provider = _generate_visible_jewelry(source, bounds, jewelry_plan)
         reviewed = True
     elif use_seedream:
         preserve_pose = stand_type in SOURCE_POSE_JEWELRY_STANDS

@@ -481,7 +481,11 @@ async def jewelry_studio_endpoint(
                                 include_base64=include_image_data,
                                 jewelry_plan=plan,
                                 use_seedream=True,
-                                generate_studio_backdrop=upload_mode == "catalog_stand",
+                                generate_visible_only=(
+                                    upload_mode == "catalog_stand"
+                                    or (upload_mode == "source_angles" and output_count == 1
+                                        and not plan.get("isolate_product"))
+                                ),
                             )
                         if legacy_upload_index != upload_index:
                             legacy_image_bytes = await uploads[upload_index].read()

@@ -3327,12 +3327,13 @@ def _finalize_jewelry_plan(plan: dict[str, Any], custom_prompt: str | None) -> d
 
 def review_jewelry_fidelity(
     source: Image.Image, output: Image.Image, plan: dict[str, Any],
-    *, removed_pixels: Image.Image | None = None,
+    *, removed_pixels: Image.Image | None = None, generated: bool = False,
 ) -> bool:
-    """Check a local cutout against the original visible design."""
+    """Check a final image against the original visible design."""
     label = plan.get("recognized_label") or plan["category"]
     count = plan.get("hero_item_count") if "hero_reference_index" in plan else plan.get("item_count")
     photo_count = "three" if removed_pixels is not None else "two"
+    stage = "generation" if generated else "cutout"
     try:
         instruction = (
             f"Compare {photo_count} photos for catalog jewelry fidelity. Image 1 is the original source or a crop of it. Image 2 is "
@@ -3371,29 +3372,37 @@ def review_jewelry_fidelity(
                 "is expected removal. The absence of a hidden section or of the original background is not a defect. "
                 "Minor edge pixels are acceptable if there is no identifiable remaining background or occluder."
             )
+        if generated:
+            instruction += (
+                " Image 2 is a generated edit. Inspect the exposed elements in Image 1 from end to end and compare "
+                "them separately. Reject if a rim extends past the source-visible boundary or a hole or gap "
+                "has acquired metal, even if the front decoration is accurate. Reject changes to readable engraving."
+            )
+        if generated or removed_pixels is not None:
+            images = (source, output, removed_pixels) if removed_pixels is not None else (source, output)
             try:
                 result = _compare_product_images(
-                    instruction, request, source, output, removed_pixels,
+                    instruction, request, *images,
                     model=os.getenv("OPENAI_JEWELRY_RECOVERY_MODEL", "gpt-4.1").strip(),
                 )
             except httpx.HTTPStatusError as exc:
                 if exc.response.status_code not in (400, 404):
                     raise
-                result = _jewelry_vision(instruction, request, source, output, removed_pixels, prompt_analysis=False)
+                result = _jewelry_vision(instruction, request, *images, prompt_analysis=False)
         else:
             result = _jewelry_vision(instruction, request, source, output, prompt_analysis=False)
         status = result.get("status")
         if status not in ("match", "mismatch", "uncertain"):
             raise ValueError("Invalid jewelry review status.")
     except (httpx.HTTPError, RuntimeError, ValueError, KeyError, IndexError, TypeError) as exc:
-        raise RuntimeError("Jewelry cutout verification is unavailable. Please retry.") from exc
+        raise RuntimeError(f"Jewelry {stage} verification is unavailable. Please retry.") from exc
     if status != "match":
         reason = result.get("mismatch_reason")
         reason = " ".join(reason.split())[:240] if isinstance(reason, str) else ""
-        logger.info("Jewelry cutout review rejected category=%s status=%s reason=%s",
-                    plan["category"], status, reason or "unspecified")
+        logger.info("Jewelry %s review rejected category=%s status=%s reason=%s",
+                    stage, plan["category"], status, reason or "unspecified")
         raise JewelryCutoutError(
-            f"{label} cutout review failed. "
+            f"{label} {stage} review failed. "
             + (reason or "The review could not confirm that all visible jewelry was preserved on white.")
         )
     return result.get("partially_visible") is True
