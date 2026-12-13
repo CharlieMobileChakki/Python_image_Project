@@ -475,8 +475,9 @@ def process_virtual_tryon_pipeline(
         )
         if pose_ref is not None:
             base_prompt = (
-                f"{base_prompt} Match the exact body pose, stance, limb placement, and camera framing of "
-                f"<image{pose_ref}> while keeping the face/identity from <image1> and the garments from the product references."
+                f"{base_prompt} Copy ONLY the body posture, limb placement, seated/standing stance, and camera framing from "
+                f"<image{pose_ref}>; completely ignore any clothing, mannequin surface, or appearance on <image{pose_ref}>. "
+                f"Keep the exact face/identity from <image1> and dress the subject exclusively in the uploaded garment references."
             )
         else:
             base_prompt = (
