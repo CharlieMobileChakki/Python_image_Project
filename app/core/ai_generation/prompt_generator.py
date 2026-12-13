@@ -1,6 +1,6 @@
 """ChatGPT Vision prompt generator for Flow B (Model-Worn Garment Extraction).
 
-Analyzes a model-worn photograph via OpenAI Vision (gpt-4o-mini / gpt-4o) and builds
+Analyzes a model-worn photograph via OpenAI Vision (gpt-4o-mini by default) and builds
 forensic-grade, textile-accurate descriptions combined with fixed 3D ghost-mannequin studio
 rules for the Qwen-Image-2.1-Turbo GPU worker.
 """
@@ -3265,7 +3265,7 @@ def _compare_product_images(
 
 
 def _jewelry_prompt_model() -> str:
-    return os.getenv("OPENAI_JEWELRY_PROMPT_MODEL", "gpt-4.1").strip() or "gpt-4.1"
+    return os.getenv("OPENAI_JEWELRY_PROMPT_MODEL", "gpt-4o-mini").strip() or "gpt-4o-mini"
 
 
 def _jewelry_vision(
@@ -3374,7 +3374,7 @@ def review_jewelry_fidelity(
             try:
                 result = _compare_product_images(
                     instruction, request, source, output, removed_pixels,
-                    model=os.getenv("OPENAI_JEWELRY_RECOVERY_MODEL", "gpt-4.1").strip(),
+                    model=os.getenv("OPENAI_JEWELRY_RECOVERY_MODEL", "gpt-4o-mini").strip(),
                 )
             except httpx.HTTPStatusError as exc:
                 if exc.response.status_code not in (400, 404):

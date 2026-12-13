@@ -23,7 +23,7 @@ try:
 except ImportError:
     pass
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -37,6 +37,7 @@ from app.core.ai_generation.flux1_client import FLUX1_MODEL_LABEL, FLUX1_PARALLE
 from app.core.pipeline.pipeline_config import OUTPUT_DIR
 from app.schemas import HealthResponse
 
+STATIC_DIR = Path(__file__).resolve().parent / "static"
 OUTPUTS_DIR = OUTPUT_DIR
 OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -90,10 +91,16 @@ app.include_router(avatar_router, prefix="/api")
 app.include_router(test_lab_router, prefix="/api")
 
 app.mount("/outputs", StaticFiles(directory=str(OUTPUTS_DIR)), name="outputs")
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
 
 @app.get("/")
-async def root_api():
-    """API discovery JSON."""
+async def root_api(request: Request, response: Response):
+    """Open Studio for browser navigation and provide discovery JSON for API clients."""
+    accept = request.headers.get("accept", "")
+    if "text/html" in accept and "application/json" not in accept:
+        return FileResponse(STATIC_DIR / "index.html", headers={"Vary": "Accept"})
+    response.headers["Vary"] = "Accept"
     return {"service": "arangtik-garment-ai", "docs": "/docs", "health": "/health"}
 
 

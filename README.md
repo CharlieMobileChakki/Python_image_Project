@@ -5,7 +5,7 @@ FastAPI and web UI that use **ChatGPT Vision** for photo analysis and **Seedream
 ## Stack
 
 - **API & Web UI:** Python 3.12 + FastAPI + Uvicorn + HTTPX + OpenCV/Pillow
-- **Prompt Generation:** OpenAI Vision (`gpt-4o-mini` / `gpt-4o`)
+- **Prompt Generation:** OpenAI Vision (`gpt-4o-mini` by default)
 - **Image Synthesis:** Seedream 5.0 Flash (`seedream-5-0-flash`) via the hosted Flux1.ai API
 
 ## Quick Setup (Windows / Linux)

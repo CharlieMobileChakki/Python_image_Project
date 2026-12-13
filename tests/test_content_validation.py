@@ -2,6 +2,7 @@ import io
 import json
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 from fastapi import HTTPException
 from PIL import Image
@@ -53,6 +54,24 @@ def test_missing_recognition_does_not_allow_generation(monkeypatch):
     with pytest.raises(HTTPException) as error:
         validate_image_subject(photo_bytes())
     assert error.value.status_code == 503
+
+
+@pytest.mark.parametrize(("payload", "message"), [
+    ({"error": {"code": "credit_balance_exhausted", "type": "insufficient_quota"}}, "OpenAI API quota is exhausted."),
+    ({"error": {"code": "rate_limit_exceeded"}}, "Image recognition could not be completed."),
+    ({"error": None}, "Image recognition could not be completed."),
+])
+def test_recognition_distinguishes_exhausted_quota_from_other_provider_errors(monkeypatch, payload, message):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    request = httpx.Request("POST", "https://api.openai.com/v1/chat/completions")
+    response = httpx.Response(429, request=request, json=payload)
+    with patch("app.core.image_processing.content_validation.httpx.Client") as client:
+        client.return_value.__enter__.return_value.post.return_value = response
+        with pytest.raises(HTTPException) as error:
+            validate_image_subject(photo_bytes(), "portrait")
+
+    assert error.value.status_code == 503
+    assert error.value.detail.startswith(message)
 
 
 @pytest.mark.parametrize(("result", "status"), [

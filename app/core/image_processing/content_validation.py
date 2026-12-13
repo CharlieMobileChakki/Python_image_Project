@@ -153,6 +153,19 @@ def validate_image_subject(
         )
         logger.warning("Image recognition failed | expected=%s status=%s error=%s reason=%s",
                        expected, status_code, type(exc).__name__, reason)
+        if status_code == 429:
+            try:
+                provider_error = exc.response.json()["error"]
+                quota_exhausted = (
+                    provider_error.get("code") in ("credit_balance_exhausted", "insufficient_quota")
+                    or provider_error.get("type") == "insufficient_quota"
+                )
+            except (AttributeError, KeyError, TypeError, ValueError):
+                quota_exhausted = False
+            if quota_exhausted:
+                raise HTTPException(
+                    503, "OpenAI API quota is exhausted. Restore API credits before retrying. No image was generated."
+                ) from exc
         if expected == "jewelry" and prompt_instruction and response_error:
             eligibility = validate_image_subject(source, expected="jewelry")
             if isinstance(result, dict) and isinstance(result.get("jewelry_item"), dict):
