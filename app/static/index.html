@@ -1714,11 +1714,13 @@
       const active = combos[tryonState.activeComboIndex] || combos[0];
       document.getElementById('tryonOutputPlaceholder').style.display = 'none';
       document.getElementById('tryonResultContainer').style.display = 'flex';
-      const imageUrl = active.output_png_url || active.url;
+      const imageUrl = active.image_base64
+        ? `data:image/png;base64,${active.image_base64}`
+        : (active.output_png_url || active.url);
       document.getElementById('tryonActiveImg').src = imageUrl;
-      document.getElementById('tryonFullSizeLink').href = imageUrl;
+      document.getElementById('tryonFullSizeLink').href = active.output_png_url || active.url || imageUrl;
       document.getElementById('tryonCompareBefore').src = tryonState.avatar ? tryonState.avatar.previewUrl : '';
-      document.getElementById('tryonCompareAfter').src = active.output_png_url || active.url;
+      document.getElementById('tryonCompareAfter').src = imageUrl;
 
       const diag = data.diagnostics || {};
       const genderBadge = diag.avatar_gender && diag.avatar_gender !== 'unknown'
