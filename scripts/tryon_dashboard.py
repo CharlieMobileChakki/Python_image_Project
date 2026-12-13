@@ -25,7 +25,7 @@ def create_app() -> Flask:
     app.config.update(
         SECRET_KEY=secrets.token_bytes(32),
         TRUSTED_HOSTS=["127.0.0.1", "localhost"],
-        MAX_CONTENT_LENGTH=14 * MAX_UPLOAD_BYTES + 65536,
+        MAX_CONTENT_LENGTH=15 * MAX_UPLOAD_BYTES + 65536,
         SESSION_COOKIE_SAMESITE="Strict",
         DEBUG=False,
     )
@@ -73,7 +73,7 @@ def create_app() -> Flask:
             photo.verify()
         return raw
 
-    def run_job(job, portrait, garments, accessories, variant, models):
+    def run_job(job, portrait, garments, accessories, variant, models, pose_reference):
         metrics = TryOnMetrics()
         token = tryon_metrics.set(metrics)
 
@@ -103,7 +103,7 @@ def create_app() -> Flask:
                 validate_image_subject(portrait, "portrait")
                 process_virtual_tryon_pipeline(
                     portrait, garments, accessories, max_combinations=1, pose_variant=variant,
-                    progress=progress, benchmark_models=models,
+                    progress=progress, benchmark_models=models, pose_reference_bytes=pose_reference,
                 )
                 with lock:
                     history = comparison_history.setdefault(job["owner"], {})
@@ -123,7 +123,7 @@ def create_app() -> Flask:
                 with TemporaryDirectory(prefix="local-tryon-") as directory:
                     result = process_virtual_tryon_pipeline(
                         portrait, garments, accessories, max_combinations=1, pose_variant=variant,
-                        progress=progress, output_dir=Path(directory),
+                        progress=progress, output_dir=Path(directory), pose_reference_bytes=pose_reference,
                     )
                     filename = result["combinations"][0]["url"].rsplit("/", 1)[-1]
                     image = (Path(directory) / filename).read_bytes()
@@ -155,6 +155,8 @@ def create_app() -> Flask:
             garments = [{"bytes": read_photo(file), "filename": file.filename, "role_hint": "auto"} for file in uploads]
             shoe = request.files.get("footwear")
             accessories = [{"bytes": read_photo(shoe), "filename": shoe.filename, "role_hint": "footwear"}] if shoe else []
+            pose_photo = request.files.get("pose_reference")
+            pose_reference = read_photo(pose_photo) if pose_photo else None
         except (ValueError, OSError, Image.DecompressionBombError) as exc:
             return jsonify(error=f"Invalid image or pose variation. {exc}"), 400
 
@@ -168,7 +170,7 @@ def create_app() -> Flask:
             job = {"owner": owner, "stage": "Queued", "events": [], "metrics": {},
                    "started": monotonic(), "finished": None, "error": None, "image": None, "models": [], "images": {}}
             jobs[job_id] = job
-        Thread(target=run_job, args=(job, portrait, garments, accessories, variant, models), daemon=True).start()
+        Thread(target=run_job, args=(job, portrait, garments, accessories, variant, models, pose_reference), daemon=True).start()
         return jsonify(job_id=job_id), 202
 
     @app.get("/local/jobs/<job_id>")

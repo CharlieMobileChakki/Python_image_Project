@@ -6,7 +6,6 @@ from unittest.mock import Mock
 from fastapi.testclient import TestClient
 from PIL import Image
 import pytest
-import numpy as np
 
 from app.core.ai_generation import tryon_stylist as stylist
 from app.core.pipeline import tryon_identity, tryon_quality, virtual_tryon as pipeline
@@ -63,7 +62,7 @@ def test_compatible_inventory_reaches_seedream(names, layers, engine):
     assert "plain black" not in output["combinations"][0]["prompt_used"]
 
 
-def test_original_face_conditioning_and_pose_variation(engine, monkeypatch):
+def test_portrait_conditioning_and_conservative_pose_fallback(engine, monkeypatch):
     analyze = pipeline.analyze_wardrobe_and_plan_tryon
 
     def traced_analysis(**kwargs):
@@ -77,9 +76,10 @@ def test_original_face_conditioning_and_pose_variation(engine, monkeypatch):
     for call, color in zip(engine.call_args_list, people):
         refs = call.kwargs["reference_image"]
         assert refs[0].size == (256, 384)
+        assert refs[2].width > 128 and refs[2].height > 115
         assert refs[0].getpixel((60, 60)) == refs[2].getpixel((1, 1)) == color
         assert "original carpenter jeans" in call.kwargs["prompt"]
-    assert engine.call_args_list[0].kwargs["prompt"] != engine.call_args_list[1].kwargs["prompt"]
+    assert engine.call_args_list[0].kwargs["prompt"] == engine.call_args_list[1].kwargs["prompt"]
     assert pipeline.review_tryon_face.call_count == 3
 
 
@@ -164,29 +164,31 @@ def test_targeted_correction_and_reject_unverified_face(engine, monkeypatch, tmp
     assert len(list(tmp_path.glob("*.png"))) == 1
 
 
-def test_source_face_protection_limits_the_edit_to_aligned_faces(monkeypatch):
-    source = Image.new("RGB", (200, 200), (120, 80, 60))
-    output = Image.new("RGB", (200, 200), (130, 100, 75))
-    points = np.array([[80, 70], [120, 70], [100, 88], [85, 104], [115, 104]], dtype=np.float32)
-    monkeypatch.setattr(tryon_identity, "_face_landmarks", lambda image: points)
-    repaired = tryon_identity.protect_source_face(source, output)
-    assert repaired is not None
-    assert repaired.getpixel((100, 90)) == source.getpixel((100, 90))
-    assert repaired.getpixel((20, 150)) == output.getpixel((20, 150))
-    turned = points.copy()
-    turned[2, 0] += 14
-    monkeypatch.setattr(tryon_identity, "_face_landmarks", lambda image: points if image is source else turned)
-    assert tryon_identity.protect_source_face(source, output) is None
+def test_context_crop_keeps_the_neck_and_avoids_face_only_crops():
+    source = Image.new("RGB", (200, 300), (120, 80, 60))
+    source.putpixel((100, 85), (130, 100, 75))
+    context = tryon_identity.portrait_context_crop(source, (75, 30, 125, 80), includes_hair=True)
+    assert context is not None
+    assert context.getpixel((59, 61)) == (130, 100, 75)
+    assert tryon_identity.portrait_context_crop(source, (20, 120, 180, 295)) is None
 
 
-def test_face_repair_passes_through_review_without_a_paid_retry(engine, monkeypatch):
+def test_identity_failure_never_composites_or_saves_a_candidate(engine, tmp_path):
     pipeline.review_tryon_face.side_effect = ["face_changed", "accepted"]
-    repaired = Image.new("RGB", (320, 480), (110, 95, 78))
-    monkeypatch.setattr(pipeline, "protect_source_face", Mock(return_value=repaired))
-    pipeline.process_virtual_tryon_pipeline(photo((120, 80, 50)), [garment("Blue blazer")])
+    with pytest.raises(RuntimeError, match="face that matched"):
+        pipeline.process_virtual_tryon_pipeline(photo((120, 80, 50)), [garment("Blue blazer")])
     assert engine.call_count == 1
-    assert pipeline.review_tryon_face.call_args.args[1] is repaired
-    assert pipeline.review_tryon_outfit.call_args.args[1] is repaired
+    assert pipeline.review_tryon_face.call_count == 1
+    assert pipeline.review_tryon_face.call_args.args[1] is engine.return_value[0]
+    assert not list(tmp_path.glob("*.png"))
+
+
+def test_unscored_pose_reference_stops_before_generation(engine):
+    with pytest.raises(RuntimeError, match="Could not score a pose"):
+        pipeline.process_virtual_tryon_pipeline(
+            photo((120, 80, 50)), [garment("Blue blazer")], pose_reference_bytes=photo((25, 50, 110)),
+        )
+    engine.assert_not_called()
 
 
 def test_review_checks_visual_references_and_rejects_contradictory_acceptance(monkeypatch):
@@ -195,6 +197,7 @@ def test_review_checks_visual_references_and_rejects_contradictory_acceptance(mo
         "garment_fidelity": "pass", "anatomy": "pass", "photographic_quality": "pass", "pose": "variation",
         "garment_coverage": "pass", "source_continuity": "pass",
         "missing": ["polo"], "unexpected": [], "issues": [], "footwear_visible": False,
+        **dict.fromkeys(tryon_quality.INTEGRATION_CHECKS, "pass"),
     })
     monkeypatch.setattr(tryon_quality, "_call_openai_json", vision)
     image = Image.new("RGB", (60, 80))
@@ -204,6 +207,11 @@ def test_review_checks_visual_references_and_rejects_contradictory_acceptance(mo
     assert len([entry for entry in vision.call_args.args[1] if entry["type"] == "image_url"]) == 3
     vision.return_value.update(missing=[], issues=["Arms are at different heights from the prompt."])
     assert tryon_quality.review_tryon_outfit(image, image, [image], outfit)["status"] == "accepted"
+    vision.return_value.update(face_integration="fail", issues=["A sharp jaw edge is visible over a soft neck."])
+    review = tryon_quality.review_tryon_outfit(image, image, [image], outfit)
+    assert review["status"] == "outfit_mismatch"
+    assert review["checks"]["face_integration"] == "fail"
+    vision.return_value.update(face_integration="pass")
     vision.return_value["pose"] = "obstructed"
     assert tryon_quality.review_tryon_outfit(image, image, [image], outfit)["status"] == "outfit_mismatch"
     vision.return_value.update(pose="suitable", garment_coverage="fail", source_continuity="fail", issues=[])
@@ -273,6 +281,8 @@ def test_flask_dashboard_uses_private_job_output_and_live_progress(engine, monke
     pytest.importorskip("flask")
     from scripts.tryon_dashboard import create_app
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    pose_planner = Mock(return_value={"direction": "A balanced quarter turn.", "source": "ai_outfit_pose"})
+    monkeypatch.setattr(pipeline, "plan_outfit_pose", pose_planner)
 
     app = create_app()
     client = app.test_client()
@@ -283,6 +293,7 @@ def test_flask_dashboard_uses_private_job_output_and_live_progress(engine, monke
     run = client.post("/local/run", headers=headers, data={
         "avatar": (BytesIO(photo((110, 56, 25))), "original.png"),
         "garments": (BytesIO(garment("Polo")["bytes"]), "polo.png"),
+        "pose_reference": (BytesIO(photo((25, 50, 110), (75, 120))), "pose.png"),
         "variant": "2",
     })
     assert run.status_code == 202
@@ -295,6 +306,8 @@ def test_flask_dashboard_uses_private_job_output_and_live_progress(engine, monke
         sleep(0.02)
     assert status["stage"] == "Complete"
     assert status["metrics"]["provider_credits"] == 3
+    assert pose_planner.call_args.kwargs["pose_reference"].size == (75, 120)
+    assert all(image.size != (75, 120) for image in engine.call_args.kwargs["reference_image"])
     assert any(event["stage"] == "Image reviewed" for event in status["events"])
     assert client.get(url + "/image", headers=headers).data.startswith(b"\x89PNG")
     assert app.test_client().get(url, headers=headers).status_code == 404

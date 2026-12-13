@@ -274,11 +274,15 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
             "stance": "Relaxed stance",
             "arms_and_hands": "Hold a black handbag in the right hand.",
             "head_and_expression": "Look ahead",
+            "camera_and_light": "Keep the source perspective and soft lighting.",
             "garment_drape": "Let the fabric hang naturally",
             "rationale": "Editorial styling",
+            "requires_face_reconstruction": False,
+            "scores": dict.fromkeys(("identity", "face_angle", "head_alignment", "outfit_suitability",
+                                     "garment_visibility", "anatomy", "professional_appearance", "diversity"), 5),
         }
         with patch.dict(os.environ, {"OPENAI_API_KEY": "test"}), patch.object(
-            tryon_stylist, "_call_openai_json", return_value=fake_pose
+            tryon_stylist, "_call_openai_json", return_value={"candidates": [fake_pose]}
         ):
             pose = tryon_stylist.plan_outfit_pose([dress], [])
         self.assertEqual(pose["source"], "deterministic_fallback")

@@ -11,7 +11,6 @@ from dataclasses import asdict
 import logging
 import os
 from pathlib import Path
-import re
 import secrets
 import time
 from typing import Any, Callable
@@ -36,9 +35,9 @@ from app.core.ai_generation.tryon_stylist import (
 )
 from app.core.image_processing import image_to_base64_data_uri, load_image_bytes
 from app.core.pipeline.pipeline_config import OUTPUT_DIR
-from app.core.pipeline.tryon_identity import protect_source_face
+from app.core.pipeline.tryon_identity import portrait_context_crop
 from app.core.pipeline.tryon_quality import (
-    build_tryon_prompt, plan_outfit, pose_brief, prepare_product_reference, review_tryon_outfit,
+    build_tryon_prompt, plan_outfit, prepare_product_reference, review_tryon_outfit,
 )
 
 TRYON_OUTPUT_WIDTH = int(os.getenv("TRYON_OUTPUT_WIDTH", "1536"))
@@ -301,6 +300,7 @@ def process_virtual_tryon_pipeline(
     progress: Callable[[str, dict], None] | None = None,
     output_dir: Path | None = None,
     benchmark_models: tuple[str, ...] = (),
+    pose_reference_bytes: bytes | None = None,
 ) -> dict[str, Any]:
     """Run full virtual try-on pipeline: analyze wardrobe -> plan combinations -> synthesize try-on looks."""
     if not garment_entries:
@@ -337,6 +337,7 @@ def process_virtual_tryon_pipeline(
         out_h = TRYON_OUTPUT_HEIGHT
 
     avatar_rgb = load_image_bytes(avatar_bytes, normalize_color=True)
+    pose_reference = load_image_bytes(pose_reference_bytes, normalize_color=False) if pose_reference_bytes else None
     garments = _decode_group_entries(garment_entries)
     accessories = _decode_group_entries(accessory_entries or [])
 
@@ -360,18 +361,30 @@ def process_virtual_tryon_pipeline(
         width, height = avatar_rgb.size
         face_box_pixels = (round(xmin * width / 1000), round(ymin * height / 1000),
                            round(xmax * width / 1000), round(ymax * height / 1000))
+        detected_face = face_box_pixels
     else:
-        face_box_pixels = detect_tryon_face(avatar_rgb)
-        if face_box_pixels:
-            x1, y1, x2, y2 = face_box_pixels
+        detected_face = detect_tryon_face(avatar_rgb)
+        face_box_pixels = detected_face
+        if detected_face:
+            x1, y1, x2, y2 = detected_face
             px, py = round((x2 - x1) * .22), round((y2 - y1) * .38)
             face_box_pixels = (max(0, x1 - px), max(0, y1 - py), min(avatar_rgb.width, x2 + px), y2)
     face_detail = avatar_rgb.crop(face_box_pixels) if face_box_pixels and min(
         face_box_pixels[2] - face_box_pixels[0], face_box_pixels[3] - face_box_pixels[1]
     ) >= 48 else None
+    portrait_context = (
+        portrait_context_crop(avatar_rgb, detected_face, includes_hair=bool(face_box)) if detected_face else None
+    )
+    portrait_profile = {
+        "framing": plan.get("source_framing", "unknown"),
+        "face_features": plan.get("forensic_face_details", ""),
+        "eyewear_on_face": plan.get("eyewear_on_face"),
+        **plan.get("portrait_geometry", {}),
+    }
     report(
         "Wardrobe analyzed", garments=plan["garments"], original_clothing=plan.get("visible_clothing", {}),
         source_framing=plan.get("source_framing", "unknown"), head_orientation=plan.get("head_orientation", ""),
+        portrait=portrait_profile,
         detected_piece_count=sum(max(1, len(item.get("included_components") or ())) for item in plan["garments"]),
     )
 
@@ -380,22 +393,24 @@ def process_virtual_tryon_pipeline(
         a_indices = combo["selected_accessory_indices"]
         selected_g_meta = [garment_by_idx[i] for i in g_indices]
         selected_a_meta = [acc_by_idx[i] for i in a_indices]
-        avatar_gender = plan.get("avatar_gender", "unknown")
         look_occasion = combo.get("occasion") or occasion
         outfit = plan_outfit(plan, selected_g_meta, selected_a_meta, look_occasion)
         variant = first_variant + combo_idx
-        motion, pose_reason = pose_brief(outfit, look_occasion, pose_preference, variant)
+        pose_diagnostics: dict[str, Any] = {}
 
         pose_plan = plan_outfit_pose(
             selected_g_meta, selected_a_meta,
-            avatar_gender=avatar_gender,
             occasion=look_occasion,
             pose_preference=pose_preference,
             pose_variant=variant,
-            motion=motion,
             body_proportions=outfit.body_proportions,
             head_orientation=plan.get("head_orientation", ""),
             footwear=asdict(outfit.footwear),
+            portrait_profile=portrait_profile,
+            photography=photography_style,
+            framing=outfit.framing,
+            pose_diagnostics=pose_diagnostics,
+            pose_reference=pose_reference,
         )
         garment_images = [garments[i]["image"] for i in g_indices]
         accessory_images = [accessories[i]["image"] for i in a_indices]
@@ -405,15 +420,22 @@ def process_virtual_tryon_pipeline(
         ]
         condition_images = [avatar_rgb, *garment_references, *accessory_images]
         face_ref = None
-        if face_detail is not None and len(condition_images) < reference_limit:
-            condition_images.append(face_detail)
+        if portrait_context is not None and len(condition_images) < reference_limit:
+            condition_images.append(portrait_context)
             face_ref = len(condition_images)
         base_prompt = build_tryon_prompt(
             outfit, plan, pose_plan["direction"], look_occasion, photography_style, custom_prompt, face_ref,
         )
         prompt_text = base_prompt
         report("Outfit and pose planned", look=combo_idx + 1, outfit=asdict(outfit), pose=pose_plan,
-               pose_reason=pose_plan.get("rationale") or pose_reason, photography=photography_style)
+               pose_reason=pose_plan.get("rationale") or "Compatible pose scoring unavailable. Keep the source head angle.",
+               pose_compatibility=pose_diagnostics, photography=photography_style,
+               pose_reference_status=(
+                   "used" if pose_plan["source"] == "ai_outfit_pose" else "unavailable"
+               ) if pose_reference is not None else None,
+               conditioning="Original portrait and head-to-shoulder detail" if face_ref else "Original portrait")
+        if pose_reference is not None and pose_plan["source"] != "ai_outfit_pose":
+            raise RuntimeError("Could not score a pose compatible with the supplied reference and original portrait.")
 
         def render(model_id, prompt, *, baseline=False):
             model = FLUX_IMAGE_MODELS[model_id]
@@ -478,16 +500,6 @@ def process_virtual_tryon_pipeline(
             report("Candidate rendered", look=combo_idx + 1, candidate=out_img)
             report("Reviewing face and outfit", look=combo_idx + 1)
             face_review = review_tryon_face(avatar_rgb, out_img, source_detail=face_detail)
-            if face_review == "face_changed" and not any(
-                re.search(r"glasses|spectacle|eyewear", item["accessory_type"], re.I) for item in selected_a_meta
-            ):
-                protected = protect_source_face(avatar_rgb, out_img)
-                if protected is not None:
-                    report("Reviewing preserved source face", look=combo_idx + 1)
-                    protected_review = review_tryon_face(avatar_rgb, protected, source_detail=face_detail)
-                    if protected_review == "accepted":
-                        out_img, face_review = protected, protected_review
-                        report("Candidate with preserved source face", look=combo_idx + 1, candidate=out_img)
             quality = (
                 review_outfit(out_img)
                 if face_review == "accepted" else {"status": "skipped_for_face"}
@@ -501,17 +513,19 @@ def process_virtual_tryon_pipeline(
                 return None, "outfit_review_unavailable" if face_review == "accepted" and reason == "review_unavailable" else reason
             if face_review != "accepted":
                 correction = (
-                    f"Face review found {face_review.replace('_', ' ')}. Restore the source face and expression, "
-                    "light it clearly, and keep the whole face visible with a near-frontal head angle."
+                    f"Face review found {face_review.replace('_', ' ')}. Use the source facial anatomy, expression "
+                    "and observed orientation. Adjust the body stance and camera to that head angle, keeping the "
+                    "whole face and jaw-to-neck connection visible and lit with the body."
                 )
             else:
                 corrections = [
                     f"{instruction}: {', '.join(quality[field])[:130]}."
                     for field, instruction in (("missing", "Restore missing items"), ("unexpected", "Remove unexpected items"),
                                                ("issues", "Correct these visible problems"))
-                    if quality[field]
+                    if quality.get(field)
                 ]
-                correction = "Correct the outfit and anatomy against the numbered photos. " + " ".join(corrections)
+                correction = ("Correct only the reported issues against the numbered references. "
+                              "Keep the verified identity and garment details. " + " ".join(corrections))
             prompt_text = f"{base_prompt}\nCorrection from candidate review: {correction}"
 
         save_dir.mkdir(parents=True, exist_ok=True)

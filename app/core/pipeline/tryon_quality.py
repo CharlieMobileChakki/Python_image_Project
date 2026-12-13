@@ -12,10 +12,17 @@ from app.core.ai_generation.tryon_stylist import (
     _has_floor_length_garment,
     _layer_slot,
     _vision_message_for_image,
+    detect_tryon_face,
     is_footwear_accessory,
 )
+from app.core.pipeline.tryon_identity import portrait_context_crop
 
 logger = logging.getLogger(__name__)
+
+INTEGRATION_CHECKS = (
+    "head_to_body_proportions", "neck_alignment", "face_body_lighting", "skin_continuity",
+    "face_integration", "pose_naturalness",
+)
 
 
 @dataclass(frozen=True)
@@ -143,44 +150,6 @@ def _plan_footwear(wardrobe, garments, selected, preserved, occasion, full_body,
     return style, FootwearPlan("not_required", "", visibility, "The framing, hem or occasion does not call for visible shoes.")
 
 
-def pose_brief(outfit: OutfitPlan, occasion: str, pose_preference: str, variant: int) -> tuple[str, str]:
-    text = " ".join(f"{item['title']} {item.get('_style_context', '')}" for item in outfit.items).lower()
-    preference = (pose_preference or "auto").lower()
-    restricted_mobility = _has_floor_length_garment(outfit.items) or re.search(r"saree|\bsari\b|lehenga|narrow skirt", text)
-    if restricted_mobility or preference in {"traditional_graceful", "traditional", "festive"} or (
-        preference == "auto" and outfit.style == "traditional"
-    ):
-        poses = (
-            "Graceful three-quarter stationary stance, keeping the drape open and hands clear of the borders.",
-            "Front-facing traditional catalog stance with a subtle weight shift and relaxed arms clear of the drape.",
-            "Quiet editorial torso turn with planted feet, keeping the entire front and hem readable.",
-        )
-        reason = "A stationary pose keeps long hems and decorative draping visible."
-    elif preference in {"confident_executive", "formal"} or (
-        preference == "auto" and (occasion == "formal" or re.search(r"blazer|waistcoat|tuxedo|\bformal\b", text))
-    ):
-        poses = (
-            "Professional three-quarter stance with a gentle torso turn, relaxed shoulders, weight on the rear leg and one foot slightly forward. Keep lapels and buttons visible.",
-            "Balanced front-facing formal stance with one foot subtly forward and hands low beside the hips.",
-            "Poised editorial stance with an asymmetric elbow bend clear of the closure and trouser line.",
-        )
-        reason = "The pose shows tailoring, closures, and the trouser line."
-    elif preference == "classic_catalog":
-        poses = (
-            "Balanced front-facing catalog stance with both sleeves visible.",
-            "Slight three-quarter catalog stance with relaxed hands clear of the garment.",
-        )
-        reason = "A catalog stance keeps the cut and fit easy to inspect."
-    else:
-        poses = (
-            "Relaxed lifestyle stance with a small weight shift and both hands clear of the garment front.",
-            "A small natural walking step if the cut allows, with relaxed shoulders and an unobstructed hem.",
-            "Natural three-quarter fashion stance with staggered feet and hands relaxed beside the body.",
-        )
-        reason = "The pose gives the outfit movement while keeping its silhouette and design visible."
-    return poses[variant % len(poses)], reason
-
-
 def build_tryon_prompt(outfit: OutfitPlan, wardrobe: dict, pose: str, occasion: str, photography: str,
                        custom_prompt: str | None, face_reference: int | None) -> str:
     assignment = ", ".join(f"{item['title'][:52]} from <image{index}>"
@@ -190,12 +159,14 @@ def build_tryon_prompt(outfit: OutfitPlan, wardrobe: dict, pose: str, occasion: 
         "Remove the original clothing wherever it covers or conflicts with a selected item. "
         "Transfer each specified product exactly from its numbered garment photo. "
         "Keep this exact person, hairline, hairstyle, age, skin tone, asymmetry, "
-        "eyes, nose, lips, jaw, expression, and visible natural build. Keep the face sharp and fully readable from the source angle. "
+        "eyes, nose, lips, jaw, expression, and visible natural build. Keep the face readable from a compatible angle "
+        "and at the same photographic sharpness as adjacent features. "
         "Keep skin texture, facial hair and distinguishing features. No face replacement, reshaping, makeup, or retouching. "
         "Leave decorative avatar-card halos, doodles, and borders out of the new photo.",
     ]
     if face_reference is not None:
-        lines.append(f"<image{face_reference}> shows the same person's face close up. Use it for facial detail only.")
+        lines.append(f"<image{face_reference}> is a crop of <image1>. Use the head, visible neck and shoulders "
+                     "together as identity and anatomy reference. The numbered product references determine clothing.")
     if wardrobe.get("eyewear_on_face") is True and not any(
         re.search(r"glasses|spectacle|eyewear", item.get("accessory_type", ""), re.I) for item in outfit.accessories
     ):
@@ -249,11 +220,13 @@ def build_tryon_prompt(outfit: OutfitPlan, wardrobe: dict, pose: str, occasion: 
         lines.append("Only the face is observed. Extend the body with visually plausible proportions and natural neck and shoulder continuity.")
     if wardrobe.get("head_orientation"):
         lines.append("Keep the source head orientation and expression: " + wardrobe["head_orientation"][:120])
-    lines.append(f"Restage the body in this pose: {pose[:440]} Keep hands and hair away from key outfit details. "
+    lines.append(f"Restage the body in this pose: {pose} Keep hands and hair away from key outfit details. "
                  "Use natural joints, hands, shoulders and fabric tension. Keep the original face while changing the stance.")
     _, light = _determine_photography_style(photography, occasion)
-    lines.append("Photograph the " + outfit.style + " look with an eye-level portrait-lens perspective, soft directional key light, "
-                 "true fabric colors, natural contact shadows and an uncluttered backdrop. " + light[:150])
+    lines.append("Photograph the " + outfit.style + " look with a coherent camera perspective and one lighting setup. "
+                 "Keep consistent face, neck and shoulder skin texture, focus and color grading, with natural chin shadows, "
+                 "true fabric colors and an uncluttered backdrop. Use this style where compatible with the pose plan: "
+                 + light[:150])
     if custom_prompt:
         lines.append("Optional creative direction, subject to all identity, wardrobe and anatomy constraints: " + custom_prompt[:180])
     return "\n".join(lines)
@@ -286,6 +259,13 @@ def review_tryon_outfit(
         "FIRST PHOTO: generated candidate to score. Required framing: " + outfit.framing
         + " Intended pose: " + pose[:350] + f" Footwear plan: {outfit.footwear}.", output, 1200,
     )
+    face_box = detect_tryon_face(output)
+    head_detail = portrait_context_crop(output, face_box) if face_box else None
+    if head_detail is not None:
+        images += _vision_message_for_image(
+            "HEAD AND NECK DETAIL of the first photo. Inspect the jaw, neck, hair boundary, shoulders, shadows "
+            "and local focus at this scale. Judge proportions and posture using the full first photo.", head_detail, 900,
+        )
     if outfit.footwear.visibility in {"full", "partial"}:
         lower_frame = output.crop((0, round(output.height * 0.72), output.width, output.height))
         images += _vision_message_for_image(
@@ -300,7 +280,7 @@ def review_tryon_outfit(
     )
     try:
         result = _call_openai_json(
-            "Score the FIRST image only. If a lower-frame detail is labeled, use it only to inspect the same "
+            "Score the FIRST image only. If a detail crop is labeled, use it only to inspect the same "
             "candidate and judge overall framing from the full image. Other intermediate images show required products. "
             "The LAST image shows the original user before the edit and will usually have different clothing. "
             "Look at what is actually worn in the first image, independent of the old clothes in the last photo. "
@@ -327,15 +307,31 @@ def review_tryon_outfit(
             'from the plan. Report cuffs as cropped only when the first image border actually cuts off a required cuff. '
             'Report "footwear_visible" as true or false '
             'according to whether the person in the first photo is visibly wearing any shoes, boots or sandals. '
+            f'Return these additional fields as "pass", "fail", or "uncertain": {", ".join(INTEGRATION_CHECKS)}. '
+            "Judge head size relative to the visible body without imposing idealized measurements. Inspect jaw-to-neck "
+            "connection, neck length and width, head tilt and shoulder alignment. For face_body_lighting check light "
+            "direction, color and under-chin shadows. For skin_continuity check adjacent tone and texture under that light. "
+            "For face_integration flag pasted-looking edges, mismatched focus, unnatural hair boundaries and incompatible "
+            "perspective. For pose_naturalness inspect weight over the visible supporting foot or base, "
+            "ground contact, knee alignment, coordinated shoulder and hip angles, and relaxed hands. "
+            "Flag stiff arrangements when there is visible bracing or the weight looks unsupported. A quiet "
+            "stance passes if it is physically convincing and relaxed. "
+            'Use "not_applicable" for proportions or neck alignment if framing or clothing legitimately hides them. '
             'Return "pose" as "suitable", "variation", or "obstructed". Always use "variation" for a natural pose '
             'that differs from the requested stance and keeps the essential outfit features visible. '
             'Return "issues" as an array describing only visual evidence for failed or uncertain checks. '
             'Leave "issues" empty for passed checks or harmless pose differences.',
             images, api_key, os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini"),
-            os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/"), max_tokens=550,
+            os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/"), max_tokens=850,
         )
         fields = ("missing", "unexpected", "issues")
         checks = ("garment_fidelity", "garment_coverage", "source_continuity", "anatomy", "photographic_quality")
+        integration = {
+            key: result.get(key) if result.get(key) in ("pass", "fail", "uncertain") or (
+                key in ("head_to_body_proportions", "neck_alignment") and result.get(key) == "not_applicable"
+            ) else "uncertain"
+            for key in INTEGRATION_CHECKS
+        }
         if type(result.get("footwear_visible")) is not bool or any(
             result.get(check) not in ("pass", "fail", "uncertain") for check in checks
         ) or result.get("pose") not in (
@@ -353,6 +349,7 @@ def review_tryon_outfit(
                             for item in findings["missing"])):
             findings["missing"].append("Planned footwear")
         failed_checks = [check for check in checks if result[check] == "fail"]
+        failed_checks.extend(check for check, status in integration.items() if status == "fail")
         extra_checks = {key: result.get(key, "uncertain") for key in ("layering", "professional_pose", "footwear_accuracy")}
         for check in extra_checks:
             if extra_checks[check] == "fail":
@@ -365,12 +362,12 @@ def review_tryon_outfit(
             status = "outfit_mismatch"
             if failed_checks and not findings["issues"]:
                 findings["issues"] = [check.replace("_", " ") + " failed review" for check in failed_checks]
-        elif any(result[check] == "uncertain" for check in checks):
+        elif any(result[check] == "uncertain" for check in checks) or "uncertain" in integration.values():
             status = "review_unavailable"
         else:
             findings["issues"] = []
         return {"status": status, **findings, "pose": result["pose"],
-                "checks": {**{key: result[key] for key in checks}, **extra_checks}}
+                "checks": {**{key: result[key] for key in checks}, **extra_checks, **integration}}
     except Exception as exc:
         logger.warning("Try-on outfit review unavailable (%s).", type(exc).__name__)
         return {"status": "review_unavailable"}

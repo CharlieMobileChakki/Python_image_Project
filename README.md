@@ -46,18 +46,23 @@ Try-On builds a look from compatible uploaded garments and preserves compatible 
 
 ## Hosted generation
 
-Try-On plans each look's pose with an additional OpenAI request using the existing
-Vision-derived garment and accessory descriptions. Explicit pose preferences guide
-the planner; Auto lets it choose. Each combination exposes `pose_plan` with its
-direction, source and optional rationale. Missing configuration, invalid responses
-or planner failures use the existing deterministic pose fallback. This adds request
-latency and API cost per look; identity and garment fidelity still require visual QA.
+Try-On uses one OpenAI planning request per look to propose and score poses against
+the source portrait, visible build, outfit and pose preference. Poses that require
+substantial facial reconstruction or score poorly on alignment, anatomy or garment
+visibility are filtered before rendering. The variation index can select among
+similarly scored compatible poses. Each combination exposes `pose_plan` with its
+direction, source and optional rationale.
 
-Try-On sends the full original portrait first, then the selected garments and accessories. It adds a face detail from the same photo when one is available and the reference list has room. A face review and a separate garment and anatomy review gate each result. When face review detects a change and the original and generated face angles align, the pipeline can restore source facial pixels locally and run face review again. A successful first pass adds one Vision request for outfit review compared with the old path. The in-memory garment cache saves repeat analysis calls for unchanged garment images. Seedream generates at the closest supported aspect ratio and up to 2K. The backend fits the result to the requested canvas so the existing output dimensions still apply.
+Try-On sends the full original portrait first, then the selected garments and accessories.
+When useful and within the model's reference limit, it adds an unmodified crop that
+includes the head and visible neck and shoulder context. The generated image must pass
+a likeness review and an outfit review that checks pose, anatomy, and face-to-body
+continuity. A failed review can use the configured correction budget. Try-On saves
+accepted model output without replacing facial pixels. The in-memory garment cache
+saves repeat analysis calls for unchanged garment images. Seedream generates at the
+closest supported aspect ratio and up to 2K. The backend fits the result to the requested canvas.
 
 `TRYON_QUALITY_RETRIES` defaults to `0` and accepts up to `2` targeted correction attempts per look. A correction attempt is another hosted generation job. Turn it on only when the provider budget allows. Seedream can still miss small logos, deform patterns, change a face, or ignore a pose. Face and outfit reviews are qualitative visual checks.
-
-Local face restoration uses the existing YuNet detector when `app/core/assets/face_detection_yunet_2023mar.onnx` is installed and both photos yield compatible facial landmarks. The full-photo reference and visual face review also work without that optional asset.
 
 ## Local Try-On dashboard
 
@@ -68,7 +73,9 @@ uv pip install -r scripts/requirements-tryon-dashboard.txt
 python -m scripts.tryon_dashboard
 ```
 
-Open the access URL printed in the terminal. Flask listens on loopback port 5051 and uses the production Try-On pipeline. The dashboard shows the outfit plan, pose, prompt, image reviews, elapsed time, AI calls, and provider credits. It retains the latest candidate in memory, including rejected candidates for visual debugging, and keeps dashboard renders out of the production output directory.
+Open the access URL printed in the terminal. Flask listens on loopback port 5051 and uses the production Try-On pipeline. The dashboard shows the observed face angle, pose scores, selected stance and reasoning, likeness, head and neck alignment, lighting, pose naturalness, review findings, elapsed time, model calls, and provider credits. Use **Try another pose** with the current uploads to test pose variation. The dashboard retains the latest candidate in memory, including rejected candidates, and keeps dashboard renders out of the production output directory.
+
+Upload an optional **Pose reference** to guide posture, weight distribution, camera composition, and lighting. Only the pose planner receives that photo. The renderer uses the original portrait and garment images with the selected pose direction.
 
 Use **Compare models** to render a shared outfit plan with several Flux1 models. [Model contracts, setup and live benchmark results](docs/tryon_model_testing.md)
 
