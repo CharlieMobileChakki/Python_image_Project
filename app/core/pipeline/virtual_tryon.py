@@ -6,6 +6,7 @@ with Seedream multi-image synthesis via Flux1.ai.
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import asdict
 import logging
 import os
@@ -21,10 +22,13 @@ from PIL import Image, ImageFilter
 
 logger = logging.getLogger(__name__)
 
-from app.core.ai_generation.flux1_client import FLUX1_MODEL_LABEL, FLUX1_PARALLEL_JOBS, generate_image_via_flux1, is_flux1_configured
+from app.core.ai_generation.flux1_client import (
+    FLUX1_MODEL_LABEL, FLUX1_PARALLEL_JOBS, FluxGenerationError, generate_image_via_flux1, is_flux1_configured,
+)
+from app.core.ai_generation.flux1_models import DEFAULT_TRYON_MODEL, FLUX_IMAGE_MODELS
+from app.core.ai_generation.flux1_reference_urls import stage_flux_reference_urls
 from app.core.ai_generation.tryon_metrics import count_tryon_event, submit_tryon_work
 from app.core.ai_generation.tryon_stylist import (
-    MAX_TRYON_CONDITION_IMAGES,
     analyze_wardrobe_and_plan_tryon,
     detect_tryon_face,
     plan_outfit_pose,
@@ -296,10 +300,18 @@ def process_virtual_tryon_pipeline(
     pose_variant: int | None = None,
     progress: Callable[[str, dict], None] | None = None,
     output_dir: Path | None = None,
+    benchmark_models: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Run full virtual try-on pipeline: analyze wardrobe -> plan combinations -> synthesize try-on looks."""
     if not garment_entries:
         raise ValueError("At least one garment image is required for virtual try-on.")
+    production_model = os.getenv("TRYON_FLUX1_MODEL", "").strip() or DEFAULT_TRYON_MODEL
+    model_ids = benchmark_models or (production_model,)
+    if any(model_id not in FLUX_IMAGE_MODELS for model_id in model_ids):
+        raise ValueError("Unsupported Flux1 Try-On model.")
+    if benchmark_models:
+        max_combinations = 1
+    reference_limit = min(FLUX_IMAGE_MODELS[model_id].max_references for model_id in model_ids)
 
     t_start = time.perf_counter()
     job_id = uuid.uuid4().hex[:12]
@@ -359,6 +371,7 @@ def process_virtual_tryon_pipeline(
     ) >= 48 else None
     report(
         "Wardrobe analyzed", garments=plan["garments"], original_clothing=plan.get("visible_clothing", {}),
+        source_framing=plan.get("source_framing", "unknown"), head_orientation=plan.get("head_orientation", ""),
         detected_piece_count=sum(max(1, len(item.get("included_components") or ())) for item in plan["garments"]),
     )
 
@@ -369,7 +382,7 @@ def process_virtual_tryon_pipeline(
         selected_a_meta = [acc_by_idx[i] for i in a_indices]
         avatar_gender = plan.get("avatar_gender", "unknown")
         look_occasion = combo.get("occasion") or occasion
-        outfit = plan_outfit(plan, selected_g_meta, selected_a_meta)
+        outfit = plan_outfit(plan, selected_g_meta, selected_a_meta, look_occasion)
         variant = first_variant + combo_idx
         motion, pose_reason = pose_brief(outfit, look_occasion, pose_preference, variant)
 
@@ -381,14 +394,18 @@ def process_virtual_tryon_pipeline(
             pose_variant=variant,
             motion=motion,
             body_proportions=outfit.body_proportions,
+            head_orientation=plan.get("head_orientation", ""),
+            footwear=asdict(outfit.footwear),
         )
         garment_images = [garments[i]["image"] for i in g_indices]
         accessory_images = [accessories[i]["image"] for i in a_indices]
         products = garment_images + accessory_images
-        crop_references = [prepare_product_reference(image, item) for image, item in zip(garment_images, selected_g_meta)]
-        condition_images = [avatar_rgb, *crop_references, *accessory_images]
+        garment_references = garment_images if benchmark_models else [
+            prepare_product_reference(image, item) for image, item in zip(garment_images, selected_g_meta)
+        ]
+        condition_images = [avatar_rgb, *garment_references, *accessory_images]
         face_ref = None
-        if face_detail is not None and len(condition_images) < MAX_TRYON_CONDITION_IMAGES:
+        if face_detail is not None and len(condition_images) < reference_limit:
             condition_images.append(face_detail)
             face_ref = len(condition_images)
         base_prompt = build_tryon_prompt(
@@ -396,15 +413,64 @@ def process_virtual_tryon_pipeline(
         )
         prompt_text = base_prompt
         report("Outfit and pose planned", look=combo_idx + 1, outfit=asdict(outfit), pose=pose_plan,
-               pose_reason=pose_plan.get("rationale") or pose_reason)
+               pose_reason=pose_plan.get("rationale") or pose_reason, photography=photography_style)
+
+        def render(model_id, prompt, *, baseline=False):
+            model = FLUX_IMAGE_MODELS[model_id]
+            if len(condition_images) > model.max_references:
+                raise ValueError(f"{model.label} supports {model.max_references} references; the look requires {len(condition_images)}.")
+            staging = stage_flux_reference_urls(condition_images) if model.https_only else nullcontext()
+            with staging as urls:
+                count_tryon_event("generation_jobs")
+                return generate_image_via_flux1(
+                    reference_image=condition_images, prompt=prompt, width=out_w, height=out_h,
+                    model_id=model_id, baseline=baseline, reference_urls=urls,
+                )
+
+        def review_outfit(image):
+            return review_tryon_outfit(avatar_rgb, image, products, outfit, pose=pose_plan["direction"])
+
+        if benchmark_models:
+            results = []
+            for model_id in benchmark_models:
+                model = FLUX_IMAGE_MODELS[model_id]
+                params = model.parameters(out_w, out_h, baseline=True)
+                record = {"model_id": model_id, "label": model.label, "parameters": params,
+                          "attempted": False, "generated": False,
+                          "accepted": False, "estimated_credits": model.estimate(params, len(condition_images))}
+                start = time.perf_counter()
+                report("Generating image", model_id=model_id, look=1, attempt=1, prompt=base_prompt)
+                try:
+                    candidate, meta = render(model_id, base_prompt, baseline=True)
+                    record.update(attempted=True, generated=True, job_id=meta.get("job_id"), credits=meta.get("credits"),
+                                  credits_refunded=meta.get("credits_refunded"), native_size=list(candidate.size),
+                                  generation_seconds=round(time.perf_counter() - start, 2))
+                    report("Candidate rendered", model_id=model_id, candidate=candidate)
+                    record["face"] = review_tryon_face(avatar_rgb, candidate, source_detail=face_detail)
+                    record["outfit_review"] = review_outfit(candidate)
+                    record["accepted"] = (
+                        record["face"] == "accepted" and record["outfit_review"]["status"] == "accepted"
+                    )
+                except Exception as exc:
+                    record.update(attempted=record["attempted"] or isinstance(exc, FluxGenerationError),
+                                  error=str(exc)[:500], job_id=getattr(exc, "job_id", record.get("job_id")),
+                                  provider_status=getattr(exc, "provider_status", None),
+                                  credits=getattr(exc, "credits", record.get("credits")),
+                                  credits_refunded=getattr(exc, "refunded", record.get("credits_refunded")))
+                record["elapsed_seconds"] = round(time.perf_counter() - start, 2)
+                credits = record.get("credits")
+                if type(credits) is int:
+                    count_tryon_event("provider_credits", 0 if record.get("credits_refunded") is True else credits)
+                    count_tryon_event("jobs_with_credit_data")
+                report("Model complete", **record)
+                results.append(record)
+            return {"models": results}, "benchmark_complete"
+
         for attempt in range(retries + 1):
             if attempt:
                 count_tryon_event("retries")
             report("Generating image", look=combo_idx + 1, attempt=attempt + 1, prompt=prompt_text)
-            count_tryon_event("generation_jobs")
-            out_img, gpu_meta = generate_image_via_flux1(
-                reference_image=condition_images, prompt=prompt_text, width=out_w, height=out_h,
-            )
+            out_img, gpu_meta = render(production_model, prompt_text)
             credits = gpu_meta.get("credits")
             if type(credits) is int:
                 count_tryon_event("provider_credits", credits)
@@ -423,7 +489,7 @@ def process_virtual_tryon_pipeline(
                         out_img, face_review = protected, protected_review
                         report("Candidate with preserved source face", look=combo_idx + 1, candidate=out_img)
             quality = (
-                review_tryon_outfit(avatar_rgb, out_img, products, outfit, pose=pose_plan["direction"])
+                review_outfit(out_img)
                 if face_review == "accepted" else {"status": "skipped_for_face"}
             )
             report("Image reviewed", look=combo_idx + 1, face=face_review, garments=quality)
@@ -512,6 +578,12 @@ def process_virtual_tryon_pipeline(
             "pose_preference": pose_preference,
             "pose_plan": pose_plan,
         }, face_review
+
+    if benchmark_models:
+        if not combos:
+            raise RuntimeError("No compatible outfit was available for model comparison.")
+        result, _ = _synthesize_combo(0, combos[0])
+        return result
 
     workers = max(1, min(len(combos), FLUX1_PARALLEL_JOBS))
     if len(combos) > 1 and workers > 1:

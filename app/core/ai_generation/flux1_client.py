@@ -5,7 +5,6 @@ import base64
 import io
 import json
 import logging
-import math
 import os
 import re
 import time
@@ -14,16 +13,26 @@ from uuid import uuid4
 import httpx
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from app.core.ai_generation.flux1_models import DEFAULT_TRYON_MODEL, FLUX_IMAGE_MODELS
+
 _GENERATIONS_URL = "https://flux1.ai/api/v1/generations"
-_MODEL_ID = "seedream-5-0-flash"
+_MODEL_ID = DEFAULT_TRYON_MODEL
 FLUX1_MODEL_LABEL = "Seedream 5.0 Flash (Flux1.ai)"
 FLUX1_PARALLEL_JOBS = 2
-_ASPECT_RATIOS = ("1:1", "4:3", "3:4", "16:9", "9:16", "3:2", "2:3", "2:1", "1:2", "21:9")
 _TRANSIENT = {429, 500, 502, 503, 504}
 _TERMINAL = {"succeeded", "failed", "rejected"}
 # Keep the complete JSON below a conservative proxy budget, including base64 overhead.
 _MAX_SUBMIT_BYTES = 4_000_000
 logger = logging.getLogger(__name__)
+
+
+class FluxGenerationError(RuntimeError):
+    def __init__(self, message, job):
+        super().__init__(message)
+        self.job_id = job.get("id")
+        self.provider_status = job.get("status")
+        self.credits = job.get("credits")
+        self.refunded = job.get("credits_refunded")
 
 
 def is_flux1_configured() -> bool:
@@ -39,6 +48,9 @@ def generate_image_via_flux1(
     negative_prompt: str | None = None,
     require_native_size: bool = False,
     compact_reference: bool = False,
+    model_id: str = _MODEL_ID,
+    baseline: bool = False,
+    reference_urls: list[str] | None = None,
 ) -> tuple[Image.Image, dict]:
     """Submit one edit with the closest supported aspect ratio and requested output canvas."""
     key = os.getenv("FLUX1_API_KEY", "").strip()
@@ -48,14 +60,15 @@ def generate_image_via_flux1(
         raise ValueError("Image dimensions must be positive.")
 
     references = [reference_image] if isinstance(reference_image, Image.Image) else reference_image
-    if not 1 <= len(references) <= 10:
-        raise ValueError("Flux1.ai needs one to ten reference photos.")
+    model = FLUX_IMAGE_MODELS[model_id]
+    if not 1 <= len(references) <= model.max_references:
+        raise ValueError(f"{model.label} accepts up to {model.max_references} reference photos.")
 
     instructions = re.sub(r"<image(\d+)>", r"reference image \1", prompt).strip()
     if not instructions:
         raise ValueError("The Flux1.ai prompt must not be empty.")
     exclusions = f"\nAvoid these changes or objects: {negative_prompt[:1000]}." if negative_prompt else ""
-    available = 5000 - len(exclusions)
+    available = min(model.prompt_limit, 3000) - len(exclusions) if baseline else model.prompt_limit - len(exclusions)
     if len(instructions) > available:
         # Keep both the leading reference instructions and the final output constraints.
         head = available * 3 // 4
@@ -63,24 +76,22 @@ def generate_image_via_flux1(
         instructions = instructions[:head].rstrip() + "\n" + instructions[-tail:].lstrip()
     instructions += exclusions
 
-    def aspect_distance(value: str) -> float:
-        w, h = map(int, value.split(":"))
-        return abs(math.log((width / height) / (w / h)))
-
-    long_edge = max(width, height)
-    resolution = "1K" if long_edge <= 1024 else "1.5K" if long_edge <= 1536 else "2K"
-    body = {
-        "model": _MODEL_ID,
-        "prompt": instructions,
-        "aspect_ratio": min(_ASPECT_RATIOS, key=aspect_distance),
-        "resolution": resolution,
-    }
+    params = model.parameters(width, height, baseline=baseline)
+    body = {"model": model_id, "prompt": instructions, **params}
     encode_started = time.perf_counter()
-    request_body = _encode_generation_body(body, references, compact_reference=compact_reference)
+    if model.https_only:
+        if not reference_urls or len(reference_urls) != len(references) or any(
+            not url.startswith("https://") or len(url) > 2048 for url in reference_urls
+        ):
+            raise ValueError(f"{model.label} requires a separate HTTPS URL for each reference.")
+        request_body = json.dumps({**body, "images": reference_urls}).encode()
+    else:
+        request_body = _encode_generation_body(body, references, compact_reference=compact_reference)
     encoded_at = time.perf_counter()
     auth = {"Authorization": f"Bearer {key}"}
     submit_headers = {**auth, "Content-Type": "application/json", "Idempotency-Key": uuid4().hex}
-    deadline = time.monotonic() + 75
+    deadline = time.monotonic() + model.timeout
+    job = {}
     try:
         with httpx.Client(timeout=15.0) as client:
             # The same key and request body make a network retry safe for credits.
@@ -117,18 +128,18 @@ def generate_image_via_flux1(
 
             status = job.get("status")
             if status not in _TERMINAL:
-                raise RuntimeError(f"Flux1.ai image generation timed out ({job_id}).")
+                raise FluxGenerationError(f"Flux1.ai image generation timed out ({job_id}).", job)
             if status != "succeeded":
                 error = (job.get("error") or {}).get("code", "provider_error")
-                raise RuntimeError(f"Flux1.ai image generation {status} ({error}, {job_id}).")
+                raise FluxGenerationError(f"Flux1.ai image generation {status} ({error}, {job_id}).", job)
             ready_at = time.perf_counter()
 
             results = (job.get("output") or {}).get("images") or []
             if not results or not isinstance(results[0].get("url"), str):
-                raise RuntimeError(f"Flux1.ai returned no output image ({job_id}).")
+                raise FluxGenerationError(f"Flux1.ai returned no output image ({job_id}).", job)
             url = httpx.URL(results[0]["url"])
             if url.scheme != "https" or url.host != "r2.flux1.ai" or url.port not in (None, 443) or url.userinfo:
-                raise RuntimeError(f"Flux1.ai returned an unexpected image URL ({job_id}).")
+                raise FluxGenerationError(f"Flux1.ai returned an unexpected image URL ({job_id}).", job)
             # Retry the same completed image download without submitting a new paid generation.
             for attempt in range(2):
                 try:
@@ -154,21 +165,25 @@ def generate_image_via_flux1(
             issues = details.get("issues") or (error.get("issues") if isinstance(error, dict) else None)
             logger.warning("Flux1.ai request failed | status=%s code=%s issues=%s",
                            exc.response.status_code, code, issues)
-        raise RuntimeError(f"Flux1.ai request returned HTTP {exc.response.status_code}.") from exc
+        raise FluxGenerationError(f"Flux1.ai request returned HTTP {exc.response.status_code}.", job) from exc
     except (httpx.RequestError, ValueError, UnidentifiedImageError) as exc:
-        raise RuntimeError("Flux1.ai request or image download could not be read.") from exc
+        raise FluxGenerationError("Flux1.ai request or image download could not be read.", job) from exc
 
-    if result.size != (width, height):
+    native_size = result.size
+    if not baseline and result.size != (width, height):
         if require_native_size:
             raise RuntimeError(
                 f"Flux1.ai returned {result.width}x{result.height} instead of {width}x{height} for job {job_id}."
             )
         result = ImageOps.fit(result, (width, height), Image.Resampling.LANCZOS)
     return result, {
-        "model": FLUX1_MODEL_LABEL,
+        "model": f"{model.label} (Flux1.ai)",
         "job_id": job_id,
         "conditioning_applied": True,
         "credits": job.get("credits"),
+        "credits_refunded": job.get("credits_refunded"),
+        "native_size": native_size,
+        "parameters": params,
         "request_bytes": len(request_body),
         "timings_ms": {
             "encode": round((encoded_at - encode_started) * 1000, 2),

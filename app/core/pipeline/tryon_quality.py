@@ -12,10 +12,18 @@ from app.core.ai_generation.tryon_stylist import (
     _has_floor_length_garment,
     _layer_slot,
     _vision_message_for_image,
+    is_footwear_accessory,
 )
 
 logger = logging.getLogger(__name__)
-_FOOTWEAR = re.compile(r"\b(?:shoes?|feet|boots?|heels?|sandals?|sneakers?|footwear|loafers?|jutti)\b", re.I)
+
+
+@dataclass(frozen=True)
+class FootwearPlan:
+    source: str
+    style: str
+    visibility: str
+    reason: str
 
 
 @dataclass
@@ -29,16 +37,15 @@ class OutfitPlan:
     body_proportions: str
     framing: str
     needs_full_length: bool
+    style: str
+    footwear: FootwearPlan
 
     @property
     def allows_footwear(self) -> bool:
-        return "footwear" in self.preserved_clothing or any(
-            _FOOTWEAR.search(f"{item.get('body_placement', '')} {item.get('accessory_type', '')}")
-            for item in self.accessories
-        )
+        return self.footwear.source != "not_required"
 
 
-def plan_outfit(wardrobe: dict, garments: list[dict], accessories: list[dict]) -> OutfitPlan:
+def plan_outfit(wardrobe: dict, garments: list[dict], accessories: list[dict], occasion: str = "") -> OutfitPlan:
     """Map uploaded references to layers and identify untouched source clothing."""
     slots = {_layer_slot(garment) for garment in garments}
     covered = set(slots)
@@ -59,9 +66,7 @@ def plan_outfit(wardrobe: dict, garments: list[dict], accessories: list[dict]) -
     if top_description:
         source.setdefault("top", top_description.strip()[:180])
     preserved = {slot: description for slot, description in source.items() if slot not in covered}
-    selected_footwear = any(
-        _FOOTWEAR.search(f"{item.get('body_placement', '')} {item.get('accessory_type', '')}") for item in accessories
-    )
+    selected_footwear = next((item for item in accessories if is_footwear_accessory(item)), None)
     if selected_footwear:
         preserved.pop("footwear", None)
     unknown = [slot for slot in ("top", "bottom") if slot not in covered and slot not in preserved]
@@ -74,9 +79,13 @@ def plan_outfit(wardrobe: dict, garments: list[dict], accessories: list[dict]) -
     )
     if "bottom" in unknown and not needs_full_body:
         framing += " End the frame below the selected hem and avoid inventing unseen bottoms."
-    if _has_floor_length_garment(garments):
+    floor_length = _has_floor_length_garment(garments)
+    if floor_length:
         framing += " Keep the floor-length hem intact even where it covers footwear."
 
+    style, footwear = _plan_footwear(
+        wardrobe, garments, selected_footwear, preserved, occasion, needs_full_body, floor_length,
+    )
     selected = {item["garment_index"] for item in garments}
     return OutfitPlan(
         items=[{**item, "layer": _layer_slot(item)} for item in garments],
@@ -88,7 +97,50 @@ def plan_outfit(wardrobe: dict, garments: list[dict], accessories: list[dict]) -
         body_proportions=wardrobe.get("body_proportions", ""),
         framing=framing,
         needs_full_length=needs_full_body,
+        style=style,
+        footwear=footwear,
     )
+
+
+def _plan_footwear(wardrobe, garments, selected, preserved, occasion, full_body, floor_length):
+    description = " ".join(
+        f"{item['title']} {item.get('_style_context', '')}" for item in garments
+    ).lower()
+    palette = " ".join(f"{item['title']} {item.get('colors', '')}" for item in garments).lower()
+    neutral = "dark brown" if re.search(r"\b(?:beige|tan|camel|brown|khaki)\b", palette) and "black" not in palette else "black"
+    if re.search(r"\b(?:swimwear|swimsuit|bikini|beachwear)\b", description):
+        style, shoes = "beachwear", ""
+    elif re.search(r"\b(?:saree|sari|lehenga|kurta|kurti|sherwani|traditional|salwar|choli|dhoti|mojari)\b", description) or (
+        "tunic" in description and re.search(r"\b(?:mandarin|band collar)\b", description)
+    ):
+        shade = "tonal beige-to-brown" if neutral == "dark brown" else neutral
+        style, shoes = "traditional", f"understated {shade} jutti, simple dress sandals or traditional slip-ons"
+    elif re.search(r"\b(?:sportswear|athletic|track pants|running|training)\b", description):
+        style, shoes = "sportswear", "neutral low-profile athletic sneakers"
+    elif occasion == "formal" or re.search(r"\b(?:blazer|suit|tuxedo|formal)\b", description):
+        style = "formal"
+        shoes = f"{neutral} closed-toe dress flats or low block heels" if wardrobe.get("avatar_gender") == "female" else f"{neutral} leather dress shoes"
+    elif occasion == "party" or re.search(r"\b(?:cocktail|evening|gown|party)\b", description):
+        style, shoes = "occasionwear", f"understated {neutral} dress shoes that complement the silhouette"
+    elif re.search(r"\b(?:dress|skirt)\b", description):
+        style, shoes = "western", "neutral, low-profile flats or dress sandals"
+    else:
+        style, shoes = "casual", "clean low-profile sneakers in a neutral color"
+
+    source_shoes = preserved.pop("footwear", "")
+    if re.search(r"\b(?:barefoot|bare feet|not visible|no (?:shoes|footwear))\b", source_shoes, re.I):
+        source_shoes = ""
+    visibility = "hidden" if floor_length else "full" if full_body else "not_applicable"
+    if full_body and not floor_length and re.search(r"\b(?:saree|sari|lehenga)\b", description):
+        visibility = "partial"
+    if selected:
+        return style, FootwearPlan("user_provided", selected["title"], visibility, "Uploaded footwear takes priority.")
+    if source_shoes and (not full_body or style != "formal" or re.search(r"leather|dress|oxford|loafer|heel|flat", source_shoes, re.I)):
+        preserved["footwear"] = source_shoes
+        return style, FootwearPlan("original_preserved", source_shoes, visibility, "Preserve compatible shoes visible in the source.")
+    if visibility in {"full", "partial"} and shoes:
+        return style, FootwearPlan("ai_selected", shoes, visibility, f"Completes the {style} outfit within the selected framing.")
+    return style, FootwearPlan("not_required", "", visibility, "The framing, hem or occasion does not call for visible shoes.")
 
 
 def pose_brief(outfit: OutfitPlan, occasion: str, pose_preference: str, variant: int) -> tuple[str, str]:
@@ -96,7 +148,7 @@ def pose_brief(outfit: OutfitPlan, occasion: str, pose_preference: str, variant:
     preference = (pose_preference or "auto").lower()
     restricted_mobility = _has_floor_length_garment(outfit.items) or re.search(r"saree|\bsari\b|lehenga|narrow skirt", text)
     if restricted_mobility or preference in {"traditional_graceful", "traditional", "festive"} or (
-        preference == "auto" and re.search(r"kurta|kurti|palazzo|traditional", text)
+        preference == "auto" and outfit.style == "traditional"
     ):
         poses = (
             "Graceful three-quarter stationary stance, keeping the drape open and hands clear of the borders.",
@@ -108,7 +160,7 @@ def pose_brief(outfit: OutfitPlan, occasion: str, pose_preference: str, variant:
         preference == "auto" and (occasion == "formal" or re.search(r"blazer|waistcoat|tuxedo|\bformal\b", text))
     ):
         poses = (
-            "Professional three-quarter stance with relaxed shoulders and hands clear of lapels and buttons.",
+            "Professional three-quarter stance with a gentle torso turn, relaxed shoulders, weight on the rear leg and one foot slightly forward. Keep lapels and buttons visible.",
             "Balanced front-facing formal stance with one foot subtly forward and hands low beside the hips.",
             "Poised editorial stance with an asymmetric elbow bend clear of the closure and trouser line.",
         )
@@ -138,7 +190,7 @@ def build_tryon_prompt(outfit: OutfitPlan, wardrobe: dict, pose: str, occasion: 
         "Remove the original clothing wherever it covers or conflicts with a selected item. "
         "Transfer each specified product exactly from its numbered garment photo. "
         "Keep this exact person, hairline, hairstyle, age, skin tone, asymmetry, "
-        "eyes, nose, lips, jaw, expression, and visible natural build. Keep the face sharp and near frontal. "
+        "eyes, nose, lips, jaw, expression, and visible natural build. Keep the face sharp and fully readable from the source angle. "
         "Keep skin texture, facial hair and distinguishing features. No face replacement, reshaping, makeup, or retouching. "
         "Leave decorative avatar-card halos, doodles, and borders out of the new photo.",
     ]
@@ -181,15 +233,27 @@ def build_tryon_prompt(outfit: OutfitPlan, wardrobe: dict, pose: str, occasion: 
             "When that slot is outside the source frame, frame it out where possible. If essential for modest "
             "coverage, use the least visible plain neutral coverage and do not style it as another product."
         )
-    lines.append("No unrelated layers, clothing substitutions, props, jewelry, footwear or accessories.")
-    if not outfit.allows_footwear:
-        lines.append("No footwear was observed or selected. Show the complete hems, with bare feet if they are visible.")
+    lines.append("No unrelated layers, clothing substitutions, props, jewelry or accessories. Follow only the footwear plan below.")
+    footwear = outfit.footwear
+    if footwear.source == "not_required":
+        lines.append("Do not add footwear. Preserve the original hem and the planned framing.")
+    else:
+        action = {"user_provided": "Use exactly the supplied shoe reference", "original_preserved": "Keep the original footwear",
+                  "ai_selected": "Add one understated matching pair of shoes as styling"}[footwear.source]
+        lines.append(f"Footwear: {action} ({footwear.style}). Expected visibility: {footwear.visibility.replace('_', ' ')}. "
+                     "Keep the trouser break, original hem and natural foot position. For full visibility leave floor space below both shoes. "
+                     "Let long fabric cover shoes naturally without lifting or shortening it.")
     if outfit.body_proportions:
         lines.append("Observed proportions: " + outfit.body_proportions[:140])
+    if wardrobe.get("source_framing") == "face_only":
+        lines.append("Only the face is observed. Extend the body with visually plausible proportions and natural neck and shoulder continuity.")
+    if wardrobe.get("head_orientation"):
+        lines.append("Keep the source head orientation and expression: " + wardrobe["head_orientation"][:120])
     lines.append(f"Restage the body in this pose: {pose[:440]} Keep hands and hair away from key outfit details. "
                  "Use natural joints, hands, shoulders and fabric tension. Keep the original face while changing the stance.")
     _, light = _determine_photography_style(photography, occasion)
-    lines.append("Render a photoreal fashion photograph with neutral light on face and textiles. " + light[:170])
+    lines.append("Photograph the " + outfit.style + " look with an eye-level portrait-lens perspective, soft directional key light, "
+                 "true fabric colors, natural contact shadows and an uncluttered backdrop. " + light[:150])
     if custom_prompt:
         lines.append("Optional creative direction, subject to all identity, wardrobe and anatomy constraints: " + custom_prompt[:180])
     return "\n".join(lines)
@@ -220,8 +284,14 @@ def review_tryon_outfit(
     inventory = [item["title"][:90] for item in outfit.items + outfit.accessories]
     images = _vision_message_for_image(
         "FIRST PHOTO: generated candidate to score. Required framing: " + outfit.framing
-        + " Intended pose: " + pose[:350], output, 1200,
+        + " Intended pose: " + pose[:350] + f" Footwear plan: {outfit.footwear}.", output, 1200,
     )
+    if outfit.footwear.visibility in {"full", "partial"}:
+        lower_frame = output.crop((0, round(output.height * 0.72), output.width, output.height))
+        images += _vision_message_for_image(
+            "DETAIL OF FIRST PHOTO ONLY: use this lower-frame crop to inspect both cuffs, feet and shoes. "
+            "This is the same candidate and is not a product reference.", lower_frame, 800,
+        )
     for number, (title, image) in enumerate(zip(inventory, references), 1):
         images += _vision_message_for_image(f"PRODUCT PHOTO {number}: {title}. Look for this product in the first photo.", image, 768)
     images += _vision_message_for_image(
@@ -230,7 +300,8 @@ def review_tryon_outfit(
     )
     try:
         result = _call_openai_json(
-            "Score the FIRST image only. Each intermediate image shows one required product or outfit set. "
+            "Score the FIRST image only. If a lower-frame detail is labeled, use it only to inspect the same "
+            "candidate and judge overall framing from the full image. Other intermediate images show required products. "
             "The LAST image shows the original user before the edit and will usually have different clothing. "
             "Look at what is actually worn in the first image, independent of the old clothes in the last photo. "
             "Check every product is visible in its correct category and position, with its original colors, "
@@ -248,15 +319,20 @@ def review_tryon_outfit(
             'Also return "garment_coverage" and "source_continuity" using the same states. Garment coverage fails '
             'if any required hem or cuff is cut by the frame, even if the item is recognizable. Source continuity fails '
             'if a compatible listed source garment disappears, is replaced or exposes formerly covered skin. It passes '
-            'if no compatible source garment is specified. Treat newly added footwear as unexpected unless it is '
-            'explicitly supplied or already worn in the last photo. Report "footwear_visible" as true or false '
+            'if no compatible source garment is specified. An explicitly planned automatic shoe is the only added styling exception. '
+            'Return "layering" and "professional_pose" as "pass", "fail", or "uncertain". '
+            'Return "footwear_accuracy" with the same states, or "not_applicable" when footwear should be outside '
+            'the frame or naturally hidden. Compare supplied shoes to their reference and automatic shoes to the plan. '
+            'Use footwear accuracy to report wrong visible shoes. Visible shoes are never missing just because they differ '
+            'from the plan. Report cuffs as cropped only when the first image border actually cuts off a required cuff. '
+            'Report "footwear_visible" as true or false '
             'according to whether the person in the first photo is visibly wearing any shoes, boots or sandals. '
             'Return "pose" as "suitable", "variation", or "obstructed". Always use "variation" for a natural pose '
             'that differs from the requested stance and keeps the essential outfit features visible. '
             'Return "issues" as an array describing only visual evidence for failed or uncertain checks. '
             'Leave "issues" empty for passed checks or harmless pose differences.',
             images, api_key, os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini"),
-            os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/"), max_tokens=420,
+            os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/"), max_tokens=550,
         )
         fields = ("missing", "unexpected", "issues")
         checks = ("garment_fidelity", "garment_coverage", "source_continuity", "anatomy", "photographic_quality")
@@ -272,7 +348,15 @@ def review_tryon_outfit(
         findings = {key: [item.strip()[:140] for item in result[key][:8] if item.strip()] for key in fields}
         if result["footwear_visible"] and not outfit.allows_footwear:
             findings["unexpected"].append("Unselected footwear")
+        if (not result["footwear_visible"] and outfit.allows_footwear and outfit.footwear.visibility == "full"
+                and not any(re.search(r"\b(?:shoes?|boots?|heels?|sandals?|sneakers?|footwear|loafers?|jutti)\b", item, re.I)
+                            for item in findings["missing"])):
+            findings["missing"].append("Planned footwear")
         failed_checks = [check for check in checks if result[check] == "fail"]
+        extra_checks = {key: result.get(key, "uncertain") for key in ("layering", "professional_pose", "footwear_accuracy")}
+        for check in extra_checks:
+            if extra_checks[check] == "fail":
+                failed_checks.append(check)
         if result["pose"] == "obstructed":
             failed_checks.append("pose")
         mismatch = bool(findings["missing"] or findings["unexpected"] or failed_checks)
@@ -285,7 +369,8 @@ def review_tryon_outfit(
             status = "review_unavailable"
         else:
             findings["issues"] = []
-        return {"status": status, **findings, "pose": result["pose"], "checks": {key: result[key] for key in checks}}
+        return {"status": status, **findings, "pose": result["pose"],
+                "checks": {**{key: result[key] for key in checks}, **extra_checks}}
     except Exception as exc:
         logger.warning("Try-on outfit review unavailable (%s).", type(exc).__name__)
         return {"status": "review_unavailable"}

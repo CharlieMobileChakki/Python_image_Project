@@ -25,7 +25,13 @@
     .portrait { background:#ede7dc; border-radius:6px; aspect-ratio:3/4; display:grid; place-items:center; overflow:hidden; color:var(--muted); text-align:center }
     .portrait img { width:100%; height:100%; max-height:600px; object-fit:contain }
     .form-row { display:block; margin:0 0 15px; font-weight:600 }
-    input { display:block; margin:5px 0; width:100%; font:inherit }
+    input,select { display:block; margin:5px 0; width:100%; font:inherit }
+    .choice { display:flex; align-items:center; gap:8px; margin:10px 0 }
+    .choice input { width:auto; margin:0 }
+    .model-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:14px; margin-top:16px }
+    .model-result { padding:12px; border:1px solid var(--border); border-radius:8px; min-width:0 }
+    .model-result h3 { margin:0 0 8px; font-size:1rem }
+    .model-result .download { display:inline-block; margin:8px 0 }
     button,.download { font:inherit; font-weight:650; padding:7px 12px; border:1px solid var(--border); border-radius:6px; color:var(--ink); background:white; cursor:pointer }
     .primary { background:var(--accent); color:white; border-color:var(--accent) }
     button:disabled { opacity:.5; cursor:default }
@@ -55,6 +61,12 @@
       <label class="form-row">Add garment images <input id="upload" type="file" accept="image/*" multiple></label>
       <p id="count" class="muted">0 garments uploaded</p>
       <div id="previews" class="previews"></div>
+      <label class="form-row">Footwear reference (optional) <input id="footwear" type="file" accept="image/*"></label>
+      <div id="shoe-preview" class="portrait" hidden></div>
+      <label class="form-row">Expected result (optional) <input id="expected" type="file" accept="image/*"></label>
+      <label class="form-row">Flux1 model <select id="model"></select></label>
+      <label class="choice"><input id="compare" type="checkbox"> Compare models</label>
+      <fieldset id="model-options" hidden><legend>One generation per selected model</legend></fieldset>
       <div class="actions">
         <button id="generate" class="primary" disabled>Generate try-on</button>
         <button id="regenerate" disabled>Try another pose</button>
@@ -66,8 +78,10 @@
         <p id="status" class="status" role="status">Ready for uploads</p>
         <div class="comparison">
           <figure><figcaption>Original photo</figcaption><div id="source" class="portrait">Upload a photo</div></figure>
-          <figure><figcaption>Generated look</figcaption><div id="result" class="portrait">Waiting for a run</div></figure>
+          <figure id="expected-figure" hidden><figcaption>Expected reference</figcaption><div id="expected-preview" class="portrait"></div></figure>
+          <figure id="legacy-result" hidden><figcaption>Generated look</figcaption><div id="result" class="portrait"></div></figure>
         </div>
+        <div id="model-results" class="model-grid"></div>
       </section>
       <section>
         <h2>Analysis and review</h2>
@@ -76,6 +90,7 @@
         <p id="errors" class="error" role="alert"></p>
         <details open><summary>Detected garments and outfit plan</summary><pre id="plan"></pre></details>
         <details open><summary>Selected pose and reason</summary><pre id="pose"></pre></details>
+        <details open><summary>Footwear plan</summary><pre id="footwear-plan"></pre></details>
         <details><summary>Generated prompt</summary><pre id="prompt"></pre></details>
         <details><summary>Processing log</summary><pre id="events"></pre></details>
       </section>
@@ -104,10 +119,11 @@
     return url
   }
   function refreshButtons() {
-    element('generate').disabled = !token || busy || !avatar || !files.length
+    element('generate').disabled = !token || busy || !avatar || !files.length || !selectedModels().length
     element('regenerate').disabled = element('generate').disabled || !generated
     element('avatar').disabled = busy
     element('upload').disabled = busy
+    for (const id of ['footwear', 'expected', 'model', 'compare', 'model-options']) element(id).disabled = busy
     element('previews').querySelectorAll('button').forEach(button => button.disabled = busy)
   }
   function renderFiles() {
@@ -157,6 +173,25 @@
     event.target.value = ''
     renderFiles()
   }
+  for (const [input, preview] of [['footwear', 'shoe-preview'], ['expected', 'expected-preview']]) {
+    element(input).onchange = event => {
+      const file = event.target.files[0]
+      const panel = input === 'expected' ? element('expected-figure') : element(preview)
+      panel.hidden = !file
+      if (file) showImage(element(preview), file, input === 'expected' ? 'Expected reference result' : 'Supplied shoes')
+      if (input === 'footwear') generated = false
+      refreshButtons()
+    }
+  }
+  function selectedModels() {
+    if (!element('compare').checked) return element('model').value ? [element('model').value] : []
+    return [...element('model-options').querySelectorAll('input:checked')].map(input => input.value)
+  }
+  element('compare').onchange = () => {
+    element('model-options').hidden = !element('compare').checked
+    refreshButtons()
+  }
+  element('model-options').onchange = refreshButtons
   async function fetchJson(url, options = {}) {
     const response = await fetch(url, {...options, headers})
     if (!response.ok) {
@@ -165,24 +200,90 @@
     }
     return response.json()
   }
+  async function loadModels() {
+    const {models, default: defaultModel} = await fetchJson('/local/models')
+    for (const model of models) {
+      element('model').add(new Option(model.label, model.id, false, model.id === defaultModel))
+      const label = document.createElement('label')
+      label.className = 'choice'
+      const check = document.createElement('input')
+      check.type = 'checkbox'
+      check.value = model.id
+      check.checked = model.id === defaultModel || model.id === 'gpt-image-2-5'
+      label.append(check, document.createTextNode(model.label + (model.https_only ? ' (HTTPS references)' : '')))
+      element('model-options').append(label)
+    }
+    refreshButtons()
+  }
+  const cards = new Map()
+  async function showModels(job, url) {
+    for (const model of job.models) {
+      let card = cards.get(model.model_id)
+      if (!card) {
+        const root = document.createElement('article')
+        root.className = 'model-result'
+        const title = document.createElement('h3')
+        title.textContent = model.label
+        const preview = document.createElement('div')
+        preview.className = 'portrait'
+        preview.hidden = true
+        const download = document.createElement('a')
+        download.className = 'download'
+        download.download = model.model_id + '.png'
+        download.textContent = 'Download PNG'
+        download.hidden = true
+        const details = document.createElement('pre')
+        root.append(title, preview, download, details)
+        element('model-results').append(root)
+        card = {preview, download, details}
+        cards.set(model.model_id, card)
+      }
+      if (card.preview.hidden && job.available_images.includes(model.model_id)) {
+        const response = await fetch(url + '/image/' + encodeURIComponent(model.model_id), {headers})
+        if (response.ok) {
+          card.download.href = showImage(card.preview, await response.blob(), model.label + ' result')
+          card.preview.hidden = card.download.hidden = false
+        }
+      }
+      const totals = job.history[model.model_id]
+      const credits = model.credits == null ? 'Unknown' :
+        model.credits_refunded ? '0 net (' + model.credits + ' refunded)' : model.credits
+      card.details.textContent = [
+        model.error || (model.accepted ? 'Passed validation' : 'Review did not pass'),
+        model.native_size ? 'Native output ' + model.native_size.join(' × ') : '',
+        'Time ' + model.elapsed_seconds + ' s' +
+          (model.generation_seconds == null ? '' : ' · generation ' + model.generation_seconds + ' s'),
+        'Actual credits ' + credits + ' · listed estimate ' + model.estimated_credits,
+        totals ? 'Session render rate ' + totals.generated + '/' + totals.attempts +
+          ' · passed review ' + totals.accepted + '/' + totals.attempts : '',
+        totals?.accepted && totals.known_costs === totals.attempts ?
+          'Credits per passed review ' + (totals.credits / totals.accepted).toFixed(1) : '',
+        model.face ? 'Face identity ' + model.face.replaceAll('_', ' ') : '',
+        model.outfit_review ? JSON.stringify(model.outfit_review, null, 2) : '',
+      ].filter(Boolean).join('\n')
+    }
+  }
   function showProgress(job) {
     element('status').textContent = job.stage + ' · ' + job.elapsed + ' s'
     const m = job.metrics
     const generations = m.generation_jobs || 0
-    const cost = generations === 0 ? '0' : m.jobs_with_credit_data === generations ? m.provider_credits : 'about ' + (generations * 3)
-    element('metrics').textContent = 'Model calls ' + ((m.vision_calls || 0) + generations) +
-      ' · Vision ' + (m.vision_calls || 0) + ' · Generation ' + generations +
+    const cost = generations === 0 ? '0' : m.jobs_with_credit_data === generations ? m.provider_credits :
+      (m.provider_credits || 0) + ' confirmed, some unknown'
+    element('metrics').textContent = 'Pipeline model calls ' + ((m.vision_calls || 0) + generations) +
+      ' · Vision ' + (m.vision_calls || 0) + ' · Portrait checks ' + (m.recognition_checks || 0) + ' · Generation ' + generations +
       ' · Retries ' + (m.retries || 0) + ' · Cache hits ' + (m.garment_cache_hits || 0) + ' · Flux1 credits ' + cost
     element('events').textContent = job.events.map(event => event.stage).join('\n') + (job.error ? '\n' + job.error : '')
     for (const {stage, details} of job.events) {
       if (stage === 'Wardrobe analyzed') {
         element('plan').textContent = details.detected_piece_count + ' detected garments across ' +
           details.garments.length + ' references\n' +
-          details.garments.map(item => item.role + ' · ' + item.title).join('\n')
+          details.garments.map(item => item.role + ' · ' + item.title).join('\n') +
+          '\nSource framing ' + details.source_framing + '\nHead orientation ' + details.head_orientation
       } else if (stage === 'Outfit and pose planned') {
         const {outfit} = details
         element('plan').textContent += '\n\n' + JSON.stringify(outfit, null, 2)
         element('pose').textContent = details.pose.direction + '\n\n' + details.pose_reason
+        element('footwear-plan').textContent = JSON.stringify(outfit.footwear, null, 2)
       } else if (stage === 'Generating image') {
         element('prompt').textContent = details.prompt
       } else if (stage === 'Image reviewed') {
@@ -205,11 +306,20 @@
     refreshButtons()
     element('status').textContent = 'Uploading references'
     element('download').hidden = true
-    for (const id of ['plan', 'pose', 'prompt', 'events', 'errors', 'findings', 'metrics']) element(id).textContent = ''
+    for (const id of ['plan', 'pose', 'prompt', 'events', 'errors', 'findings', 'metrics', 'footwear-plan']) element(id).textContent = ''
+    for (const card of cards.values()) {
+      if (urls.has(card.preview)) URL.revokeObjectURL(urls.get(card.preview))
+      urls.delete(card.preview)
+    }
+    cards.clear()
+    element('model-results').replaceChildren()
+    element('legacy-result').hidden = true
     element('result').textContent = 'Waiting for a result'
     const form = new FormData()
     form.append('avatar', avatar)
     files.forEach(file => form.append('garments', file))
+    if (element('footwear').files[0]) form.append('footwear', element('footwear').files[0])
+    selectedModels().forEach(model => form.append('models', model))
     form.append('variant', variant)
     try {
       const {job_id} = await fetchJson('/local/run', {method:'POST', body:form})
@@ -218,10 +328,12 @@
       do {
         job = await fetchJson(url)
         showProgress(job)
+        await showModels(job, url)
         if (!job.done) await new Promise(resolve => setTimeout(resolve, 800))
       } while (!job.done)
       generated = true
       if (job.has_image) {
+        element('legacy-result').hidden = false
         const response = await fetch(url + '/image', {headers})
         if (!response.ok) throw new Error('The generated image could not be loaded.')
         element('download').href = showImage(element('result'), await response.blob(),
@@ -240,6 +352,7 @@
   element('generate').onclick = () => generate(false)
   element('regenerate').onclick = () => generate(true)
   if (!token) element('errors').textContent = 'Open the access URL printed by the Flask dashboard.'
+  else loadModels().catch(error => { element('errors').textContent = error.message })
 </script>
 </body>
 </html>

@@ -14,7 +14,9 @@ if __name__ == "__main__":
     load_dotenv()
 
 from app.core.ai_generation.tryon_metrics import TryOnMetrics, tryon_metrics
+from app.core.ai_generation.flux1_models import DEFAULT_TRYON_MODEL, FLUX_IMAGE_MODELS
 from app.api.studio_routes import MAX_UPLOAD_BYTES
+from app.core.image_processing.content_validation import validate_image_subject
 from app.core.pipeline.virtual_tryon import process_virtual_tryon_pipeline
 
 
@@ -23,11 +25,12 @@ def create_app() -> Flask:
     app.config.update(
         SECRET_KEY=secrets.token_bytes(32),
         TRUSTED_HOSTS=["127.0.0.1", "localhost"],
-        MAX_CONTENT_LENGTH=13 * MAX_UPLOAD_BYTES,
+        MAX_CONTENT_LENGTH=14 * MAX_UPLOAD_BYTES + 65536,
         SESSION_COOKIE_SAMESITE="Strict",
         DEBUG=False,
     )
     jobs = {}
+    comparison_history = {}
     lock = Lock()
     access_token = secrets.token_urlsafe(32)
     app.config["DASHBOARD_ACCESS_TOKEN"] = access_token
@@ -53,6 +56,13 @@ def create_app() -> Flask:
     def index():
         return send_file(Path(__file__).with_name("tryon_dashboard.html"))
 
+    @app.get("/local/models")
+    def list_models():
+        return jsonify(default=DEFAULT_TRYON_MODEL, models=[
+            {"id": model_id, "label": model.label, "https_only": model.https_only}
+            for model_id, model in FLUX_IMAGE_MODELS.items()
+        ])
+
     def read_photo(upload):
         raw = upload.read(MAX_UPLOAD_BYTES + 1)
         if not raw or len(raw) > MAX_UPLOAD_BYTES:
@@ -63,7 +73,7 @@ def create_app() -> Flask:
             photo.verify()
         return raw
 
-    def run_job(job, portrait, garments, variant):
+    def run_job(job, portrait, garments, accessories, variant, models):
         metrics = TryOnMetrics()
         token = tryon_metrics.set(metrics)
 
@@ -79,23 +89,51 @@ def create_app() -> Flask:
                 job["events"].append({"stage": stage, "details": details})
                 job["metrics"] = metrics.snapshot()
                 if preview is not None:
-                    job["image"] = preview
+                    if details.get("model_id"):
+                        job["images"][details["model_id"]] = preview
+                    else:
+                        job["image"] = preview
+                if stage == "Model complete":
+                    job["models"].append(details)
 
         try:
-            with TemporaryDirectory(prefix="local-tryon-") as directory:
-                result = process_virtual_tryon_pipeline(
-                    portrait, garments, max_combinations=1, pose_variant=variant,
-                    progress=progress, output_dir=Path(directory),
+            if models:
+                progress("Checking portrait recognition", {})
+                metrics.increment("recognition_checks")
+                validate_image_subject(portrait, "portrait")
+                process_virtual_tryon_pipeline(
+                    portrait, garments, accessories, max_combinations=1, pose_variant=variant,
+                    progress=progress, benchmark_models=models,
                 )
-                filename = result["combinations"][0]["url"].rsplit("/", 1)[-1]
-                image = (Path(directory) / filename).read_bytes()
-            with lock:
-                job["image"] = image
-                job["stage"] = "Complete"
+                with lock:
+                    history = comparison_history.setdefault(job["owner"], {})
+                    for result in job["models"]:
+                        if not result["attempted"]:
+                            continue
+                        totals = history.setdefault(result["model_id"], dict(attempts=0, generated=0, accepted=0,
+                                                                             credits=0, known_costs=0))
+                        totals["attempts"] += 1
+                        totals["generated"] += result["generated"]
+                        totals["accepted"] += result["accepted"]
+                        if type(result.get("credits")) is int:
+                            totals["known_costs"] += 1
+                            totals["credits"] += 0 if result.get("credits_refunded") is True else result["credits"]
+                    job["stage"] = "Complete"
+            else:
+                with TemporaryDirectory(prefix="local-tryon-") as directory:
+                    result = process_virtual_tryon_pipeline(
+                        portrait, garments, accessories, max_combinations=1, pose_variant=variant,
+                        progress=progress, output_dir=Path(directory),
+                    )
+                    filename = result["combinations"][0]["url"].rsplit("/", 1)[-1]
+                    image = (Path(directory) / filename).read_bytes()
+                with lock:
+                    job["image"] = image
+                    job["stage"] = "Complete"
         except Exception as exc:
             app.logger.exception("Local try-on job failed")
             with lock:
-                job["error"] = str(exc)[:700] or type(exc).__name__
+                job["error"] = str(getattr(exc, "detail", None) or exc)[:700] or type(exc).__name__
                 job["stage"] = "Failed"
         finally:
             with lock:
@@ -110,8 +148,13 @@ def create_app() -> Flask:
             return jsonify(error="Upload one original portrait and one to twelve garment images."), 400
         try:
             variant = int(request.form.get("variant", "0"))
+            models = tuple(dict.fromkeys(request.form.getlist("models")))
+            if any(model not in FLUX_IMAGE_MODELS for model in models):
+                raise ValueError("Choose supported Flux1 models.")
             portrait = read_photo(request.files["avatar"])
             garments = [{"bytes": read_photo(file), "filename": file.filename, "role_hint": "auto"} for file in uploads]
+            shoe = request.files.get("footwear")
+            accessories = [{"bytes": read_photo(shoe), "filename": shoe.filename, "role_hint": "footwear"}] if shoe else []
         except (ValueError, OSError, Image.DecompressionBombError) as exc:
             return jsonify(error=f"Invalid image or pose variation. {exc}"), 400
 
@@ -123,9 +166,9 @@ def create_app() -> Flask:
             # Only the latest run is needed by the dashboard.
             jobs.clear()
             job = {"owner": owner, "stage": "Queued", "events": [], "metrics": {},
-                   "started": monotonic(), "finished": None, "error": None, "image": None}
+                   "started": monotonic(), "finished": None, "error": None, "image": None, "models": [], "images": {}}
             jobs[job_id] = job
-        Thread(target=run_job, args=(job, portrait, garments, variant), daemon=True).start()
+        Thread(target=run_job, args=(job, portrait, garments, accessories, variant, models), daemon=True).start()
         return jsonify(job_id=job_id), 202
 
     @app.get("/local/jobs/<job_id>")
@@ -137,7 +180,9 @@ def create_app() -> Flask:
             elapsed = (job["finished"] or monotonic()) - job["started"]
             return jsonify(stage=job["stage"], events=job["events"], metrics=job["metrics"], error=job["error"],
                            done=job["finished"] is not None, has_image=job["image"] is not None,
-                           accepted=job["stage"] == "Complete", elapsed=round(elapsed, 1))
+                           accepted=job["stage"] == "Complete", elapsed=round(elapsed, 1),
+                           models=job["models"], available_images=list(job["images"]),
+                           history=comparison_history.get(job["owner"], {}))
 
     @app.get("/local/jobs/<job_id>/image")
     def output(job_id):
@@ -147,6 +192,15 @@ def create_app() -> Flask:
                 abort(404)
             image = job["image"]
         return send_file(BytesIO(image), mimetype="image/png", download_name="try-on.png")
+
+    @app.get("/local/jobs/<job_id>/image/<model_id>")
+    def model_output(job_id, model_id):
+        with lock:
+            job = jobs.get(job_id)
+            if job is None or job["owner"] != session.get("owner") or model_id not in job["images"]:
+                abort(404)
+            image = job["images"][model_id]
+        return send_file(BytesIO(image), mimetype="image/png", download_name=f"{model_id}.png")
 
     return app
 

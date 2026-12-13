@@ -70,4 +70,6 @@ python -m scripts.tryon_dashboard
 
 Open the access URL printed in the terminal. Flask listens on loopback port 5051 and uses the production Try-On pipeline. The dashboard shows the outfit plan, pose, prompt, image reviews, elapsed time, AI calls, and provider credits. It retains the latest candidate in memory, including rejected candidates for visual debugging, and keeps dashboard renders out of the production output directory.
 
+Use **Compare models** to render a shared outfit plan with several Flux1 models. [Model contracts, setup and live benchmark results](docs/tryon_model_testing.md)
+
 See [docs/nodejs_integration.md](docs/nodejs_integration.md) for the Jewelry Studio API contract and a Node.js integration example.

@@ -103,6 +103,46 @@ def test_old_portrait_analysis_still_preserves_a_visible_shirt_under_outerwear()
     assert "Never crop trousers" in outfit.framing
 
 
+@pytest.mark.parametrize(("titles", "accessories", "source", "visibility"), [
+    (["Navy blazer", "Black trousers"], [], "ai_selected", "full"),
+    (["White polo"], [], "not_required", "not_applicable"),
+    (["Floor-length gown"], [], "not_required", "hidden"),
+    (["Black trousers"], [{"title": "Brown boots", "accessory_type": "leather_boots"}], "user_provided", "full"),
+])
+def test_footwear_respects_garment_framing_and_selected_shoes(titles, accessories, source, visibility):
+    items = [{"garment_index": index, "role": role, "title": title} for index, (role, title) in enumerate(zip(
+        {"Navy blazer": ["outerwear", "bottom"], "White polo": ["top"], "Floor-length gown": ["full_outfit"],
+         "Black trousers": ["bottom"]}[titles[0]], titles,
+    ))]
+    outcome = tryon_quality.plan_outfit({"garments": items}, items, accessories)
+    assert outcome.footwear.source == source
+    assert outcome.footwear.visibility == visibility
+    if source == "user_provided":
+        assert outcome.footwear.style == "Brown boots"
+
+
+def test_comparison_shares_plan_and_prompt_and_keeps_rejected_renders(tmp_path, engine, monkeypatch):
+    analyze = Mock(wraps=pipeline.analyze_wardrobe_and_plan_tryon)
+    monkeypatch.setattr(pipeline, "analyze_wardrobe_and_plan_tryon", analyze)
+    pipeline.review_tryon_face.side_effect = ["face_changed", "accepted"]
+    events = []
+    result = pipeline.process_virtual_tryon_pipeline(
+        photo((120, 80, 50)), [garment("Blue blazer"), garment("Black trousers", 1)],
+        output_dir=tmp_path, benchmark_models=("gpt-image-2-6", "seedream-5-0-flash"),
+        progress=lambda stage, info: events.append((stage, info)),
+    )
+    assert analyze.call_count == 1
+    assert engine.call_count == 2
+    first, second = [call.kwargs for call in engine.call_args_list]
+    assert first["prompt"] == second["prompt"]
+    assert first["reference_image"] is second["reference_image"]
+    assert first["model_id"] != second["model_id"]
+    assert len([event for event in events if event[0] == "Candidate rendered"]) == 2
+    assert [model["accepted"] for model in result["models"]] == [False, True]
+    assert pipeline.review_tryon_outfit.call_count == 2
+    assert not list(tmp_path.glob("*.png"))
+
+
 def test_targeted_correction_and_reject_unverified_face(engine, monkeypatch, tmp_path):
     monkeypatch.setenv("TRYON_QUALITY_RETRIES", "1")
     pipeline.review_tryon_outfit.side_effect = [

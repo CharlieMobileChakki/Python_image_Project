@@ -58,6 +58,8 @@ Return STRICTLY valid JSON:
   "original_worn_clothes": "...",
   "visible_clothing": {"top": "", "bottom": "", "outerwear": "", "underlayer": "", "drape": "", "neckwear": "", "footwear": ""},
   "body_proportions": "describe only visible build and framing, never infer height or concealed anatomy",
+  "source_framing": "face_only | upper_body | full_body",
+  "head_orientation": "observed yaw direction, tilt and expression; use unknown when unclear",
   "avatar_background_elements": "...",
   "eyewear_on_face": false,
   "avatar_face_box_2d": [60, 260, 480, 740]
@@ -439,14 +441,14 @@ def _build_deterministic_combinations(
 ) -> list[dict[str, Any]]:
     raw_combos = _generate_diverse_garment_pairs(eligible_garments, max_combinations)
     garment_by_idx = {g["garment_index"]: g for g in eligible_garments}
-    all_acc_indices = [a["accessory_index"] for a in eligible_accessories][: max(0, MAX_TRYON_CONDITION_IMAGES - 1)]
+    accessory_by_idx = {a["accessory_index"]: a for a in eligible_accessories}
     combinations: list[dict[str, Any]] = []
     for c_idx, g_indices in enumerate(raw_combos):
         g_sorted = sorted(g_indices, key=lambda idx: (_ROLE_SORT_ORDER.get(garment_by_idx[idx]["role"], 2), idx))
         sel_meta = [garment_by_idx[i] for i in g_sorted]
         titles = [g["title"] for g in sel_meta]
         max_acc = max(0, MAX_TRYON_CONDITION_IMAGES - 1 - len(g_sorted))
-        acc_sel = all_acc_indices[:max_acc]
+        acc_sel = _fit_accessories(list(accessory_by_idx), accessory_by_idx, max_acc)
         acc_note = f" + {len(acc_sel)} matching accessory/ies" if acc_sel else ""
         combinations.append({
             "title": " + ".join(titles) or f"Curated Look #{c_idx + 1}",
@@ -639,6 +641,9 @@ def _analyze_avatar_single(
                 and value.strip().lower() not in {"none", "unknown", "not visible", "absent", "n/a"}
             },
             "body_proportions": str(parsed.get("body_proportions") or "").strip()[:250],
+            "source_framing": parsed.get("source_framing") if parsed.get("source_framing") in
+                              ("face_only", "upper_body", "full_body") else "unknown",
+            "head_orientation": str(parsed.get("head_orientation") or "").strip()[:120],
             "avatar_face_box_2d": _validate_face_box_2d(parsed.get("avatar_face_box_2d")),
             "source": f"openai:{model_name}",
         }
@@ -812,6 +817,24 @@ def _analyze_accessory_single(
         return fallback
 
 
+def is_footwear_accessory(item: dict[str, Any]) -> bool:
+    kind = str(item.get("accessory_type") or "").replace("_", " ")
+    if re.search(r"\b(?:anklets?|socks?|stockings?)\b", kind, re.I):
+        return False
+    return bool(
+        re.search(r"\b(?:shoes?|sneakers?|heels?|sandals?|boots?|loafers?|slippers?|footwear|jutti|mojari|flats?)\b", kind, re.I)
+        or item.get("body_placement") in {"feet", "foot"}
+    )
+
+
+def _fit_accessories(indices: list[int], catalog: dict[int, dict], limit: int) -> list[int]:
+    shoes = [idx for idx in indices if is_footwear_accessory(catalog[idx])]
+    if not shoes:
+        return indices[:limit]
+    selected = (shoes[:1] + [idx for idx in indices if idx not in shoes])[:limit]
+    return [idx for idx in indices if idx in selected]
+
+
 def _filter_catalogs_by_gender(
     avatar_gender: str,
     garment_catalog: list[dict[str, Any]],
@@ -821,7 +844,11 @@ def _filter_catalogs_by_gender(
     if avatar_gender not in ("male", "female"):
         return garment_catalog, accessory_catalog, [], []
 
-    compatible_a = [a for a in accessory_catalog if _is_item_gender_compatible(a.get("target_gender", "unisex"), avatar_gender)]
+    compatible_a = [
+        a for a in accessory_catalog
+        if _is_item_gender_compatible(a.get("target_gender", "unisex"), avatar_gender)
+        or is_footwear_accessory(a)
+    ]
     excluded_a = [a for a in accessory_catalog if a not in compatible_a]
     return garment_catalog, compatible_a, [], excluded_a
 
@@ -883,7 +910,7 @@ def _sanitize_combinations(
                     used_slots.add(slot)
 
         max_acc = max(0, MAX_TRYON_CONDITION_IMAGES - 1 - len(g_sel))
-        a_sel = a_sel[:max_acc]
+        a_sel = _fit_accessories(a_sel, acc_by_idx, max_acc)
 
         sig = (tuple(g_sel), tuple(a_sel))
         if sig in seen_sigs:
@@ -1059,6 +1086,8 @@ def analyze_wardrobe_and_plan_tryon(
         "original_worn_clothes": avatar_info.get("original_worn_clothes", ""),
         "visible_clothing": avatar_info.get("visible_clothing", {}),
         "body_proportions": avatar_info.get("body_proportions", ""),
+        "source_framing": avatar_info.get("source_framing", "unknown"),
+        "head_orientation": avatar_info.get("head_orientation", ""),
         "avatar_face_box_2d": avatar_info.get("avatar_face_box_2d"),
         "garments": garment_catalog,
         "accessories": accessory_catalog,
@@ -1096,6 +1125,8 @@ def plan_outfit_pose(
     pose_variant: int = 0,
     motion: str | None = None,
     body_proportions: str = "",
+    head_orientation: str = "",
+    footwear: dict | None = None,
 ) -> dict[str, str]:
     fallback = {
         "direction": motion or _determine_dynamic_pose(avatar_gender, occasion, selected_garments, selected_accessories, pose_preference, pose_variant),
@@ -1111,7 +1142,7 @@ def plan_outfit_pose(
             "Honor explicit pose_preference where physically compatible, and use the supplied motion as the basis of the stance. "
             "Return JSON strings: stance, arms_and_hands, head_and_expression, garment_drape, rationale. "
             "Keep instructions concise and physically compatible. Preserve face anatomy, age and skin tone; "
-            "keep the full face readable with only a small head turn and preserve the source expression. "
+            "keep the head close to the observed source orientation and preserve the source expression. "
             "Keep hands, hair, drapes and accessories clear of the face unless the selected accessory is eyewear. "
             "Preserve hem length, embroidery visibility and every supplied accessory. Floor-length clothing "
             "may cover shoes: never lift or shorten it to display footwear. Only use pockets if documented. "
@@ -1122,7 +1153,8 @@ def plan_outfit_pose(
             "should suggest different compatible poses. Do not change outfit or identity.",
             json.dumps({"garments": selected_garments, "accessories": selected_accessories,
                         "occasion": occasion, "pose_preference": pose_preference,
-                        "variation": pose_variant, "motion": motion, "observed_build": body_proportions}, ensure_ascii=False),
+                        "variation": pose_variant, "motion": motion, "observed_build": body_proportions,
+                        "observed_head_orientation": head_orientation, "footwear": footwear}, ensure_ascii=False),
             api_key,
             os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini"),
             os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/"),
@@ -1135,8 +1167,6 @@ def plan_outfit_pose(
         ):
             raise ValueError("Incomplete pose plan")
         direction = " ".join(result[field].strip() for field in fields[:-1])
-        if motion:
-            direction = f"{motion} {direction}"
         if not _has_bag_reference(selected_accessories) and _BAG_TERMS.search(direction):
             return fallback
         return {
