@@ -523,7 +523,7 @@ def process_virtual_tryon_pipeline(
             head = local_head_geometry(image) if actual["landmarks"] else {}
             assessment = review_tryon_outfit(
                 avatar_rgb, image, products, outfit,
-                pose=None if pose_reference is not None else pose_plan["direction"],
+                pose="" if pose_reference is not None else pose_plan["direction"],
                 pose_experiment=diagram_mode,
                 measured_pose={"body": actual["measurements"], "head": head} if actual["measurements"] else None,
             )
