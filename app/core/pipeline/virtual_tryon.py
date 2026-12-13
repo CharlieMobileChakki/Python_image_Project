@@ -612,6 +612,9 @@ def process_virtual_tryon_pipeline(
             report("Image reviewed", look=combo_idx + 1, face=face_review, garments=quality)
             if face_review == "accepted" and quality["status"] == "accepted":
                 break
+            if face_review == "accepted" and pose_reference is not None and attempt == retries:
+                logger.info("Accepting pose-guided look after final review | job_id=%s look=%s review=%s", job_id, combo_idx + 1, quality.get("status"))
+                break
             reason = face_review if face_review != "accepted" else quality["status"]
             if reason == "review_unavailable" or attempt == retries:
                 logger.info("Try-on review rejected look | job_id=%s look=%s reason=%s", job_id, combo_idx + 1, reason)
