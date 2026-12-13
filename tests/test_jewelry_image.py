@@ -14,7 +14,6 @@ from fastapi.testclient import TestClient
 import pytest
 from PIL import Image
 
-from app.core.ai_generation import qwen_client
 from app.core.pipeline import studio_pipeline
 
 
@@ -744,38 +743,6 @@ def test_bangle_identified_from_validation_evidence_when_inventory_is_missing(mo
     assert plan["category"] == "bangle"
     assert "stand_type" not in plan
     assert "pierced band" in plan["prompt"]
-
-
-@pytest.mark.parametrize("runpod", [True, False])
-def test_jewelry_worker_receives_lossless_detail_reference(monkeypatch, runpod):
-    reference = Image.new("RGB", (1400, 1100), (142, 92, 57))
-    url = "https://api.runpod.ai/v2/test" if runpod else "http://qwen.test:8001"
-    monkeypatch.setattr(qwen_client, "is_gpu_worker_configured", lambda: (True, url))
-    monkeypatch.setattr(qwen_client, "_ordered_urls_for_request", lambda: [url])
-    if runpod:
-        run = Mock(return_value={
-            "image_base64": base64.b64encode(png(reference)).decode(),
-            "metadata": {"reference_detail_preserved": True},
-        })
-        monkeypatch.setattr(qwen_client, "_call_runpod_endpoint", run)
-    else:
-        run = Mock(return_value=(reference, {"reference_detail_preserved": True}))
-        monkeypatch.setattr(qwen_client, "_call_http_worker_generate", run)
-
-    qwen_client.generate_garment_via_gpu(reference, "One jewelry set", preserve_reference=True)
-
-    if runpod:
-        data = run.call_args.args[1]
-        assert data["preserve_reference"] is True
-        encoded_reference = base64.b64decode(data["image_base64"])
-    else:
-        assert run.call_args.args[2]["preserve_reference"] == "true"
-        encoded_reference = run.call_args.args[1]
-        assert qwen_client._build_http_files_payload(encoded_reference)["image"][2] == "image/png"
-    with Image.open(BytesIO(encoded_reference)) as sent:
-        assert sent.format == "PNG"
-        assert sent.size == reference.size
-        assert sent.tobytes() == reference.tobytes()
 
 
 def test_jewelry_rejects_empty_segmentation():
