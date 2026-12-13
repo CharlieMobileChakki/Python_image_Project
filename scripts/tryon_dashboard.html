@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ArangTik Try-On Lab</title>
+  <style>
+    :root { color-scheme: light; --ink:#211d1a; --paper:#f7f4ee; --border:#d9d0c3; --accent:#7b3029; --muted:#625954 }
+    * { box-sizing:border-box }
+    [hidden] { display:none !important }
+    body { margin:0; background:var(--paper); color:var(--ink); font:15px/1.55 system-ui,sans-serif }
+    main { max-width:1320px; margin:auto; padding:clamp(18px,4vw,56px) }
+    header { border-bottom:1px solid var(--border); padding-bottom:22px; margin-bottom:25px }
+    h1,h2 { font-family:Georgia,serif; font-weight:400; line-height:1.12 }
+    h1 { font-size:clamp(40px,6vw,72px); margin:0 0 7px; letter-spacing:-.045em }
+    h2 { font-size:25px; margin:0 0 17px }
+    p { margin:0 0 10px }
+    .muted { color:var(--muted) }
+    .workbench { display:grid; grid-template-columns:minmax(250px,1fr) minmax(0,2.4fr); gap:19px; align-items:start }
+    section { padding:clamp(14px,2vw,24px); border:1px solid var(--border); background:#fffdfa; border-radius:12px; min-width:0 }
+    .right { display:grid; gap:19px; min-width:0 }
+    .comparison,.previews { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
+    figure { margin:0; min-width:0 }
+    figcaption { font-weight:600; margin-bottom:6px }
+    .portrait { background:#ede7dc; border-radius:6px; aspect-ratio:3/4; display:grid; place-items:center; overflow:hidden; color:var(--muted); text-align:center }
+    .portrait img { width:100%; height:100%; max-height:600px; object-fit:contain }
+    .form-row { display:block; margin:0 0 15px; font-weight:600 }
+    input { display:block; margin:5px 0; width:100%; font:inherit }
+    button,.download { font:inherit; font-weight:650; padding:7px 12px; border:1px solid var(--border); border-radius:6px; color:var(--ink); background:white; cursor:pointer }
+    .primary { background:var(--accent); color:white; border-color:var(--accent) }
+    button:disabled { opacity:.5; cursor:default }
+    .actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:17px }
+    .preview { border:1px solid var(--border); padding:6px; border-radius:6px }
+    .preview img { width:100%; aspect-ratio:4/3; object-fit:contain; background:#ede7dc }
+    .preview span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; display:block; font-size:.82rem }
+    .preview button { font-size:.73rem; padding:4px 6px; margin:3px 2px 0 0 }
+    .bar { display:flex; gap:10px; justify-content:space-between; align-items:center; margin-bottom:12px; flex-wrap:wrap }
+    .bar h2 { margin:0 }
+    .download { text-decoration:none }
+    .status { background:#efe9df; padding:7px 12px; border-radius:5px; margin-bottom:12px }
+    .error { color:#9e2518 }
+    details { border-top:1px solid var(--border); padding:8px 0 }
+    summary { cursor:pointer; font-weight:650 }
+    pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:350px; overflow:auto; font:13px/1.5 ui-monospace,monospace }
+    @media(max-width:760px) { .workbench { grid-template-columns:1fr } }
+  </style>
+</head>
+<body>
+<main>
+  <header><h1>ArangTik Try-On Lab</h1><p class="muted">Local development workspace</p></header>
+  <div class="workbench">
+    <section>
+      <h2>Reference images</h2>
+      <label class="form-row">Original user photo <input id="avatar" type="file" accept="image/*"></label>
+      <label class="form-row">Add garment images <input id="upload" type="file" accept="image/*" multiple></label>
+      <p id="count" class="muted">0 garments uploaded</p>
+      <div id="previews" class="previews"></div>
+      <div class="actions">
+        <button id="generate" class="primary" disabled>Generate try-on</button>
+        <button id="regenerate" disabled>Try another pose</button>
+      </div>
+    </section>
+    <div class="right">
+      <section>
+        <div class="bar"><h2>Image comparison</h2><a id="download" class="download" download="try-on.png" hidden>Download PNG</a></div>
+        <p id="status" class="status" role="status">Ready for uploads</p>
+        <div class="comparison">
+          <figure><figcaption>Original photo</figcaption><div id="source" class="portrait">Upload a photo</div></figure>
+          <figure><figcaption>Generated look</figcaption><div id="result" class="portrait">Waiting for a run</div></figure>
+        </div>
+      </section>
+      <section>
+        <h2>Analysis and review</h2>
+        <p id="metrics" class="muted"></p>
+        <p id="findings" role="status"></p>
+        <p id="errors" class="error" role="alert"></p>
+        <details open><summary>Detected garments and outfit plan</summary><pre id="plan"></pre></details>
+        <details open><summary>Selected pose and reason</summary><pre id="pose"></pre></details>
+        <details><summary>Generated prompt</summary><pre id="prompt"></pre></details>
+        <details><summary>Processing log</summary><pre id="events"></pre></details>
+      </section>
+    </div>
+  </div>
+</main>
+<script>
+  const element = id => document.getElementById(id)
+  const hashToken = new URLSearchParams(location.hash.slice(1)).get('access')
+  if (hashToken) {
+    sessionStorage.setItem('tryonAccess', hashToken)
+    history.replaceState(null, '', location.pathname)
+  }
+  const token = sessionStorage.getItem('tryonAccess')
+  const headers = {'X-Try-On-Token': token || ''}
+  let files = [], avatar = null, busy = false, variant = 0, generated = false
+  const urls = new Map()
+  function showImage(container, file, alt) {
+    if (urls.has(container)) URL.revokeObjectURL(urls.get(container))
+    const url = URL.createObjectURL(file)
+    urls.set(container, url)
+    const image = new Image()
+    image.src = url
+    image.alt = alt
+    container.replaceChildren(image)
+    return url
+  }
+  function refreshButtons() {
+    element('generate').disabled = !token || busy || !avatar || !files.length
+    element('regenerate').disabled = element('generate').disabled || !generated
+    element('avatar').disabled = busy
+    element('upload').disabled = busy
+    element('previews').querySelectorAll('button').forEach(button => button.disabled = busy)
+  }
+  function renderFiles() {
+    for (const card of element('previews').children) {
+      URL.revokeObjectURL(urls.get(card))
+      urls.delete(card)
+    }
+    element('previews').replaceChildren()
+    files.forEach((file, index) => {
+      const card = document.createElement('div')
+      card.className = 'preview'
+      showImage(card, file, file.name)
+      const name = document.createElement('span')
+      name.textContent = name.title = file.name
+      const picker = document.createElement('input')
+      picker.type = 'file'
+      picker.accept = 'image/*'
+      picker.hidden = true
+      picker.onchange = () => {
+        if (picker.files[0]) files[index] = picker.files[0]
+        generated = false
+        renderFiles()
+      }
+      const replace = document.createElement('button')
+      replace.textContent = 'Replace'
+      replace.onclick = () => picker.click()
+      const remove = document.createElement('button')
+      remove.textContent = 'Remove'
+      remove.onclick = () => { files.splice(index, 1); generated = false; renderFiles() }
+      card.append(name, picker, replace, remove)
+      element('previews').append(card)
+    })
+    element('count').textContent = files.length + ' of 12 garments uploaded'
+    refreshButtons()
+  }
+  element('avatar').onchange = event => {
+    avatar = event.target.files[0] || avatar
+    generated = false
+    if (avatar) showImage(element('source'), avatar, 'Original user photo')
+    refreshButtons()
+  }
+  element('upload').onchange = event => {
+    const selected = [...event.target.files]
+    element('errors').textContent = files.length + selected.length > 12 ? 'This dashboard accepts up to 12 garment images.' : ''
+    files = [...files, ...selected].slice(0, 12)
+    generated = false
+    event.target.value = ''
+    renderFiles()
+  }
+  async function fetchJson(url, options = {}) {
+    const response = await fetch(url, {...options, headers})
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}))
+      throw new Error(body.error || 'Dashboard request failed (' + response.status + ').')
+    }
+    return response.json()
+  }
+  function showProgress(job) {
+    element('status').textContent = job.stage + ' · ' + job.elapsed + ' s'
+    const m = job.metrics
+    const generations = m.generation_jobs || 0
+    const cost = generations === 0 ? '0' : m.jobs_with_credit_data === generations ? m.provider_credits : 'about ' + (generations * 3)
+    element('metrics').textContent = 'Model calls ' + ((m.vision_calls || 0) + generations) +
+      ' · Vision ' + (m.vision_calls || 0) + ' · Generation ' + generations +
+      ' · Retries ' + (m.retries || 0) + ' · Cache hits ' + (m.garment_cache_hits || 0) + ' · Flux1 credits ' + cost
+    element('events').textContent = job.events.map(event => event.stage).join('\n') + (job.error ? '\n' + job.error : '')
+    for (const {stage, details} of job.events) {
+      if (stage === 'Wardrobe analyzed') {
+        element('plan').textContent = details.detected_piece_count + ' detected garments across ' +
+          details.garments.length + ' references\n' +
+          details.garments.map(item => item.role + ' · ' + item.title).join('\n')
+      } else if (stage === 'Outfit and pose planned') {
+        const {outfit} = details
+        element('plan').textContent += '\n\n' + JSON.stringify(outfit, null, 2)
+        element('pose').textContent = details.pose.direction + '\n\n' + details.pose_reason
+      } else if (stage === 'Generating image') {
+        element('prompt').textContent = details.prompt
+      } else if (stage === 'Image reviewed') {
+        const review = details.garments
+        const warnings = [...(review.missing || []).map(item => 'Missing · ' + item),
+                          ...(review.unexpected || []).map(item => 'Unexpected · ' + item), ...(review.issues || [])]
+        element('findings').textContent = 'Face likeness · ' + details.face.replaceAll('_', ' ') +
+          ' | Garment accuracy · ' + review.status.replaceAll('_', ' ') +
+          (review.pose ? ' | Pose · ' + review.pose : '') +
+          (warnings.length ? ' | ' + warnings.join(' | ') : '')
+        element('findings').classList.toggle('error', details.face !== 'accepted' || review.status !== 'accepted')
+      }
+    }
+    element('errors').textContent = job.error || ''
+  }
+  async function generate(nextPose) {
+    if (busy) return
+    busy = true
+    variant = nextPose ? variant + 1 : 0
+    refreshButtons()
+    element('status').textContent = 'Uploading references'
+    element('download').hidden = true
+    for (const id of ['plan', 'pose', 'prompt', 'events', 'errors', 'findings', 'metrics']) element(id).textContent = ''
+    element('result').textContent = 'Waiting for a result'
+    const form = new FormData()
+    form.append('avatar', avatar)
+    files.forEach(file => form.append('garments', file))
+    form.append('variant', variant)
+    try {
+      const {job_id} = await fetchJson('/local/run', {method:'POST', body:form})
+      const url = '/local/jobs/' + job_id
+      let job
+      do {
+        job = await fetchJson(url)
+        showProgress(job)
+        if (!job.done) await new Promise(resolve => setTimeout(resolve, 800))
+      } while (!job.done)
+      generated = true
+      if (job.has_image) {
+        const response = await fetch(url + '/image', {headers})
+        if (!response.ok) throw new Error('The generated image could not be loaded.')
+        element('download').href = showImage(element('result'), await response.blob(),
+          job.accepted ? 'Generated try-on look' : 'Rejected try-on candidate')
+        element('download').textContent = job.accepted ? 'Download PNG' : 'Download rejected candidate'
+        element('download').hidden = false
+      }
+    } catch (error) {
+      element('errors').textContent = error.message
+      element('status').textContent = 'Run interrupted'
+    } finally {
+      busy = false
+      refreshButtons()
+    }
+  }
+  element('generate').onclick = () => generate(false)
+  element('regenerate').onclick = () => generate(true)
+  if (!token) element('errors').textContent = 'Open the access URL printed by the Flask dashboard.'
+</script>
+</body>
+</html>

@@ -95,7 +95,7 @@ Returns `AvatarGenerationResponse` with `status`, `success`, `job_id`, `url` / `
 
 ## 4. Virtual Try-On — `POST /api/virtual-tryon`
 
-Curates 1–4 outfit combinations from uploaded garments/accessories and renders them on the user's avatar.
+Curates compatible outfit combinations from uploaded garments and accessories and renders them on the user's avatar. Without an explicit `max_combinations`, it generates one look. A candidate must pass both face and outfit review before it can be returned.
 
 ### Request (`multipart/form-data`)
 | Field | Type | Default | Description |
@@ -108,7 +108,7 @@ Curates 1–4 outfit combinations from uploaded garments/accessories and renders
 | `neckwears` | File[] | `null` | Neckties, bowties (up to 4). |
 | `drapes` | File[] | `null` | Dupatta, stole, shawl, scarf (up to 4). |
 | `accessories` | File[] | `null` | Watch, shoes, sunglasses, bag, jewelry (up to 6). |
-| `max_combinations` | integer | `2` | Number of outfit combinations (`1` to `4`). |
+| `max_combinations` | integer | `1` when omitted | Upper limit on outfit combinations (`1` to `4`). The published multipart schema retains its previous default annotation (`2`). |
 | `occasion` | string | `"smart_casual"` | Target styling occasion. |
 | `photography_style` | string | `"auto"` | `"auto"`, `"premium_studio"`, `"editorial_lookbook"`, `"natural_casual"`, `"traditional_royal"`, `"streetwear_lifestyle"`. |
 | `pose_preference` | string | `"auto"` | `"auto"`, `"relaxed_casual"`, `"confident_executive"`, `"traditional_graceful"`, `"classic_catalog"`. |

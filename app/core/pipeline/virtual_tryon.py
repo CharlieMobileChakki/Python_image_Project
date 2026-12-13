@@ -6,9 +6,14 @@ with Seedream multi-image synthesis via Flux1.ai.
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
 import logging
+import os
+from pathlib import Path
+import re
+import secrets
 import time
-from typing import Any
+from typing import Any, Callable
 import uuid
 
 import numpy as np
@@ -17,16 +22,20 @@ from PIL import Image, ImageFilter
 logger = logging.getLogger(__name__)
 
 from app.core.ai_generation.flux1_client import FLUX1_MODEL_LABEL, FLUX1_PARALLEL_JOBS, generate_image_via_flux1, is_flux1_configured
+from app.core.ai_generation.tryon_metrics import count_tryon_event, submit_tryon_work
 from app.core.ai_generation.tryon_stylist import (
+    MAX_TRYON_CONDITION_IMAGES,
     analyze_wardrobe_and_plan_tryon,
-    build_qwen_tryon_prompt,
+    detect_tryon_face,
     plan_outfit_pose,
-    plan_tryon_base_layers,
     review_tryon_face,
 )
 from app.core.image_processing import image_to_base64_data_uri, load_image_bytes
 from app.core.pipeline.pipeline_config import OUTPUT_DIR
-import os
+from app.core.pipeline.tryon_identity import protect_source_face
+from app.core.pipeline.tryon_quality import (
+    build_tryon_prompt, plan_outfit, pose_brief, prepare_product_reference, review_tryon_outfit,
+)
 
 TRYON_OUTPUT_WIDTH = int(os.getenv("TRYON_OUTPUT_WIDTH", "1536"))
 TRYON_OUTPUT_HEIGHT = int(os.getenv("TRYON_OUTPUT_HEIGHT", "2048"))
@@ -253,7 +262,7 @@ def _decode_group_entries(
     """Decode uploaded image bytes in each garment/accessory group entry to PIL RGB images."""
     decoded: list[dict[str, Any]] = []
     for idx, entry in enumerate(raw_entries):
-        img_rgb = load_image_bytes(entry["bytes"])
+        img_rgb = load_image_bytes(entry["bytes"], normalize_color=True)
         decoded.append({
             "index": idx,
             "image": img_rgb,
@@ -263,11 +272,18 @@ def _decode_group_entries(
     return decoded
 
 
+def _retry_limit() -> int:
+    try:
+        return min(2, max(0, int(os.getenv("TRYON_QUALITY_RETRIES", "0"))))
+    except ValueError:
+        return 0
+
+
 def process_virtual_tryon_pipeline(
     avatar_bytes: bytes,
     garment_entries: list[dict[str, Any]],
     accessory_entries: list[dict[str, Any]] | None = None,
-    max_combinations: int = 2,
+    max_combinations: int = 1,
     occasion: str = "smart_casual",
     custom_prompt: str | None = None,
     base_url: str = "",
@@ -276,6 +292,10 @@ def process_virtual_tryon_pipeline(
     photography_style: str = "auto",
     pose_preference: str = "auto",
     quality_preset: str = "auto",
+    *,
+    pose_variant: int | None = None,
+    progress: Callable[[str, dict], None] | None = None,
+    output_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Run full virtual try-on pipeline: analyze wardrobe -> plan combinations -> synthesize try-on looks."""
     if not garment_entries:
@@ -283,6 +303,13 @@ def process_virtual_tryon_pipeline(
 
     t_start = time.perf_counter()
     job_id = uuid.uuid4().hex[:12]
+    save_dir = OUTPUT_DIR if output_dir is None else output_dir
+    retries = _retry_limit()
+    first_variant = secrets.randbelow(12) if pose_variant is None else pose_variant
+
+    def report(stage: str, **details: Any):
+        if progress:
+            progress(stage, details)
 
     if not is_flux1_configured():
         raise RuntimeError("Image generation requires FLUX1_API_KEY on the app server.")
@@ -302,6 +329,7 @@ def process_virtual_tryon_pipeline(
     accessories = _decode_group_entries(accessory_entries or [])
 
     t_vision = time.perf_counter()
+    report("Analyzing uploads", uploaded_garment_count=len(garments))
     plan = analyze_wardrobe_and_plan_tryon(
         avatar_img=avatar_rgb,
         garments=garments,
@@ -314,7 +342,25 @@ def process_virtual_tryon_pipeline(
     garment_by_idx = {g["garment_index"]: g for g in plan["garments"]}
     acc_by_idx = {a["accessory_index"]: a for a in plan["accessories"]}
     combos = plan["combinations"]
-    identity_avatar_img = prepare_face_identity_ref(avatar_rgb, plan.get("avatar_face_box_2d"), canvas_size=1280)
+    face_box = plan.get("avatar_face_box_2d")
+    if face_box:
+        ymin, xmin, ymax, xmax = face_box
+        width, height = avatar_rgb.size
+        face_box_pixels = (round(xmin * width / 1000), round(ymin * height / 1000),
+                           round(xmax * width / 1000), round(ymax * height / 1000))
+    else:
+        face_box_pixels = detect_tryon_face(avatar_rgb)
+        if face_box_pixels:
+            x1, y1, x2, y2 = face_box_pixels
+            px, py = round((x2 - x1) * .22), round((y2 - y1) * .38)
+            face_box_pixels = (max(0, x1 - px), max(0, y1 - py), min(avatar_rgb.width, x2 + px), y2)
+    face_detail = avatar_rgb.crop(face_box_pixels) if face_box_pixels and min(
+        face_box_pixels[2] - face_box_pixels[0], face_box_pixels[3] - face_box_pixels[1]
+    ) >= 48 else None
+    report(
+        "Wardrobe analyzed", garments=plan["garments"], original_clothing=plan.get("visible_clothing", {}),
+        detected_piece_count=sum(max(1, len(item.get("included_components") or ())) for item in plan["garments"]),
+    )
 
     def _synthesize_combo(combo_idx: int, combo: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
         g_indices = combo["selected_garment_indices"]
@@ -322,51 +368,89 @@ def process_virtual_tryon_pipeline(
         selected_g_meta = [garment_by_idx[i] for i in g_indices]
         selected_a_meta = [acc_by_idx[i] for i in a_indices]
         avatar_gender = plan.get("avatar_gender", "unknown")
+        look_occasion = combo.get("occasion") or occasion
+        outfit = plan_outfit(plan, selected_g_meta, selected_a_meta)
+        variant = first_variant + combo_idx
+        motion, pose_reason = pose_brief(outfit, look_occasion, pose_preference, variant)
 
         pose_plan = plan_outfit_pose(
             selected_g_meta, selected_a_meta,
             avatar_gender=avatar_gender,
-            occasion=combo.get("occasion") or occasion,
+            occasion=look_occasion,
             pose_preference=pose_preference,
-            pose_variant=combo_idx,
+            pose_variant=variant,
+            motion=motion,
+            body_proportions=outfit.body_proportions,
         )
-        prompt_text, total_refs = build_qwen_tryon_prompt(
-            avatar_summary=plan["avatar_summary"],
-            selected_garments=selected_g_meta,
-            selected_accessories=selected_a_meta,
-            occasion=combo.get("occasion") or occasion,
-            custom_prompt=custom_prompt,
-            avatar_gender=avatar_gender,
-            forensic_face_details=plan.get("forensic_face_details", ""),
-            eyewear_on_face=plan.get("eyewear_on_face"),
-            photography_style=photography_style,
-            pose_preference=pose_preference,
-            pose_variant=combo_idx,
-            pose_direction=pose_plan["direction"],
-            compact=True,
+        garment_images = [garments[i]["image"] for i in g_indices]
+        accessory_images = [accessories[i]["image"] for i in a_indices]
+        products = garment_images + accessory_images
+        crop_references = [prepare_product_reference(image, item) for image, item in zip(garment_images, selected_g_meta)]
+        condition_images = [avatar_rgb, *crop_references, *accessory_images]
+        face_ref = None
+        if face_detail is not None and len(condition_images) < MAX_TRYON_CONDITION_IMAGES:
+            condition_images.append(face_detail)
+            face_ref = len(condition_images)
+        base_prompt = build_tryon_prompt(
+            outfit, plan, pose_plan["direction"], look_occasion, photography_style, custom_prompt, face_ref,
         )
-        condition_images: list[Image.Image] = (
-            [identity_avatar_img]
-            + [garments[i]["image"] for i in g_indices]
-            + [accessories[i]["image"] for i in a_indices]
-        )[:total_refs]
+        prompt_text = base_prompt
+        report("Outfit and pose planned", look=combo_idx + 1, outfit=asdict(outfit), pose=pose_plan,
+               pose_reason=pose_plan.get("rationale") or pose_reason)
+        for attempt in range(retries + 1):
+            if attempt:
+                count_tryon_event("retries")
+            report("Generating image", look=combo_idx + 1, attempt=attempt + 1, prompt=prompt_text)
+            count_tryon_event("generation_jobs")
+            out_img, gpu_meta = generate_image_via_flux1(
+                reference_image=condition_images, prompt=prompt_text, width=out_w, height=out_h,
+            )
+            credits = gpu_meta.get("credits")
+            if type(credits) is int:
+                count_tryon_event("provider_credits", credits)
+                count_tryon_event("jobs_with_credit_data")
+            report("Candidate rendered", look=combo_idx + 1, candidate=out_img)
+            report("Reviewing face and outfit", look=combo_idx + 1)
+            face_review = review_tryon_face(avatar_rgb, out_img, source_detail=face_detail)
+            if face_review == "face_changed" and not any(
+                re.search(r"glasses|spectacle|eyewear", item["accessory_type"], re.I) for item in selected_a_meta
+            ):
+                protected = protect_source_face(avatar_rgb, out_img)
+                if protected is not None:
+                    report("Reviewing preserved source face", look=combo_idx + 1)
+                    protected_review = review_tryon_face(avatar_rgb, protected, source_detail=face_detail)
+                    if protected_review == "accepted":
+                        out_img, face_review = protected, protected_review
+                        report("Candidate with preserved source face", look=combo_idx + 1, candidate=out_img)
+            quality = (
+                review_tryon_outfit(avatar_rgb, out_img, products, outfit, pose=pose_plan["direction"])
+                if face_review == "accepted" else {"status": "skipped_for_face"}
+            )
+            report("Image reviewed", look=combo_idx + 1, face=face_review, garments=quality)
+            if face_review == "accepted" and quality["status"] == "accepted":
+                break
+            reason = face_review if face_review != "accepted" else quality["status"]
+            if reason == "review_unavailable" or attempt == retries:
+                logger.info("Try-on review rejected look | job_id=%s look=%s reason=%s", job_id, combo_idx + 1, reason)
+                return None, "outfit_review_unavailable" if face_review == "accepted" and reason == "review_unavailable" else reason
+            if face_review != "accepted":
+                correction = (
+                    f"Face review found {face_review.replace('_', ' ')}. Restore the source face and expression, "
+                    "light it clearly, and keep the whole face visible with a near-frontal head angle."
+                )
+            else:
+                corrections = [
+                    f"{instruction}: {', '.join(quality[field])[:130]}."
+                    for field, instruction in (("missing", "Restore missing items"), ("unexpected", "Remove unexpected items"),
+                                               ("issues", "Correct these visible problems"))
+                    if quality[field]
+                ]
+                correction = "Correct the outfit and anatomy against the numbered photos. " + " ".join(corrections)
+            prompt_text = f"{base_prompt}\nCorrection from candidate review: {correction}"
 
-        out_img, gpu_meta = generate_image_via_flux1(
-            reference_image=condition_images,
-            prompt=prompt_text,
-            width=out_w,
-            height=out_h,
-        )
-        out_img = clean_studio_backdrop(out_img)
-        face_review = review_tryon_face(identity_avatar_img, out_img)
-        if face_review != "accepted":
-            logger.info("Try-on face review rejected look | job_id=%s look=%s reason=%s",
-                        job_id, combo_idx + 1, face_review)
-            return None, face_review
-
-        OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+        save_dir.mkdir(parents=True, exist_ok=True)
         out_filename = f"{job_id}_look_{combo_idx + 1:03d}.png"
-        out_path = OUTPUT_DIR / out_filename
+        out_path = save_dir / out_filename
         out_img.save(out_path, format="PNG")
 
         clean_base = base_url.rstrip("/")
@@ -398,17 +482,6 @@ def process_virtual_tryon_pipeline(
             }
             for g in selected_g_meta
         ]
-        garment_details.extend(
-            {
-                "role": role,
-                "index": None,
-                "label": label.capitalize(),
-                "details": "Generated plain black base layer to cover a missing clothing slot.",
-                "body_placement": None,
-                "is_complementary": True,
-            }
-            for role, label in plan_tryon_base_layers(selected_g_meta, avatar_gender).items()
-        )
         return {
             "combination_index": combo_idx + 1,
             "title": combo["title"],
@@ -443,7 +516,7 @@ def process_virtual_tryon_pipeline(
     workers = max(1, min(len(combos), FLUX1_PARALLEL_JOBS))
     if len(combos) > 1 and workers > 1:
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = [pool.submit(_synthesize_combo, idx, c) for idx, c in enumerate(combos)]
+            futures = [submit_tryon_work(pool, _synthesize_combo, idx, c) for idx, c in enumerate(combos)]
             checked_looks = [fut.result() for fut in futures]
     else:
         checked_looks = [_synthesize_combo(idx, c) for idx, c in enumerate(combos)]
@@ -454,6 +527,8 @@ def process_virtual_tryon_pipeline(
         for index, (look, reason) in enumerate(checked_looks) if look is None
     ]
     if rejected_looks and not generated_looks:
+        if any(item["reason"].startswith("outfit_") for item in rejected_looks):
+            raise RuntimeError("Virtual Try-On could not verify a generated outfit against the uploaded garments. Please retry.")
         if all(item["reason"] == "review_unavailable" for item in rejected_looks):
             raise RuntimeError("Virtual Try-On could not verify the faces in the generated looks. Please retry.")
         raise RuntimeError("Virtual Try-On could not produce a clear photographic face that matched the uploaded portrait.")
@@ -465,7 +540,7 @@ def process_virtual_tryon_pipeline(
         "job_id": job_id,
         "total_combinations": len(generated_looks),
         "combinations": generated_looks,
-        "garment_catalog": plan["garments"],
+        "garment_catalog": [{key: value for key, value in item.items() if not key.startswith("_")} for item in plan["garments"]],
         "accessory_catalog": plan["accessories"],
         "processing_time_sec": round(total_ms / 1000.0, 2),
         "execution_time_ms": total_ms,
@@ -482,7 +557,7 @@ def process_virtual_tryon_pipeline(
             "accessories_uploaded": len(accessories),
             "combinations_requested": max_combinations,
             "combinations_generated": len(generated_looks),
-            "face_review_rejections": rejected_looks,
+            "face_review_rejections": [item for item in rejected_looks if not item["reason"].startswith("outfit_")],
             "output_resolution": f"{out_w}x{out_h}",
         },
     }

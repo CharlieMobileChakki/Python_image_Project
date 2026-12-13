@@ -1,0 +1,261 @@
+from io import BytesIO
+from pathlib import Path
+from time import monotonic, sleep
+from unittest.mock import Mock
+
+from fastapi.testclient import TestClient
+from PIL import Image
+import pytest
+import numpy as np
+
+from app.core.ai_generation import tryon_stylist as stylist
+from app.core.pipeline import tryon_identity, tryon_quality, virtual_tryon as pipeline
+
+
+def photo(color, size=(256, 384)):
+    with BytesIO() as buffer:
+        Image.new("RGB", size, color).save(buffer, format="PNG")
+        return buffer.getvalue()
+
+
+def garment(name, index=0):
+    return {"filename": name + ".png", "bytes": photo((50 + index * 20, 23, 51)), "role_hint": "auto"}
+
+
+@pytest.fixture
+def engine(monkeypatch, tmp_path):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("TRYON_QUALITY_RETRIES", "0")
+    monkeypatch.setattr(pipeline, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(pipeline, "is_flux1_configured", lambda: True)
+    monkeypatch.setattr(pipeline, "TRYON_OUTPUT_WIDTH", 320)
+    monkeypatch.setattr(pipeline, "TRYON_OUTPUT_HEIGHT", 480)
+    renderer = Mock(return_value=(Image.new("RGB", (320, 480)), {"credits": 3}))
+    monkeypatch.setattr(pipeline, "generate_image_via_flux1", renderer)
+    monkeypatch.setattr(pipeline, "review_tryon_face", Mock(return_value="accepted"))
+    monkeypatch.setattr(pipeline, "review_tryon_outfit", Mock(return_value={"status": "accepted"}))
+    return renderer
+
+
+@pytest.mark.parametrize(("names", "layers"), [
+    (["T-shirt"], {"top"}),
+    (["Blue blazer", "Beige trousers"], {"outerwear", "bottom"}),
+    (["Blue blazer", "White shirt", "Beige trousers"], {"outerwear", "top", "bottom"}),
+    (["Canvas jacket", "T-shirt", "Indigo jeans"], {"outerwear", "top", "bottom"}),
+    (["Red gold saree", "Crimson blouse"], {"full_outfit", "top"}),
+    (["Embroidered kurti", "Wide palazzo"], {"top", "bottom"}),
+    (["Western wrap dress"], {"full_outfit"}),
+    (["Trench coat", "Blue blazer", "Suit vest", "Thermal top", "White shirt", "Trousers"],
+     {"coat", "outerwear", "midlayer", "underlayer", "top", "bottom"}),
+    (["Brocade kurti", "Palazzo", "Gold paisley dupatta"], {"top", "bottom", "drape"}),
+    (["Unisex hoodie", "Unisex jeans"], {"top", "bottom"}),
+])
+def test_compatible_inventory_reaches_seedream(names, layers, engine):
+    events = {}
+    output = pipeline.process_virtual_tryon_pipeline(
+        photo((129, 82, 58)), [garment(name, index) for index, name in enumerate(names)],
+        progress=lambda stage, details: events.update({stage: details}), pose_variant=0,
+    )
+    assert len(output["combinations"]) == engine.call_count == 1
+    assert set(output["combinations"][0]["selected_garment_indices"]) == set(range(len(names)))
+    assert {item["layer"] for item in events["Outfit and pose planned"]["outfit"]["items"]} == layers
+    assert len(engine.call_args.kwargs["reference_image"]) == len(names) + 1
+    assert "plain black" not in output["combinations"][0]["prompt_used"]
+
+
+def test_original_face_conditioning_and_pose_variation(engine, monkeypatch):
+    analyze = pipeline.analyze_wardrobe_and_plan_tryon
+
+    def traced_analysis(**kwargs):
+        return {**analyze(**kwargs), "avatar_face_box_2d": [50, 250, 350, 750],
+                "visible_clothing": {"bottom": "original carpenter jeans"}}
+
+    monkeypatch.setattr(pipeline, "analyze_wardrobe_and_plan_tryon", traced_analysis)
+    people = [(125, 85, 55), (125, 85, 55), (215, 174, 140)]
+    for variant, color in enumerate(people):
+        pipeline.process_virtual_tryon_pipeline(photo(color), [garment("T-shirt")], pose_variant=variant)
+    for call, color in zip(engine.call_args_list, people):
+        refs = call.kwargs["reference_image"]
+        assert refs[0].size == (256, 384)
+        assert refs[0].getpixel((60, 60)) == refs[2].getpixel((1, 1)) == color
+        assert "original carpenter jeans" in call.kwargs["prompt"]
+    assert engine.call_args_list[0].kwargs["prompt"] != engine.call_args_list[1].kwargs["prompt"]
+    assert pipeline.review_tryon_face.call_count == 3
+
+
+def test_conflicting_items_are_alternatives(engine):
+    names = ["Dress", "Kurti", "Palazzo", "Dupatta"]
+    output = pipeline.process_virtual_tryon_pipeline(
+        photo((62, 28, 11)), [garment(name, index) for index, name in enumerate(names)], max_combinations=2,
+    )
+    sets = {frozenset(look["selected_garment_indices"]) for look in output["combinations"]}
+    assert sets == {frozenset({1, 2, 3}), frozenset({0, 3})}
+
+
+def test_old_portrait_analysis_still_preserves_a_visible_shirt_under_outerwear():
+    items = [{"garment_index": 0, "role": "outerwear", "title": "Blazer"},
+             {"garment_index": 1, "role": "bottom", "title": "Trousers"}]
+    outfit = tryon_quality.plan_outfit(
+        {"garments": items, "original_worn_clothes": "White floral shirt, no lower garment visible"}, items, [],
+    )
+    assert outfit.preserved_clothing == {"top": "White floral shirt"}
+    assert outfit.needs_full_length
+    assert "Never crop trousers" in outfit.framing
+
+
+def test_targeted_correction_and_reject_unverified_face(engine, monkeypatch, tmp_path):
+    monkeypatch.setenv("TRYON_QUALITY_RETRIES", "1")
+    pipeline.review_tryon_outfit.side_effect = [
+        {"status": "outfit_mismatch", "missing": ["blue blazer"], "unexpected": ["gray hoodie"], "issues": []},
+        {"status": "accepted"},
+    ]
+    pipeline.process_virtual_tryon_pipeline(photo((120, 80, 50)), [garment("Blue blazer")], pose_variant=1)
+    assert engine.call_count == 2
+    assert "Correction from candidate review:" in engine.call_args.kwargs["prompt"]
+    assert "Restore missing items: blue blazer. Remove unexpected items: gray hoodie." in engine.call_args.kwargs["prompt"]
+    assert len(list(tmp_path.glob("*.png"))) == 1
+    engine.reset_mock()
+    pipeline.review_tryon_outfit.reset_mock()
+    pipeline.review_tryon_face.return_value = "review_unavailable"
+    with pytest.raises(RuntimeError, match="could not verify the faces"):
+        pipeline.process_virtual_tryon_pipeline(photo((120, 80, 50)), [garment("Blue blazer")])
+    assert engine.call_count == 1
+    pipeline.review_tryon_outfit.assert_not_called()
+    assert len(list(tmp_path.glob("*.png"))) == 1
+
+
+def test_source_face_protection_limits_the_edit_to_aligned_faces(monkeypatch):
+    source = Image.new("RGB", (200, 200), (120, 80, 60))
+    output = Image.new("RGB", (200, 200), (130, 100, 75))
+    points = np.array([[80, 70], [120, 70], [100, 88], [85, 104], [115, 104]], dtype=np.float32)
+    monkeypatch.setattr(tryon_identity, "_face_landmarks", lambda image: points)
+    repaired = tryon_identity.protect_source_face(source, output)
+    assert repaired is not None
+    assert repaired.getpixel((100, 90)) == source.getpixel((100, 90))
+    assert repaired.getpixel((20, 150)) == output.getpixel((20, 150))
+    turned = points.copy()
+    turned[2, 0] += 14
+    monkeypatch.setattr(tryon_identity, "_face_landmarks", lambda image: points if image is source else turned)
+    assert tryon_identity.protect_source_face(source, output) is None
+
+
+def test_face_repair_passes_through_review_without_a_paid_retry(engine, monkeypatch):
+    pipeline.review_tryon_face.side_effect = ["face_changed", "accepted"]
+    repaired = Image.new("RGB", (320, 480), (110, 95, 78))
+    monkeypatch.setattr(pipeline, "protect_source_face", Mock(return_value=repaired))
+    pipeline.process_virtual_tryon_pipeline(photo((120, 80, 50)), [garment("Blue blazer")])
+    assert engine.call_count == 1
+    assert pipeline.review_tryon_face.call_args.args[1] is repaired
+    assert pipeline.review_tryon_outfit.call_args.args[1] is repaired
+
+
+def test_review_checks_visual_references_and_rejects_contradictory_acceptance(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    vision = Mock(return_value={
+        "garment_fidelity": "pass", "anatomy": "pass", "photographic_quality": "pass", "pose": "variation",
+        "garment_coverage": "pass", "source_continuity": "pass",
+        "missing": ["polo"], "unexpected": [], "issues": [], "footwear_visible": False,
+    })
+    monkeypatch.setattr(tryon_quality, "_call_openai_json", vision)
+    image = Image.new("RGB", (60, 80))
+    item = {"role": "top", "title": "Polo", "garment_index": 0}
+    outfit = tryon_quality.plan_outfit({"garments": [item]}, [item], [])
+    assert tryon_quality.review_tryon_outfit(image, image, [image], outfit)["status"] == "outfit_mismatch"
+    assert len([entry for entry in vision.call_args.args[1] if entry["type"] == "image_url"]) == 3
+    vision.return_value.update(missing=[], issues=["Arms are at different heights from the prompt."])
+    assert tryon_quality.review_tryon_outfit(image, image, [image], outfit)["status"] == "accepted"
+    vision.return_value["pose"] = "obstructed"
+    assert tryon_quality.review_tryon_outfit(image, image, [image], outfit)["status"] == "outfit_mismatch"
+    vision.return_value.update(pose="suitable", garment_coverage="fail", source_continuity="fail", issues=[])
+    review = tryon_quality.review_tryon_outfit(image, image, [image], outfit)
+    assert review["status"] == "outfit_mismatch"
+    assert review["issues"] == ["garment coverage failed review", "source continuity failed review"]
+    vision.return_value.update(garment_coverage="pass", source_continuity="pass", footwear_visible=True)
+    assert tryon_quality.review_tryon_outfit(image, image, [image], outfit)["unexpected"] == ["Unselected footwear"]
+
+
+def test_analysis_reuses_identical_products_but_not_avatar(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "tryon-cache-test")
+    product = {"_style_context": "casual", "role": "top", "title": "Polo"}
+    garment_analysis = Mock(return_value=product)
+    avatar_analysis = Mock(return_value={"avatar_summary": "Original user"})
+    monkeypatch.setattr(stylist, "_analyze_garment_single", garment_analysis)
+    monkeypatch.setattr(stylist, "_analyze_avatar_single", avatar_analysis)
+    monkeypatch.setattr(stylist, "_garment_cache", stylist.OrderedDict())
+    monkeypatch.setattr(stylist, "_call_openai_json", Mock(return_value={"combinations": []}))
+    original = Image.new("RGB", (64, 80))
+    uploads = [{"index": 0, "image": original}, {"index": 1, "image": original.copy()}]
+    result = stylist.analyze_wardrobe_and_plan_tryon(original, uploads, max_combinations=1)
+    stylist.analyze_wardrobe_and_plan_tryon(Image.new("RGB", (64, 80), "white"), uploads[:1])
+    assert garment_analysis.call_count == 1
+    assert avatar_analysis.call_count == 2
+    assert [item["garment_index"] for item in result["garments"]] == [0, 1]
+
+
+def test_production_multipart_contract_and_headers(engine, monkeypatch):
+    from app.api import virtual_tryon as route
+    from app.main import app
+
+    async def read(upload, expected="product"):
+        return await upload.read()
+
+    monkeypatch.setattr(route, "validate_and_read_image", read)
+    response = TestClient(app).post("/api/virtual-tryon", files=[
+        ("avatar", ("avatar.png", photo((100, 50, 20)), "image/png")),
+        ("outerwears", ("blazer.png", garment("blazer")["bytes"], "image/png")),
+        ("bottoms", ("trousers.png", garment("trousers")["bytes"], "image/png")),
+    ], data={"quality": "auto", "max_combinations": "1", "include_base64": "false", "seed": "23"})
+    assert response.status_code == 200
+    result = response.json()
+    assert set(result) == set(route.VirtualTryOnResponse.model_fields)
+    assert result["image_url"] == result["output_png_url"]
+    assert response.headers["X-Job-Id"] == result["job_id"]
+    assert response.headers["X-Total-Combinations"] == "1"
+    assert response.headers["X-Execution-Time-Ms"]
+    look = result["combinations"][0]
+    assert look["selected_garment_indices"] == [0, 1]
+    assert all(set(item) == {"role", "index", "label", "details", "body_placement", "is_complementary"}
+               for item in look["garment_details"])
+
+    files = [
+        ("avatar", ("avatar.png", photo((100, 50, 20)), "image/png")),
+        ("tops", ("shirt.png", garment("shirt")["bytes"], "image/png")),
+        ("tops", ("polo.png", garment("polo", 1)["bytes"], "image/png")),
+    ]
+    default = TestClient(app).post("/api/virtual-tryon", files=files)
+    explicit = TestClient(app).post("/api/virtual-tryon", files=files, data={"max_combinations": "2"})
+    assert default.status_code == explicit.status_code == 200
+    assert default.json()["total_combinations"] == 1
+    assert explicit.json()["total_combinations"] == 2
+
+
+def test_flask_dashboard_uses_private_job_output_and_live_progress(engine, monkeypatch):
+    pytest.importorskip("flask")
+    from scripts.tryon_dashboard import create_app
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    app = create_app()
+    client = app.test_client()
+    headers = {"X-Try-On-Token": app.config["DASHBOARD_ACCESS_TOKEN"]}
+    assert client.get("/").status_code == 200
+    assert client.get("/", environ_base={"REMOTE_ADDR": "192.0.2.4"}).status_code == 403
+    assert client.post("/local/run").status_code == 403
+    run = client.post("/local/run", headers=headers, data={
+        "avatar": (BytesIO(photo((110, 56, 25))), "original.png"),
+        "garments": (BytesIO(garment("Polo")["bytes"]), "polo.png"),
+        "variant": "2",
+    })
+    assert run.status_code == 202
+    url = "/local/jobs/" + run.json["job_id"]
+    deadline = monotonic() + 5
+    while monotonic() < deadline:
+        status = client.get(url, headers=headers).json
+        if status["done"]:
+            break
+        sleep(0.02)
+    assert status["stage"] == "Complete"
+    assert status["metrics"]["provider_credits"] == 3
+    assert any(event["stage"] == "Image reviewed" for event in status["events"])
+    assert client.get(url + "/image", headers=headers).data.startswith(b"\x89PNG")
+    assert app.test_client().get(url, headers=headers).status_code == 404
+    assert not list(Path(pipeline.OUTPUT_DIR).glob("*.png"))

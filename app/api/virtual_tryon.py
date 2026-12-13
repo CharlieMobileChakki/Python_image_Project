@@ -90,6 +90,8 @@ async def virtual_tryon(
 
     accessory_entries = await _read_upload_group(accessories, role_hint="accessory", max_items=6)
     public_base = _resolve_base_url(request)
+    # Keep the published multipart schema while using one look when the caller omits the limit.
+    requested_combinations = max_combinations if "max_combinations" in await request.form() else 1
 
     try:
         async with get_semaphore():
@@ -98,7 +100,7 @@ async def virtual_tryon(
                 avatar_bytes=avatar_bytes,
                 garment_entries=garment_entries,
                 accessory_entries=accessory_entries,
-                max_combinations=max_combinations,
+                max_combinations=requested_combinations,
                 occasion=occasion,
                 custom_prompt=custom_prompt,
                 base_url=public_base,

@@ -430,7 +430,9 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
             virtual_tryon, "generate_image_via_flux1", side_effect=fake_gpu
         ), patch.object(
             virtual_tryon, "review_tryon_face", return_value="accepted"
-        ) as review, patch.dict(
+        ) as review, patch.object(
+            virtual_tryon, "review_tryon_outfit", return_value={"status": "accepted"}
+        ), patch.dict(
             os.environ, {"OPENAI_API_KEY": ""}, clear=False
         ):
             res = virtual_tryon.process_virtual_tryon_pipeline(
@@ -463,7 +465,7 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
                 saved_name = look["url"].rsplit("/", 1)[-1]
                 self.assertTrue((Path(tmpdir) / saved_name).exists())
 
-            # Top-only upload without pants dynamically applies solid jet-black trousers/jeans
+            # Top-only upload does not invent an unselected bottom.
             top_only_res = virtual_tryon.process_virtual_tryon_pipeline(
                 avatar_bytes=_make_image_bytes((210, 180, 160), (256, 384)),
                 garment_entries=[
@@ -472,13 +474,11 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
                 max_combinations=1,
             )
             top_only = top_only_res["combinations"][0]
-            self.assertEqual([item["role"] for item in top_only["garment_details"]], ["top", "bottom"])
+            self.assertEqual([item["role"] for item in top_only["garment_details"]], ["top"])
             self.assertEqual(top_only["selected_garment_indices"], [0])
-            self.assertTrue(top_only["garment_details"][1]["is_complementary"])
-            self.assertIsNone(top_only["garment_details"][1]["index"])
-            self.assertIn("plain black straight-leg trousers", top_only["prompt_used"])
+            self.assertNotIn("plain black straight-leg trousers", top_only["prompt_used"])
 
-            # Bottom-only uploads receive one generated top.
+            # Bottom-only uploads preserve compatible source clothing when visible.
             jeans_only_res = virtual_tryon.process_virtual_tryon_pipeline(
                 avatar_bytes=_make_image_bytes((210, 180, 160), (256, 384)),
                 garment_entries=[
@@ -487,10 +487,9 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
                 max_combinations=1,
             )
             jeans_only = jeans_only_res["combinations"][0]
-            self.assertEqual([item["role"] for item in jeans_only["garment_details"]], ["bottom", "top"])
+            self.assertEqual([item["role"] for item in jeans_only["garment_details"]], ["bottom"])
             self.assertEqual(jeans_only["selected_garment_indices"], [0])
-            self.assertTrue(jeans_only["garment_details"][1]["is_complementary"])
-            self.assertIn("plain black shirt", jeans_only["prompt_used"])
+            self.assertNotIn("plain black shirt", jeans_only["prompt_used"])
 
             # High-definition preset requests native 1536x2048 resolution.
             high_q_res = virtual_tryon.process_virtual_tryon_pipeline(
