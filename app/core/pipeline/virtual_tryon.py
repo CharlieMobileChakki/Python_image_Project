@@ -22,13 +22,15 @@ from PIL import Image, ImageFilter
 logger = logging.getLogger(__name__)
 
 from app.core.ai_generation.flux1_client import (
-    FLUX1_MODEL_LABEL, FLUX1_PARALLEL_JOBS, FluxGenerationError, format_flux_prompt,
+    FLUX1_MODEL_LABEL, FLUX1_PARALLEL_JOBS, FluxGenerationError, fit_full_body_frame, format_flux_prompt,
     generate_image_via_flux1, is_flux1_configured,
 )
 from app.core.ai_generation.flux1_models import DEFAULT_TRYON_MODEL, FLUX_IMAGE_MODELS
 from app.core.ai_generation.flux1_reference_urls import stage_flux_reference_urls
 from app.core.ai_generation.tryon_metrics import count_tryon_event, submit_tryon_work
-from app.core.ai_generation.tryon_pose_references import POSE_REFERENCES, local_head_geometry, local_pose_geometry, pose_distance
+from app.core.ai_generation.tryon_pose_references import (
+    POSE_REFERENCES, local_head_geometry, local_pose_analysis, neutral_pose_map, pose_distance,
+)
 from app.core.ai_generation.tryon_stylist import (
     analyze_wardrobe_and_plan_tryon,
     detect_tryon_face,
@@ -305,6 +307,7 @@ def process_virtual_tryon_pipeline(
     pose_reference_bytes: bytes | None = None,
     pose_history: tuple[str, ...] = (),
     previous_pose_landmarks: dict | None = None,
+    benchmark_pose_modes: tuple[str, ...] = ("text",),
 ) -> dict[str, Any]:
     """Run full virtual try-on pipeline: analyze wardrobe -> plan combinations -> synthesize try-on looks."""
     if not garment_entries:
@@ -315,6 +318,10 @@ def process_virtual_tryon_pipeline(
         raise ValueError("Unsupported Flux1 Try-On model.")
     if benchmark_models:
         max_combinations = 1
+    if benchmark_pose_modes not in (("text",), ("diagram",), ("text", "diagram")) or (
+        not benchmark_models and benchmark_pose_modes != ("text",)
+    ):
+        raise ValueError("Visual pose experiments require benchmark mode.")
     reference_limit = min(FLUX_IMAGE_MODELS[model_id].max_references for model_id in model_ids)
 
     t_start = time.perf_counter()
@@ -345,8 +352,10 @@ def process_virtual_tryon_pipeline(
 
     avatar_rgb = load_image_bytes(avatar_bytes, normalize_color=True)
     pose_reference = load_image_bytes(pose_reference_bytes, normalize_color=False) if pose_reference_bytes else None
-    source_geometry = local_pose_geometry(avatar_rgb)
-    uploaded_geometry = local_pose_geometry(pose_reference) if pose_reference is not None else {}
+    source_analysis = local_pose_analysis(avatar_rgb)
+    source_geometry = source_analysis["landmarks"]
+    uploaded_analysis = local_pose_analysis(pose_reference) if pose_reference is not None else None
+    uploaded_geometry = uploaded_analysis["landmarks"] if uploaded_analysis else {}
     garments = _decode_group_entries(garment_entries)
     accessories = _decode_group_entries(accessory_entries or [])
 
@@ -394,7 +403,7 @@ def process_virtual_tryon_pipeline(
     report(
         "Wardrobe analyzed", garments=plan["garments"], original_clothing=plan.get("visible_clothing", {}),
         source_framing=plan.get("source_framing", "unknown"), head_orientation=plan.get("head_orientation", ""),
-        portrait=portrait_profile,
+        portrait=portrait_profile, source_pose=source_analysis, uploaded_pose=uploaded_analysis,
         detected_piece_count=sum(max(1, len(item.get("included_components") or ())) for item in plan["garments"]),
     )
 
@@ -440,6 +449,11 @@ def process_virtual_tryon_pipeline(
         reference_id = director.get("reference_id")
         reference = POSE_REFERENCES.get(reference_id)
         target_geometry = uploaded_geometry if reference_id == "uploaded" else (reference or {}).get("geometry", {})
+        target_size = pose_reference.size if reference_id == "uploaded" and pose_reference else (3, 4)
+        diagram_mode = "diagram" in benchmark_pose_modes
+        diagram_reserve = int(diagram_mode)
+        if diagram_mode and not target_geometry:
+            raise ValueError("A visual pose comparison requires available target landmarks before generation.")
         if pose_plan["source"] != "ai_outfit_pose":
             report("Fashion planning unavailable", look=combo_idx + 1, fallback=pose_reference is None)
         garment_references = garment_images if benchmark_models else [
@@ -447,13 +461,13 @@ def process_virtual_tryon_pipeline(
         ]
         condition_images = [avatar_rgb, *garment_references, *accessory_images]
         face_ref = None
-        if portrait_context is not None and len(condition_images) < reference_limit:
+        if portrait_context is not None and len(condition_images) < reference_limit - diagram_reserve:
             condition_images.append(portrait_context)
             face_ref = len(condition_images)
         base_prompt = build_tryon_prompt(
             outfit, plan, pose_plan["direction"], look_occasion, photography_style, custom_prompt, face_ref,
             photography_direction=director.get("photography"),
-            character_limit=prompt_limit - (500 if retries and not benchmark_models else 0),
+            character_limit=prompt_limit - (500 if retries and not benchmark_models else 0) - 220 * diagram_reserve,
         )
         prompt_text = base_prompt
         report("Outfit and pose planned", look=combo_idx + 1, outfit=asdict(outfit), pose=pose_plan,
@@ -470,49 +484,76 @@ def process_virtual_tryon_pipeline(
         if pose_reference is not None and pose_plan["source"] != "ai_outfit_pose":
             raise RuntimeError("Could not score a pose compatible with the supplied reference and original portrait.")
 
-        def render(model_id, prompt, *, baseline=False):
+        def render(model_id, prompt, *, baseline=False, images=None, comparison_id=None):
             model = FLUX_IMAGE_MODELS[model_id]
-            if len(condition_images) > model.max_references:
-                raise ValueError(f"{model.label} supports {model.max_references} references; the look requires {len(condition_images)}.")
-            staging = stage_flux_reference_urls(condition_images) if model.https_only else nullcontext()
+            images = condition_images if images is None else images
+            if len(images) > model.max_references:
+                raise ValueError(f"{model.label} supports {model.max_references} references; the look requires {len(images)}.")
+            staging = stage_flux_reference_urls(images) if model.https_only else nullcontext()
             with staging as urls:
                 count_tryon_event("generation_jobs")
                 return generate_image_via_flux1(
-                    reference_image=condition_images, prompt=prompt, width=out_w, height=out_h,
+                    reference_image=images, prompt=prompt, width=out_w, height=out_h,
                     model_id=model_id, baseline=baseline, reference_urls=urls,
-                    strict_prompt=True,
+                    strict_prompt=True, preserve_frame=outfit.needs_full_length,
+                    on_native_image=(
+                        lambda image: report("Provider native image", model_id=model_id if baseline else None,
+                                             comparison_id=comparison_id, candidate=image,
+                                             size=list(image.size))
+                    ) if progress else None,
                     on_submit_prompt=(
-                        lambda text: report("Provider prompt submitted", model_id=model_id, prompt=text)
+                        lambda text: report("Provider prompt submitted", model_id=model_id,
+                                            comparison_id=comparison_id, prompt=text)
                     ) if progress else None,
                 )
 
         def review_outfit(image):
-            assessment = review_tryon_outfit(avatar_rgb, image, products, outfit, pose=pose_plan["direction"])
+            actual = local_pose_analysis(image)
+            head = local_head_geometry(image) if actual["landmarks"] else {}
+            assessment = review_tryon_outfit(
+                avatar_rgb, image, products, outfit, pose=pose_plan["direction"], pose_experiment=diagram_mode,
+                measured_pose={"body": actual["measurements"], "head": head} if actual["measurements"] else None,
+            )
             if progress:
-                actual = local_pose_geometry(image)
                 assessment.update(
-                    observed_landmarks=actual,
-                    reference_pose_distance=pose_distance(target_geometry, actual),
-                    previous_pose_distance=pose_distance(previous_pose_landmarks or {}, actual),
+                    observed_landmarks=actual["landmarks"],
+                    observed_pose_measurements=actual["measurements"],
+                    pose_measurement_status=actual["status"],
+                    reference_pose_distance=pose_distance(target_geometry, actual["landmarks"],
+                                                          expected_size=target_size, observed_size=image.size),
+                    previous_pose_distance=pose_distance(previous_pose_landmarks or {}, actual["landmarks"]),
                 )
             return assessment
 
         if benchmark_models:
             results = []
-            for model_id in benchmark_models:
+            guidance_image = neutral_pose_map(target_geometry, (out_w, out_h), target_size) if diagram_mode else None
+            if diagram_mode and len(condition_images) + 1 > reference_limit:
+                raise ValueError("There is no common reference slot for the controlled pose comparison.")
+            for mode, model_id in ((mode, model_id) for mode in benchmark_pose_modes for model_id in benchmark_models):
+                trial_id = model_id if benchmark_pose_modes == ("text",) else f"{model_id}__{mode}"
+                references, prompt = condition_images, base_prompt
+                if mode == "diagram":
+                    references = [*condition_images, guidance_image]
+                    prompt += (f"\n<image{len(references)}> is an abstract joint guide only. "
+                               "Match its visible limb arrangement; identity, garment, texture and background come from the other instructions.")
                 model = FLUX_IMAGE_MODELS[model_id]
                 params = model.parameters(out_w, out_h, baseline=True)
-                record = {"model_id": model_id, "label": model.label, "parameters": params,
+                record = {"model_id": model_id, "comparison_id": trial_id, "conditioning_mode": mode,
+                          "label": model.label, "parameters": params,
                           "attempted": False, "generated": False,
-                          "accepted": False, "estimated_credits": model.estimate(params, len(condition_images))}
+                          "accepted": False, "estimated_credits": model.estimate(params, len(references))}
                 start = time.perf_counter()
-                report("Generating image", model_id=model_id, look=1, attempt=1, prompt=base_prompt)
+                report("Generating image", model_id=model_id, comparison_id=trial_id,
+                       look=1, attempt=1, prompt=prompt)
                 try:
-                    candidate, meta = render(model_id, base_prompt, baseline=True)
+                    native, meta = render(model_id, prompt, baseline=True, images=references, comparison_id=trial_id)
+                    candidate = fit_full_body_frame(native, (out_w, out_h))
                     record.update(attempted=True, generated=True, job_id=meta.get("job_id"), credits=meta.get("credits"),
-                                  credits_refunded=meta.get("credits_refunded"), native_size=list(candidate.size),
+                                  credits_refunded=meta.get("credits_refunded"), native_size=list(native.size),
+                                  final_size=list(candidate.size), provider_timings_ms=meta.get("timings_ms"),
                                   generation_seconds=round(time.perf_counter() - start, 2))
-                    report("Candidate rendered", model_id=model_id, candidate=candidate)
+                    report("Candidate rendered", model_id=model_id, comparison_id=trial_id, candidate=candidate)
                     record["face"] = review_tryon_face(avatar_rgb, candidate, source_detail=face_detail)
                     record["outfit_review"] = review_outfit(candidate)
                     record["accepted"] = (
@@ -546,7 +587,9 @@ def process_virtual_tryon_pipeline(
             if type(credits) is int:
                 count_tryon_event("provider_credits", credits)
                 count_tryon_event("jobs_with_credit_data")
-            report("Candidate rendered", look=combo_idx + 1, candidate=out_img)
+            report("Candidate rendered", look=combo_idx + 1, candidate=out_img,
+                   native_size=gpu_meta.get("native_size"), final_size=list(out_img.size),
+                   provider_timings_ms=gpu_meta.get("timings_ms"), credits=credits)
             report("Reviewing face and outfit", look=combo_idx + 1)
             face_review = review_tryon_face(avatar_rgb, out_img, source_detail=face_detail)
             quality = (

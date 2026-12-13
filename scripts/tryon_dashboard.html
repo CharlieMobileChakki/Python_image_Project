@@ -72,6 +72,7 @@
       <div id="benchmark-controls" hidden>
         <label class="form-row">Flux1 model <select id="model"></select></label>
         <label class="choice"><input id="compare" type="checkbox"> Compare models</label>
+        <label class="choice"><input id="paired-guidance" type="checkbox"> Compare text and pose diagram (two renders per model)</label>
         <fieldset id="model-options" hidden><legend>One generation per selected model</legend></fieldset>
       </div>
       <div class="actions">
@@ -87,7 +88,8 @@
           <figure><figcaption>Original photo</figcaption><div id="source" class="portrait">Upload a photo</div></figure>
           <figure id="pose-figure" hidden><figcaption>Pose reference</figcaption><div id="pose-preview" class="portrait"></div></figure>
           <figure id="expected-figure" hidden><figcaption>Expected reference</figcaption><div id="expected-preview" class="portrait"></div></figure>
-          <figure id="legacy-result" hidden><figcaption>Generated look</figcaption><div id="result" class="portrait"></div></figure>
+          <figure id="native-figure" hidden><figcaption>Provider native</figcaption><div id="native-preview" class="portrait"></div></figure>
+          <figure id="legacy-result" hidden><figcaption>Final processed look</figcaption><div id="result" class="portrait"></div></figure>
         </div>
         <div id="model-results" class="model-grid"></div>
       </section>
@@ -104,6 +106,8 @@
         <details open><summary>Photography direction</summary><pre id="photography"></pre></details>
         <details><summary>Expected versus observed pose</summary>
           <div class="comparison">
+            <figure id="source-joints-figure" hidden><figcaption>Measured source landmarks</figcaption>
+              <canvas id="source-joints" width="140" height="185"></canvas></figure>
             <figure id="expected-joints-figure" hidden><figcaption>Reference landmarks</figcaption>
               <canvas id="expected-joints" width="140" height="185"></canvas></figure>
             <figure id="actual-joints-figure" hidden><figcaption>Render landmarks</figcaption>
@@ -144,7 +148,7 @@
     element('regenerate').disabled = element('generate').disabled || !generated
     element('avatar').disabled = busy
     element('upload').disabled = busy
-    for (const id of ['footwear', 'pose-reference', 'expected', 'run-mode', 'model', 'compare', 'model-options']) element(id).disabled = busy
+    for (const id of ['footwear', 'pose-reference', 'expected', 'run-mode', 'model', 'compare', 'model-options', 'paired-guidance']) element(id).disabled = busy
     element('previews').querySelectorAll('button').forEach(button => button.disabled = busy)
   }
   function renderFiles() {
@@ -248,12 +252,13 @@
   const cards = new Map()
   async function showModels(job, url) {
     for (const model of job.models) {
-      let card = cards.get(model.model_id)
+      const trial = model.comparison_id || model.model_id
+      let card = cards.get(trial)
       if (!card) {
         const root = document.createElement('article')
         root.className = 'model-result'
         const title = document.createElement('h3')
-        title.textContent = model.label
+        title.textContent = model.label + ' · ' + (model.conditioning_mode === 'diagram' ? 'Pose diagram' : 'Text pose')
         const preview = document.createElement('div')
         preview.className = 'portrait'
         preview.hidden = true
@@ -262,14 +267,34 @@
         download.download = model.model_id + '.png'
         download.textContent = 'Download PNG'
         download.hidden = true
+        const native = document.createElement('div')
+        native.className = 'portrait'
+        native.hidden = true
+        const pair = document.createElement('div')
+        pair.className = 'comparison'
+        for (const [label, image] of [['Provider native', native], ['Final processed', preview]]) {
+          const figure = document.createElement('figure')
+          const caption = document.createElement('figcaption')
+          caption.textContent = label
+          figure.append(caption, image)
+          pair.append(figure)
+        }
         const details = document.createElement('pre')
-        root.append(title, preview, download, details)
+        root.append(title, pair, download, details)
         element('model-results').append(root)
-        card = {preview, download, details}
-        cards.set(model.model_id, card)
+        card = {preview, native, download, details}
+        cards.set(trial, card)
       }
-      if (card.preview.hidden && job.available_images.includes(model.model_id)) {
-        const response = await fetch(url + '/image/' + encodeURIComponent(model.model_id), {headers})
+      const imageUrl = url + '/image/' + encodeURIComponent(trial)
+      if (card.native.hidden && job.native_images.includes(trial)) {
+        const response = await fetch(imageUrl + '?version=native', {headers})
+        if (response.ok) {
+          showImage(card.native, await response.blob(), model.label + ' native result')
+          card.native.hidden = false
+        }
+      }
+      if (card.preview.hidden && job.available_images.includes(trial)) {
+        const response = await fetch(imageUrl, {headers})
         if (response.ok) {
           card.download.href = showImage(card.preview, await response.blob(), model.label + ' result')
           card.preview.hidden = card.download.hidden = false
@@ -369,6 +394,7 @@
           details.garments.length + ' references\n' +
           details.garments.map(item => item.role + ' · ' + item.title).join('\n')
         const portrait = details.portrait
+        drawJoints('source-joints', details.source_pose?.landmarks)
         element('portrait-analysis').textContent = [
           ['Source framing', details.source_framing],
           ['Head and face shape', portrait.head_and_face_shape],
@@ -380,6 +406,8 @@
           ['Neck and shoulders', portrait.neck_and_shoulders],
           ['Source lighting', portrait.lighting],
           ['Camera perspective', portrait.perspective],
+          ['Source measurement status', details.source_pose?.status],
+          ['Source geometry', JSON.stringify(details.source_pose?.measurements || {})],
         ].map(([label, value]) => label + ' · ' + (value === '' || value == null ? 'Unknown' : value)).join('\n')
       } else if (stage === 'Outfit and pose planned') {
         const {outfit} = details
@@ -404,11 +432,17 @@
         drawJoints('expected-joints', details.expected_landmarks)
         element('geometry').textContent = 'Expected · ' + details.pose.direction
       } else if (stage === 'Provider prompt submitted') {
-        element('prompt').textContent += details.model_id + '\n' + details.prompt + '\n\n'
+        element('prompt').textContent += (details.comparison_id || details.model_id) + '\n' + details.prompt + '\n\n'
+      } else if (stage === 'Candidate rendered' && !details.model_id) {
+        element('events').textContent += '\nNative and final dimensions · ' +
+          (details.native_size?.join(' × ') || 'Unavailable') + ' → ' + details.final_size.join(' × ')
+        if (details.provider_timings_ms) element('events').textContent += '\n' + JSON.stringify(details.provider_timings_ms)
       } else if (stage === 'Image reviewed') {
         const review = details.garments
         drawJoints('actual-joints', review.observed_landmarks)
-        element('geometry').textContent += '\n\nObserved · ' + (review.observed_pose || 'Unavailable')
+        element('geometry').textContent += '\n\nObserved · ' + (review.observed_pose || 'Unavailable') +
+          '\nMeasurement · ' + (review.pose_measurement_status || 'Unavailable') +
+          '\n' + JSON.stringify(review.observed_pose_measurements || {})
         element('integration-review').textContent = formatReview(details.face, review)
         const warnings = [...(review.missing || []).map(item => 'Missing · ' + item),
                           ...(review.unexpected || []).map(item => 'Unexpected · ' + item), ...(review.issues || [])]
@@ -435,13 +469,17 @@
     refreshButtons()
     element('status').textContent = 'Uploading references'
     element('download').hidden = true
+    element('native-figure').hidden = true
+    drawJoints('source-joints')
     drawJoints('expected-joints')
     drawJoints('actual-joints')
     for (const id of ['plan', 'portrait-analysis', 'pose', 'integration-review', 'photography', 'geometry', 'prompt', 'events', 'errors',
       'findings', 'metrics', 'footwear-plan']) element(id).textContent = ''
     for (const card of cards.values()) {
-      if (urls.has(card.preview)) URL.revokeObjectURL(urls.get(card.preview))
-      urls.delete(card.preview)
+      for (const image of [card.preview, card.native]) {
+        if (urls.has(image)) URL.revokeObjectURL(urls.get(image))
+        urls.delete(image)
+      }
     }
     cards.clear()
     element('model-results').replaceChildren()
@@ -453,6 +491,7 @@
     if (element('footwear').files[0]) form.append('footwear', element('footwear').files[0])
     if (element('pose-reference').files[0]) form.append('pose_reference', element('pose-reference').files[0])
     selectedModels().forEach(model => form.append('models', model))
+    if (selectedModels().length && element('paired-guidance').checked) form.append('pose_guidance', 'paired')
     form.append('variant', variant)
     try {
       const {job_id} = await fetchJson('/local/run', {method:'POST', body:form})
@@ -465,6 +504,13 @@
         if (!job.done) await new Promise(resolve => setTimeout(resolve, 800))
       } while (!job.done)
       generated = true
+      if (job.has_native_image) {
+        const response = await fetch(url + '/image?version=native', {headers})
+        if (response.ok) {
+          showImage(element('native-preview'), await response.blob(), 'Provider native Try-On frame')
+          element('native-figure').hidden = false
+        }
+      }
       if (job.has_image) {
         element('legacy-result').hidden = false
         const response = await fetch(url + '/image', {headers})

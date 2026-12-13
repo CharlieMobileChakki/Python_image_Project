@@ -1,5 +1,6 @@
 """Internal outfit instructions and image-based quality review for Seedream Try-On."""
 from dataclasses import dataclass, replace
+import json
 import logging
 import os
 import re
@@ -99,8 +100,9 @@ def plan_outfit(wardrobe: dict, garments: list[dict], accessories: list[dict], o
     unknown = [slot for slot in ("top", "bottom") if slot not in covered and slot not in preserved]
     needs_full_body = bool(slots.intersection({"bottom", "full_outfit", "drape"}) or selected_footwear)
     framing = (
-        "Use a wide head-to-toe portrait. Leave space above the hair and below both legs. "
-        "Show each selected lower or full-body garment down to its original hem. Never crop trousers above either cuff."
+        "Frame the whole person at capture, from hair to the ground below both feet. Leave margin on all sides. "
+        "Show both trouser cuffs and every selected garment's complete hem. Never crop trousers above either cuff. "
+        "Step the camera back if needed; keep natural body proportions."
         if needs_full_body else
         "Use the closest portrait framing that shows the entire selected garment, including sleeves and hem, with headroom."
     )
@@ -270,6 +272,7 @@ def _review_unplanned_footwear(lower_frame: Image.Image, api_key: str) -> bool |
 
 def review_tryon_outfit(
     source: Image.Image, output: Image.Image, references: list[Image.Image], outfit: OutfitPlan, *, pose: str = "",
+    pose_experiment: bool = False, measured_pose: dict | None = None,
 ) -> dict:
     """Review the candidate against the actual garment images and source outfit."""
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
@@ -278,7 +281,13 @@ def review_tryon_outfit(
     inventory = outfit.items + outfit.accessories
     images = _vision_message_for_image(
         "FIRST PHOTO: generated candidate to score. Required framing: " + outfit.framing
-        + " Intended pose: " + pose + f" Footwear plan: {outfit.footwear}.", output, 1200,
+        + " Intended pose: " + pose + f" Footwear plan: {outfit.footwear}."
+        + (
+            " Detector estimates from the rendered image, for supporting evidence only: "
+            + json.dumps(measured_pose) + ". Missing landmarks do not prove cropping. "
+            "Use the actual visible neck, face, limbs, shadows and garment edges when assessing the image."
+            if measured_pose else ""
+        ), output, 1200,
     )
     face_box = detect_tryon_face(output)
     head_detail = portrait_context_crop(output, face_box) if face_box else None
@@ -305,6 +314,17 @@ def review_tryon_outfit(
         "LAST PHOTO: original user before try-on. The candidate must preserve these compatible visible garments: "
         + ", ".join(f"{slot} ({description})" for slot, description in outfit.preserved_clothing.items()), source, 900,
     )
+    schema = REVIEW_SCHEMA
+    experiment_text = ""
+    if pose_experiment:
+        fields = {**REVIEW_PROPERTIES, "conditioning_artifacts": {"type": "string", "enum": list(REVIEW_STATES)}}
+        schema = {**REVIEW_SCHEMA, "schema": {**REVIEW_SCHEMA["schema"], "properties": fields,
+                                            "required": list(fields)}}
+        experiment_text = (
+            ' Return "conditioning_artifacts" as pass when there are no visible guide or reference artifacts, '
+            'fail for visible diagram strokes, extra person, or guide imagery incorporated into the scene, '
+            'or uncertain if clarity prevents judgment.'
+        )
     try:
         result = _call_openai_json(
             "Score the FIRST image only. If a detail crop is labeled, use it only to inspect the same "
@@ -353,10 +373,10 @@ def review_tryon_outfit(
             'that differs from the requested stance and keeps the essential outfit features visible. '
             'Return "issues" as an array describing only visual evidence for failed or uncertain checks. '
             'Leave "issues" empty for passed checks or harmless pose differences. Include every one of these keys: '
-            + ", ".join(REVIEW_PROPERTIES) + ".",
+            + ", ".join(schema["schema"]["required"]) + "." + experiment_text,
             images, api_key, os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini"),
             os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/"), max_tokens=850,
-            json_schema=REVIEW_SCHEMA,
+            json_schema=schema,
         )
         fields = REVIEW_LISTS
         checks = CORE_CHECKS
@@ -395,6 +415,8 @@ def review_tryon_outfit(
         extra_checks = {key: result.get(key, "uncertain") for key in ("layering", "professional_pose", "footwear_accuracy")}
         if pose:
             extra_checks["pose_adherence"] = result.get("pose_adherence", "uncertain")
+        if pose_experiment:
+            extra_checks["conditioning_artifacts"] = result.get("conditioning_artifacts", "uncertain")
         for check, value in extra_checks.items():
             if value not in ("pass", "fail", "uncertain"):
                 hidden_shoes = outfit.footwear.visibility in ("hidden", "not_applicable")

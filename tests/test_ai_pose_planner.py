@@ -89,7 +89,7 @@ def test_visual_director_uses_product_pixels_and_prefers_a_fresh_pose_study(monk
         footwear={"source": "ai_selected", "description": "Ivory satin flats", "visibility": "partial", "reason": "Tonal"},
     )
     second = {**first, "reference_id": "torso_turn", "stance": "Three-quarter torso turn."}
-    conflict = {**first, "footwear": {**first["footwear"], "visibility": "not_applicable"}}
+    conflict = {**second, "footwear": {**second["footwear"], "visibility": "not_applicable"}}
     diagnostics = {}
     with patch("app.core.ai_generation.tryon_stylist._call_openai_json",
                return_value={"candidates": [first, second, conflict]}) as ai:

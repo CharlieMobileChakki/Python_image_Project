@@ -27,7 +27,7 @@ from PIL import Image, ImageOps
 
 from app.core.ai_generation.prompt_generator import _encode_image_for_vision
 from app.core.ai_generation.tryon_metrics import count_tryon_event, submit_tryon_work
-from app.core.ai_generation.tryon_pose_references import POSE_REFERENCES
+from app.core.ai_generation.tryon_pose_references import retrieve_pose_studies
 
 logger = logging.getLogger(__name__)
 
@@ -1188,6 +1188,11 @@ def plan_outfit_pose(
     if pose_reference is not None:
         weights["reference_match"] = 3
     full_foot_frame = (footwear or {}).get("visibility") == "full"
+    studies = retrieve_pose_studies(
+        f"{pose_preference} {photography} {occasion}", (visual_context or {}).get("source_landmarks", {}),
+        full_foot_frame, pose_history,
+    ) if visual and pose_reference is None else []
+    study_ids = [study["id"] for study in studies]
     candidate_format = dict.fromkeys(fields, "") | {
         "requires_face_reconstruction": False, "scores": dict.fromkeys(weights, 0),
     }
@@ -1233,7 +1238,7 @@ def plan_outfit_pose(
             shoe_context = footwear or {}
             context.update(
                 visual_context=visual_context,
-                pose_studies=list(POSE_REFERENCES.values()),
+                pose_studies=studies,
                 recent_pose_studies=list(pose_history[-5:]),
                 footwear={
                     "supplied": shoe_context.get("style") if shoe_context.get("source") == "user_provided" else None,
@@ -1264,7 +1269,10 @@ def plan_outfit_pose(
                 "describe just one pair including category, color, design and material. Use footwear.visibility "
                 "as full, partial, hidden or not_applicable. Keep long hems intact, even when shoes remain fully hidden. "
                 "Choose shoe visibility consistent with the framing. If the shot clearly exposes feet and the pictured "
-                "outfit calls for shoes, choose a coordinating pair even if the user did not upload one. Omit shoes "
+                "outfit calls for shoes, choose a coordinating pair even if the user did not upload one. "
+                "A trouser break is not shoe concealment. When feet are visible, choose footwear unless the actual "
+                "outfit, supplied portrait, or user note supports deliberate barefoot styling. "
+                "Explain that barefoot evidence in footwear.reason and start the reason with 'Barefoot:'. Omit shoes "
                 "when the context supports bare feet or the planned framing or hem hides them. For a required "
                 "head-to-toe shot with a clear hem, even bare feet have full or partial visibility. "
                 "Keep each photography field under 140 characters. "
@@ -1283,7 +1291,7 @@ def plan_outfit_pose(
             properties = {
                 **dict.fromkeys(fields, field_schema),
                 "requires_face_reconstruction": {"type": "boolean"},
-                "reference_id": {"type": "string", "enum": ["uploaded"] if cues else list(POSE_REFERENCES)},
+                "reference_id": {"type": "string", "enum": ["uploaded"] if cues else study_ids},
                 "photography": {"type": "object", "properties": photo_properties,
                                 "required": list(photo_properties), "additionalProperties": False},
                 "footwear": {"type": "object", "properties": shoe_properties,
@@ -1364,7 +1372,7 @@ def plan_outfit_pose(
                 shoes = candidate.get("footwear")
                 if (
                     not isinstance(reference, str)
-                    or (reference != "uploaded" if cues else reference not in POSE_REFERENCES)
+                    or (reference != "uploaded" if cues else reference not in study_ids)
                     or not isinstance(photos, dict)
                     or any(not isinstance(photos.get(key), str) or not photos[key].strip()
                            for key in photography_fields)
@@ -1384,7 +1392,8 @@ def plan_outfit_pose(
                 # Visibility describes the planned shot, independent of whether shoes are added.
                 footwear_compatible = not (
                     full_foot_frame
-                    and shoes["visibility"] in ("hidden", "not_applicable")
+                    and (shoes["visibility"] in ("hidden", "not_applicable")
+                         or (shoes["source"] == "not_required" and not shoes["reason"].lower().startswith("barefoot:")))
                 )
             eligible = (
                 not reconstruction

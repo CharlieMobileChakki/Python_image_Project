@@ -8,6 +8,8 @@ from PIL import Image
 import pytest
 
 from app.core.ai_generation import tryon_stylist as stylist
+from app.core.ai_generation.flux1_client import fit_full_body_frame
+from app.core.ai_generation.tryon_pose_references import POSE_REFERENCES, neutral_pose_map
 from app.core.pipeline import tryon_identity, tryon_quality, virtual_tryon as pipeline
 
 
@@ -19,6 +21,23 @@ def photo(color, size=(256, 384)):
 
 def garment(name, index=0):
     return {"filename": name + ".png", "bytes": photo((50 + index * 20, 23, 51)), "role_hint": "auto"}
+
+
+def test_full_body_canvas_retains_provider_top_and_bottom():
+    native = Image.new("RGB", (80, 120), "white")
+    for y in range(112, 120):
+        for x in range(25, 55):
+            native.putpixel((x, y), (220, 20, 20))
+    result = fit_full_body_frame(native, (80, 80))
+    assert result.size == (80, 80)
+    assert result.getpixel((40, 79))[0] > result.getpixel((40, 79))[1]
+
+
+def test_pose_library_is_broad_and_maps_have_no_person_palette():
+    assert 50 <= len(POSE_REFERENCES) <= 100
+    assert len({study["family"] for study in POSE_REFERENCES.values()}) >= 15
+    diagram = neutral_pose_map(POSE_REFERENCES["walk_defined_original"]["geometry"], (240, 320))
+    assert {color for _, color in diagram.getcolors()} == {(255, 255, 255), (32, 32, 32)}
 
 
 @pytest.fixture
@@ -154,6 +173,24 @@ def test_comparison_shares_plan_and_prompt_and_keeps_rejected_renders(tmp_path, 
     assert [model["accepted"] for model in result["models"]] == [False, True]
     assert pipeline.review_tryon_outfit.call_count == 2
     assert not list(tmp_path.glob("*.png"))
+
+
+def test_paired_benchmark_adds_only_a_neutral_diagram(engine, monkeypatch):
+    def planned(*args, pose_diagnostics, **kwargs):
+        pose_diagnostics["selected"] = {"reference_id": "open_stance"}
+        return {"direction": "A balanced stance.", "source": "ai_outfit_pose"}
+
+    monkeypatch.setattr(pipeline, "plan_outfit_pose", planned)
+    result = pipeline.process_virtual_tryon_pipeline(
+        photo((110, 56, 25)), [garment("Trousers")], benchmark_models=("seedream-5-0-flash",),
+        benchmark_pose_modes=("text", "diagram"),
+    )
+    text_call, diagram_call = [call.kwargs for call in engine.call_args_list]
+    assert diagram_call["reference_image"][:-1] == text_call["reference_image"]
+    assert "> is an abstract joint guide only" in diagram_call["prompt"]
+    assert diagram_call["prompt"].startswith(text_call["prompt"])
+    assert {color for _, color in diagram_call["reference_image"][-1].getcolors()} == {(255, 255, 255), (32, 32, 32)}
+    assert [record["conditioning_mode"] for record in result["models"]] == ["text", "diagram"]
 
 
 def test_targeted_correction_and_reject_unverified_face(engine, monkeypatch, tmp_path):
@@ -308,6 +345,11 @@ def test_flask_dashboard_uses_private_job_output_and_live_progress(engine, monke
     pose_planner = Mock(return_value={"direction": "A balanced quarter turn.", "source": "ai_outfit_pose"})
     monkeypatch.setattr(pipeline, "plan_outfit_pose", pose_planner)
 
+    def mock_render(**kwargs):
+        kwargs["on_native_image"](Image.new("RGB", (200, 360)))
+        return engine.return_value
+
+    engine.side_effect = mock_render
     app = create_app()
     client = app.test_client()
     headers = {"X-Try-On-Token": app.config["DASHBOARD_ACCESS_TOKEN"]}
@@ -334,5 +376,7 @@ def test_flask_dashboard_uses_private_job_output_and_live_progress(engine, monke
     assert all(image.size != (75, 120) for image in engine.call_args.kwargs["reference_image"])
     assert any(event["stage"] == "Image reviewed" for event in status["events"])
     assert client.get(url + "/image", headers=headers).data.startswith(b"\x89PNG")
+    native = client.get(url + "/image?version=native", headers=headers)
+    assert status["has_native_image"] and Image.open(BytesIO(native.data)).size == (200, 360)
     assert app.test_client().get(url, headers=headers).status_code == 404
     assert not list(Path(pipeline.OUTPUT_DIR).glob("*.png"))

@@ -74,7 +74,7 @@ def create_app() -> Flask:
             photo.verify()
         return raw
 
-    def run_job(job, portrait, garments, accessories, variant, models, pose_reference):
+    def run_job(job, portrait, garments, accessories, variant, models, pose_reference, pose_modes):
         metrics = TryOnMetrics()
         token = tryon_metrics.set(metrics)
 
@@ -96,8 +96,14 @@ def create_app() -> Flask:
                 if stage == "Model complete" and not job.get("actual_landmarks"):
                     job["actual_landmarks"] = details.get("outfit_review", {}).get("observed_landmarks", {})
                 if preview is not None:
-                    if details.get("model_id"):
-                        job["images"][details["model_id"]] = preview
+                    slot = details.get("comparison_id") or details.get("model_id")
+                    if stage == "Provider native image":
+                        if slot:
+                            job["native_images"][slot] = preview
+                        else:
+                            job["native_image"] = preview
+                    elif slot:
+                        job["images"][slot] = preview
                     else:
                         job["image"] = preview
                 if stage == "Model complete":
@@ -113,6 +119,7 @@ def create_app() -> Flask:
                     progress=progress, benchmark_models=models, pose_reference_bytes=pose_reference,
                     pose_history=job["pose_history"],
                     previous_pose_landmarks=job["previous_pose_landmarks"],
+                    benchmark_pose_modes=pose_modes,
                 )
                 with lock:
                     history = comparison_history.setdefault(job["owner"], {})
@@ -162,6 +169,10 @@ def create_app() -> Flask:
             models = tuple(dict.fromkeys(request.form.getlist("models")))
             if any(model not in FLUX_IMAGE_MODELS for model in models):
                 raise ValueError("Choose supported Flux1 models.")
+            guidance = request.form.get("pose_guidance", "text")
+            if guidance not in ("text", "paired") or (guidance != "text" and not models):
+                raise ValueError("Paired diagram guidance requires benchmark mode.")
+            pose_modes = ("text", "diagram") if guidance == "paired" else ("text",)
             portrait = read_photo(request.files["avatar"])
             garments = [{"bytes": read_photo(file), "filename": file.filename, "role_hint": "auto"} for file in uploads]
             shoe = request.files.get("footwear")
@@ -191,10 +202,12 @@ def create_app() -> Flask:
             jobs.clear()
             job = {"owner": owner, "stage": "Queued", "events": [], "metrics": {},
                    "started": monotonic(), "finished": None, "error": None, "image": None, "models": [], "images": {},
+                   "native_image": None, "native_images": {},
                    "input_key": input_key, "pose_history": pose_history,
                    "previous_pose_landmarks": previous_pose_landmarks}
             jobs[job_id] = job
-        Thread(target=run_job, args=(job, portrait, garments, accessories, variant, models, pose_reference), daemon=True).start()
+        Thread(target=run_job, args=(job, portrait, garments, accessories, variant, models, pose_reference, pose_modes),
+               daemon=True).start()
         return jsonify(job_id=job_id), 202
 
     @app.get("/local/jobs/<job_id>")
@@ -206,6 +219,7 @@ def create_app() -> Flask:
             elapsed = (job["finished"] or monotonic()) - job["started"]
             return jsonify(stage=job["stage"], events=job["events"], metrics=job["metrics"], error=job["error"],
                            done=job["finished"] is not None, has_image=job["image"] is not None,
+                           has_native_image=job["native_image"] is not None, native_images=list(job["native_images"]),
                            accepted=job["stage"] == "Complete", elapsed=round(elapsed, 1),
                            models=job["models"], available_images=list(job["images"]),
                            history=comparison_history.get(job["owner"], {}))
@@ -214,18 +228,23 @@ def create_app() -> Flask:
     def output(job_id):
         with lock:
             job = jobs.get(job_id)
-            if job is None or job["owner"] != session.get("owner") or job["image"] is None:
+            if job is None or job["owner"] != session.get("owner"):
                 abort(404)
-            image = job["image"]
+            image = job["native_image" if request.args.get("version") == "native" else "image"]
+            if image is None:
+                abort(404)
         return send_file(BytesIO(image), mimetype="image/png", download_name="try-on.png")
 
     @app.get("/local/jobs/<job_id>/image/<model_id>")
     def model_output(job_id, model_id):
         with lock:
             job = jobs.get(job_id)
-            if job is None or job["owner"] != session.get("owner") or model_id not in job["images"]:
+            if job is None or job["owner"] != session.get("owner"):
                 abort(404)
-            image = job["images"][model_id]
+            images = job["native_images" if request.args.get("version") == "native" else "images"]
+            if model_id not in images:
+                abort(404)
+            image = images[model_id]
         return send_file(BytesIO(image), mimetype="image/png", download_name=f"{model_id}.png")
 
     return app

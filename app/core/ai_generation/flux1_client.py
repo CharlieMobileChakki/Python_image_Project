@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+from statistics import median
 import time
 from typing import Callable
 from uuid import uuid4
@@ -44,6 +45,18 @@ def format_flux_prompt(prompt: str) -> str:
     return re.sub(r"<image(\d+)>", r"reference image \1", prompt).strip()
 
 
+def fit_full_body_frame(image: Image.Image, size: tuple[int, int]) -> Image.Image:
+    """Keep the entire provider frame while matching the established output dimensions."""
+    if image.size == size:
+        return image
+    contained = ImageOps.contain(image, size, Image.Resampling.LANCZOS)
+    edges = [image.getpixel((x, y)) for x in (0, image.width - 1) for y in (0, image.height - 1)]
+    fill = tuple(round(median(channel)) for channel in zip(*edges))
+    canvas = Image.new("RGB", size, fill)
+    canvas.paste(contained, ((size[0] - contained.width) // 2, (size[1] - contained.height) // 2))
+    return canvas
+
+
 def generate_image_via_flux1(
     *,
     reference_image: Image.Image | list[Image.Image],
@@ -58,6 +71,8 @@ def generate_image_via_flux1(
     reference_urls: list[str] | None = None,
     strict_prompt: bool = False,
     on_submit_prompt: Callable[[str], None] | None = None,
+    on_native_image: Callable[[Image.Image], None] | None = None,
+    preserve_frame: bool = False,
 ) -> tuple[Image.Image, dict]:
     """Submit one edit with the closest supported aspect ratio and requested output canvas."""
     key = os.getenv("FLUX1_API_KEY", "").strip()
@@ -181,12 +196,15 @@ def generate_image_via_flux1(
         raise FluxGenerationError("Flux1.ai request or image download could not be read.", job) from exc
 
     native_size = result.size
+    if on_native_image is not None:
+        on_native_image(result)
     if not baseline and result.size != (width, height):
         if require_native_size:
             raise RuntimeError(
                 f"Flux1.ai returned {result.width}x{result.height} instead of {width}x{height} for job {job_id}."
             )
-        result = ImageOps.fit(result, (width, height), Image.Resampling.LANCZOS)
+        result = (fit_full_body_frame(result, (width, height)) if preserve_frame else
+                  ImageOps.fit(result, (width, height), Image.Resampling.LANCZOS))
     return result, {
         "model": f"{model.label} (Flux1.ai)",
         "job_id": job_id,
