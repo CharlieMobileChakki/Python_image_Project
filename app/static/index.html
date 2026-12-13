@@ -396,6 +396,17 @@
               </div>
               <div id="tryonAccessoriesGrid" class="tryon-thumb-grid"></div>
             </div>
+
+            <div class="tryon-section-box">
+              <div class="tryon-section-head">
+                <h4>Pose Reference (Optional)</h4>
+                <button class="btn-secondary" style="padding: 4px 8px; font-size: 11px;" onclick="document.getElementById('tryonPoseInput').click()">🧍 Upload Pose</button>
+              </div>
+              <input type="file" id="tryonPoseInput" accept="image/jpeg,image/png,image/webp" style="display: none;" onchange="document.getElementById('tryonPoseFileName').textContent = this.files[0] ? this.files[0].name : 'No pose image selected'" />
+              <div class="tryon-mini-dropzone" onclick="document.getElementById('tryonPoseInput').click()">
+                <span id="tryonPoseFileName">No pose image selected</span>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -1626,6 +1637,10 @@
           else fd.append('garments', g.file);
         });
         tryonState.accessories.forEach(a => fd.append('accessories', a.file));
+        const poseInput = document.getElementById('tryonPoseInput');
+        if (poseInput && poseInput.files && poseInput.files[0]) {
+          fd.append('pose', poseInput.files[0]);
+        }
         fd.append('max_combinations', document.getElementById('tryonMaxCombos').value);
         fd.append('occasion', document.getElementById('tryonOccasion').value);
         fd.append('photography_style', document.getElementById('tryonPhotographyStyle').value);

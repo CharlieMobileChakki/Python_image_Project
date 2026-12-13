@@ -59,6 +59,7 @@ async def virtual_tryon(
     neckwears: list[UploadFile] | None = File(None, description="Optional neckwear garments (neckties, bowties, ties)."),
     drapes: list[UploadFile] | None = File(None, description="Optional draping garments (dupatta, odhni, chunni, stole, shawl, scarf)."),
     accessories: list[UploadFile] | None = File(None, description="Optional accessories (watch, shoes, sunglasses, bag, jewelry)."),
+    pose: UploadFile | None = File(None, description="Optional pose reference image whose body posture and framing should be matched."),
     max_combinations: int = Form(2, ge=1, le=4, description="Maximum curated outfit combinations to generate (1 to 4)."),
     occasion: str = Form("smart_casual", description="Target styling occasion."),
     photography_style: str = Form("auto", description="Photography aesthetic: auto, premium_studio, editorial_lookbook, natural_casual, traditional_royal, streetwear_lifestyle."),
@@ -89,6 +90,12 @@ async def virtual_tryon(
         )
 
     accessory_entries = await _read_upload_group(accessories, role_hint="accessory", max_items=6)
+    pose_bytes: bytes | None = None
+    if pose is not None:
+        try:
+            pose_bytes = await validate_and_read_image(pose)
+        finally:
+            await pose.close()
     public_base = _resolve_base_url(request)
     # Keep the published multipart schema while using one look when the caller omits the limit.
     requested_combinations = max_combinations if "max_combinations" in await request.form() else 1
@@ -109,6 +116,7 @@ async def virtual_tryon(
                 photography_style=photography_style,
                 pose_preference=pose_preference,
                 quality_preset=quality,
+                pose_reference_bytes=pose_bytes,
             )
     except HTTPException:
         raise

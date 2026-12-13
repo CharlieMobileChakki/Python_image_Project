@@ -108,6 +108,7 @@ Curates compatible outfit combinations from uploaded garments and accessories an
 | `neckwears` | File[] | `null` | Neckties, bowties (up to 4). |
 | `drapes` | File[] | `null` | Dupatta, stole, shawl, scarf (up to 4). |
 | `accessories` | File[] | `null` | Watch, shoes, sunglasses, bag, jewelry (up to 6). |
+| `pose` | File | `null` | Optional pose reference image whose exact body posture, stance, and framing will be matched. If omitted, defaults to a normal straight-facing standing pose. |
 | `max_combinations` | integer | `1` when omitted | Upper limit on outfit combinations (`1` to `4`). The published multipart schema retains its previous default annotation (`2`). |
 | `occasion` | string | `"smart_casual"` | Target styling occasion. |
 | `photography_style` | string | `"auto"` | `"auto"`, `"premium_studio"`, `"editorial_lookbook"`, `"natural_casual"`, `"traditional_royal"`, `"streetwear_lifestyle"`. |

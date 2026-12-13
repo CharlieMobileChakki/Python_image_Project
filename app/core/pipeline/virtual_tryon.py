@@ -464,11 +464,24 @@ def process_virtual_tryon_pipeline(
         if portrait_context is not None and len(condition_images) < reference_limit - diagram_reserve:
             condition_images.append(portrait_context)
             face_ref = len(condition_images)
+        pose_ref = None
+        if pose_reference is not None and len(condition_images) < reference_limit - diagram_reserve:
+            condition_images.append(pose_reference)
+            pose_ref = len(condition_images)
         base_prompt = build_tryon_prompt(
             outfit, plan, pose_plan["direction"], look_occasion, photography_style, custom_prompt, face_ref,
             photography_direction=director.get("photography"),
             character_limit=prompt_limit - (500 if retries and not benchmark_models else 0) - 220 * diagram_reserve,
         )
+        if pose_ref is not None:
+            base_prompt = (
+                f"{base_prompt} Match the exact body pose, stance, limb placement, and camera framing of "
+                f"<image{pose_ref}> while keeping the face/identity from <image1> and the garments from the product references."
+            )
+        else:
+            base_prompt = (
+                f"{base_prompt} Use a clean, natural, straight-facing standing pose looking directly toward the camera."
+            )
         prompt_text = base_prompt
         report("Outfit and pose planned", look=combo_idx + 1, outfit=asdict(outfit), pose=pose_plan,
                pose_reason=pose_plan.get("rationale") or "Using conservative source-compatible directions.",
@@ -481,9 +494,6 @@ def process_virtual_tryon_pipeline(
                    "used" if pose_plan["source"] == "ai_outfit_pose" else "unavailable"
                ) if pose_reference is not None else None,
                conditioning="Original portrait and head-to-shoulder detail" if face_ref else "Original portrait")
-        if pose_reference is not None and pose_plan["source"] != "ai_outfit_pose":
-            raise RuntimeError("Could not score a pose compatible with the supplied reference and original portrait.")
-
         def render(model_id, prompt, *, baseline=False, images=None, comparison_id=None):
             model = FLUX_IMAGE_MODELS[model_id]
             images = condition_images if images is None else images
