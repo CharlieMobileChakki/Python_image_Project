@@ -65,9 +65,15 @@
       <div id="shoe-preview" class="portrait" hidden></div>
       <label class="form-row">Pose reference (optional) <input id="pose-reference" type="file" accept="image/*"></label>
       <label class="form-row">Expected result (optional) <input id="expected" type="file" accept="image/*"></label>
-      <label class="form-row">Flux1 model <select id="model"></select></label>
-      <label class="choice"><input id="compare" type="checkbox"> Compare models</label>
-      <fieldset id="model-options" hidden><legend>One generation per selected model</legend></fieldset>
+      <label class="form-row">Run mode <select id="run-mode">
+        <option value="production">Production pipeline</option>
+        <option value="benchmark">Model benchmark</option>
+      </select></label>
+      <div id="benchmark-controls" hidden>
+        <label class="form-row">Flux1 model <select id="model"></select></label>
+        <label class="choice"><input id="compare" type="checkbox"> Compare models</label>
+        <fieldset id="model-options" hidden><legend>One generation per selected model</legend></fieldset>
+      </div>
       <div class="actions">
         <button id="generate" class="primary" disabled>Generate try-on</button>
         <button id="regenerate" disabled>Try another pose</button>
@@ -95,7 +101,17 @@
         <details open><summary>Selected pose and reason</summary><pre id="pose"></pre></details>
         <details open><summary>Face and body validation</summary><pre id="integration-review"></pre></details>
         <details open><summary>Footwear plan</summary><pre id="footwear-plan"></pre></details>
-        <details><summary>Generated prompt</summary><pre id="prompt"></pre></details>
+        <details open><summary>Photography direction</summary><pre id="photography"></pre></details>
+        <details><summary>Expected versus observed pose</summary>
+          <div class="comparison">
+            <figure id="expected-joints-figure" hidden><figcaption>Reference landmarks</figcaption>
+              <canvas id="expected-joints" width="140" height="185"></canvas></figure>
+            <figure id="actual-joints-figure" hidden><figcaption>Render landmarks</figcaption>
+              <canvas id="actual-joints" width="140" height="185"></canvas></figure>
+          </div>
+          <pre id="geometry"></pre>
+        </details>
+        <details><summary>Provider-transmitted prompt</summary><pre id="prompt"></pre></details>
         <details><summary>Processing log</summary><pre id="events"></pre></details>
       </section>
     </div>
@@ -123,11 +139,12 @@
     return url
   }
   function refreshButtons() {
-    element('generate').disabled = !token || busy || !avatar || !files.length || !selectedModels().length
+    element('generate').disabled = !token || busy || !avatar || !files.length ||
+      (element('run-mode').value === 'benchmark' && !selectedModels().length)
     element('regenerate').disabled = element('generate').disabled || !generated
     element('avatar').disabled = busy
     element('upload').disabled = busy
-    for (const id of ['footwear', 'pose-reference', 'expected', 'model', 'compare', 'model-options']) element(id).disabled = busy
+    for (const id of ['footwear', 'pose-reference', 'expected', 'run-mode', 'model', 'compare', 'model-options']) element(id).disabled = busy
     element('previews').querySelectorAll('button').forEach(button => button.disabled = busy)
   }
   function renderFiles() {
@@ -191,8 +208,14 @@
     }
   }
   function selectedModels() {
+    if (element('run-mode').value !== 'benchmark') return []
     if (!element('compare').checked) return element('model').value ? [element('model').value] : []
     return [...element('model-options').querySelectorAll('input:checked')].map(input => input.value)
+  }
+  element('run-mode').onchange = () => {
+    element('benchmark-controls').hidden = element('run-mode').value !== 'benchmark'
+    generated = false
+    refreshButtons()
   }
   element('compare').onchange = () => {
     element('model-options').hidden = !element('compare').checked
@@ -216,7 +239,7 @@
       const check = document.createElement('input')
       check.type = 'checkbox'
       check.value = model.id
-      check.checked = model.id === defaultModel || model.id === 'gpt-image-2-5'
+      check.checked = model.id === defaultModel
       label.append(check, document.createTextNode(model.label + (model.https_only ? ' (HTTPS references)' : '')))
       element('model-options').append(label)
     }
@@ -276,9 +299,42 @@
     skin_continuity: 'Skin tone and texture',
     face_integration: 'Face integration',
     pose_naturalness: 'Pose naturalness',
+    pose_adherence: 'Pose adherence',
+    layering: 'Layering',
+    footwear_accuracy: 'Footwear accuracy',
     garment_fidelity: 'Garment fidelity',
     anatomy: 'Anatomy',
     photographic_quality: 'Photographic realism',
+  }
+  function drawJoints(id, joints) {
+    const canvas = element(id)
+    const context = canvas.getContext('2d')
+    const points = Object.values(joints || {})
+    element(id + '-figure').hidden = points.length < 2
+    context.clearRect(0, 0, canvas.width, canvas.height)
+    if (points.length < 2) return
+    const links = [
+      ['left_shoulder', 'right_shoulder'], ['left_hip', 'right_hip'],
+      ...['left', 'right'].flatMap(side => [
+        ['nose', side + '_shoulder'],
+        ...[['shoulder', 'elbow'], ['elbow', 'wrist'], ['shoulder', 'hip'], ['hip', 'knee'], ['knee', 'ankle']]
+          .map(([a, b]) => [side + '_' + a, side + '_' + b]),
+      ]),
+    ]
+    context.strokeStyle = context.fillStyle = '#31574c'
+    context.lineWidth = 2
+    for (const [a, b] of links) {
+      if (!joints[a] || !joints[b]) continue
+      context.beginPath()
+      context.moveTo(joints[a][0] * canvas.width, joints[a][1] * canvas.height)
+      context.lineTo(joints[b][0] * canvas.width, joints[b][1] * canvas.height)
+      context.stroke()
+    }
+    for (const [x, y] of points) {
+      context.beginPath()
+      context.arc(x * canvas.width, y * canvas.height, 3, 0, Math.PI * 2)
+      context.fill()
+    }
   }
   function formatReview(face, review) {
     return [
@@ -288,6 +344,12 @@
       ...(review.missing || []).map(item => 'Missing · ' + item),
       ...(review.unexpected || []).map(item => 'Unexpected · ' + item),
       ...(review.issues || []),
+      review.observed_pose ? 'Observed pose · ' + review.observed_pose : '',
+      review.reference_pose_distance == null ? '' : 'Reference distance · ' + review.reference_pose_distance +
+        ' torso lengths (exploratory)',
+      review.previous_pose_distance == null ? '' : 'Change from previous render · ' + review.previous_pose_distance +
+        ' torso lengths (exploratory)',
+      Object.keys(review.observed_landmarks || {}).length ? JSON.stringify(review.observed_landmarks, null, 2) : '',
     ].join('\n')
   }
   function showProgress(job) {
@@ -300,6 +362,7 @@
       ' · Vision ' + (m.vision_calls || 0) + ' · Portrait checks ' + (m.recognition_checks || 0) + ' · Generation ' + generations +
       ' · Retries ' + (m.retries || 0) + ' · Cache hits ' + (m.garment_cache_hits || 0) + ' · Flux1 credits ' + cost
     element('events').textContent = job.events.map(event => event.stage).join('\n') + (job.error ? '\n' + job.error : '')
+    element('prompt').textContent = ''
     for (const {stage, details} of job.events) {
       if (stage === 'Wardrobe analyzed') {
         element('plan').textContent = details.detected_piece_count + ' detected garments across ' +
@@ -312,11 +375,12 @@
           ['Face angle', portrait.face_angle],
           ['Head orientation', details.head_orientation],
           ['Head tilt', portrait.head_tilt],
+          ['Measured eye-line roll', portrait.local_head_geometry?.eye_line_roll_degrees],
           ['Gaze and expression', portrait.gaze_and_expression],
           ['Neck and shoulders', portrait.neck_and_shoulders],
           ['Source lighting', portrait.lighting],
           ['Camera perspective', portrait.perspective],
-        ].map(([label, value]) => label + ' · ' + (value || 'Unknown')).join('\n')
+        ].map(([label, value]) => label + ' · ' + (value === '' || value == null ? 'Unknown' : value)).join('\n')
       } else if (stage === 'Outfit and pose planned') {
         const {outfit} = details
         element('plan').textContent += '\n\n' + JSON.stringify(outfit, null, 2)
@@ -328,15 +392,23 @@
           details.pose_reference_status ? 'Pose reference · ' +
             (details.pose_reference_status === 'used' ? 'Used in pose planning' : 'Pose planning unavailable') : '',
           reference_cues || '',
+          details.pose_reference ? 'Selected study · ' + details.pose_reference.replaceAll('_', ' ') : '',
+          details.reference_study?.cues || '',
           selected ? 'Face-to-pose compatibility\n' + scores : 'Face-to-pose compatibility · Unavailable',
           candidates.length ? candidates.filter(item => item.eligible).length + ' of ' + candidates.length + ' poses eligible' : '',
         ].filter(Boolean).join('\n\n')
         element('portrait-analysis').textContent += '\nConditioning · ' + details.conditioning
         element('footwear-plan').textContent = JSON.stringify(outfit.footwear, null, 2)
-      } else if (stage === 'Generating image') {
-        element('prompt').textContent = details.prompt
+        element('photography').textContent = details.photography_direction ?
+          JSON.stringify(details.photography_direction, null, 2) : 'Conservative source-compatible framing'
+        drawJoints('expected-joints', details.expected_landmarks)
+        element('geometry').textContent = 'Expected · ' + details.pose.direction
+      } else if (stage === 'Provider prompt submitted') {
+        element('prompt').textContent += details.model_id + '\n' + details.prompt + '\n\n'
       } else if (stage === 'Image reviewed') {
         const review = details.garments
+        drawJoints('actual-joints', review.observed_landmarks)
+        element('geometry').textContent += '\n\nObserved · ' + (review.observed_pose || 'Unavailable')
         element('integration-review').textContent = formatReview(details.face, review)
         const warnings = [...(review.missing || []).map(item => 'Missing · ' + item),
                           ...(review.unexpected || []).map(item => 'Unexpected · ' + item), ...(review.issues || [])]
@@ -345,6 +417,13 @@
           (review.pose ? ' | Pose · ' + review.pose : '') +
           (warnings.length ? ' | ' + warnings.join(' | ') : '')
         element('findings').classList.toggle('error', details.face !== 'accepted' || review.status !== 'accepted')
+      }
+    }
+    if (job.models.length) {
+      const reviewed = job.models.find(model => model.outfit_review?.observed_pose)
+      if (reviewed) {
+        drawJoints('actual-joints', reviewed.outfit_review.observed_landmarks)
+        element('geometry').textContent += '\n\n' + reviewed.label + ' observed · ' + reviewed.outfit_review.observed_pose
       }
     }
     element('errors').textContent = job.error || ''
@@ -356,7 +435,9 @@
     refreshButtons()
     element('status').textContent = 'Uploading references'
     element('download').hidden = true
-    for (const id of ['plan', 'portrait-analysis', 'pose', 'integration-review', 'prompt', 'events', 'errors',
+    drawJoints('expected-joints')
+    drawJoints('actual-joints')
+    for (const id of ['plan', 'portrait-analysis', 'pose', 'integration-review', 'photography', 'geometry', 'prompt', 'events', 'errors',
       'findings', 'metrics', 'footwear-plan']) element(id).textContent = ''
     for (const card of cards.values()) {
       if (urls.has(card.preview)) URL.revokeObjectURL(urls.get(card.preview))

@@ -46,8 +46,8 @@ Try-On builds a look from compatible uploaded garments and preserves compatible 
 
 ## Hosted generation
 
-Try-On uses one OpenAI planning request per look to propose and score poses against
-the source portrait, visible build, outfit and pose preference. Poses that require
+Try-On uses one OpenAI planning request per look to inspect the portrait and selected
+product photos and propose a pose, photography and footwear. Poses that require
 substantial facial reconstruction or score poorly on alignment, anatomy or garment
 visibility are filtered before rendering. The variation index can select among
 similarly scored compatible poses. Each combination exposes `pose_plan` with its
@@ -73,10 +73,10 @@ uv pip install -r scripts/requirements-tryon-dashboard.txt
 python -m scripts.tryon_dashboard
 ```
 
-Open the access URL printed in the terminal. Flask listens on loopback port 5051 and uses the production Try-On pipeline. The dashboard shows the observed face angle, pose scores, selected stance and reasoning, likeness, head and neck alignment, lighting, pose naturalness, review findings, elapsed time, model calls, and provider credits. Use **Try another pose** with the current uploads to test pose variation. The dashboard retains the latest candidate in memory, including rejected candidates, and keeps dashboard renders out of the production output directory.
+Open the access URL printed in the terminal. Flask listens on loopback port 5051 and defaults to the production Try-On pipeline. The dashboard shows the face angle, chosen pose study, footwear, photography, provider-transmitted prompt, expected and observed pose, quality checks, elapsed time, model calls and provider credits. Use **Try another pose** with the current uploads to test variation. The dashboard retains the latest candidate in memory, including rejected candidates.
 
 Upload an optional **Pose reference** to guide posture, weight distribution, camera composition, and lighting. Only the pose planner receives that photo. The renderer uses the original portrait and garment images with the selected pose direction.
 
-Use **Compare models** to render a shared outfit plan with several Flux1 models. [Model contracts, setup and live benchmark results](docs/tryon_model_testing.md)
+For local body landmark diagnostics, configure `TRYON_POSE_LANDMARKER_MODEL` with a local MediaPipe Pose Landmarker task file in an environment that has MediaPipe installed. Choose **Model benchmark** to test one explicit model or compare multiple models with a shared outfit plan. [Model contracts, setup and live benchmark results](docs/tryon_model_testing.md)
 
 See [docs/nodejs_integration.md](docs/nodejs_integration.md) for the Jewelry Studio API contract and a Node.js integration example.

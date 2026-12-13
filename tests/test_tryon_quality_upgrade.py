@@ -104,7 +104,7 @@ def test_old_portrait_analysis_still_preserves_a_visible_shirt_under_outerwear()
 
 
 @pytest.mark.parametrize(("titles", "accessories", "source", "visibility"), [
-    (["Navy blazer", "Black trousers"], [], "ai_selected", "full"),
+    (["Navy blazer", "Black trousers"], [], "not_required", "full"),
     (["White polo"], [], "not_required", "not_applicable"),
     (["Floor-length gown"], [], "not_required", "hidden"),
     (["Black trousers"], [{"title": "Brown boots", "accessory_type": "leather_boots"}], "user_provided", "full"),
@@ -119,6 +119,19 @@ def test_footwear_respects_garment_framing_and_selected_shoes(titles, accessorie
     assert outcome.footwear.visibility == visibility
     if source == "user_provided":
         assert outcome.footwear.style == "Brown boots"
+
+
+def test_directed_footwear_respects_supplied_shoes_and_covered_hem():
+    gown = {"title": "Floor-length gown", "garment_length": "floor_length",
+            "role": "full_outfit", "garment_index": 0}
+    proposal = {"source": "ai_selected", "description": "Pale blue satin slippers", "visibility": "full",
+                "reason": "Related to the fabric palette"}
+    plain = tryon_quality.plan_outfit({"garments": [gown]}, [gown], [])
+    assert tryon_quality.apply_footwear_direction(plain, proposal).footwear.visibility == "hidden"
+    shoe = {"title": "Brown boots", "accessory_type": "leather_boots"}
+    supplied = tryon_quality.plan_outfit({"garments": [gown]}, [gown], [shoe])
+    shoes = tryon_quality.apply_footwear_direction(supplied, proposal).footwear
+    assert (shoes.source, shoes.visibility, shoes.style) == ("user_provided", "hidden", "Brown boots")
 
 
 def test_comparison_shares_plan_and_prompt_and_keeps_rejected_renders(tmp_path, engine, monkeypatch):
@@ -197,6 +210,7 @@ def test_review_checks_visual_references_and_rejects_contradictory_acceptance(mo
         "garment_fidelity": "pass", "anatomy": "pass", "photographic_quality": "pass", "pose": "variation",
         "garment_coverage": "pass", "source_continuity": "pass",
         "missing": ["polo"], "unexpected": [], "issues": [], "footwear_visible": False,
+        "layering": "pass", "professional_pose": "pass", "footwear_accuracy": "not_applicable",
         **dict.fromkeys(tryon_quality.INTEGRATION_CHECKS, "pass"),
     })
     monkeypatch.setattr(tryon_quality, "_call_openai_json", vision)
@@ -220,6 +234,16 @@ def test_review_checks_visual_references_and_rejects_contradictory_acceptance(mo
     assert review["issues"] == ["garment coverage failed review", "source continuity failed review"]
     vision.return_value.update(garment_coverage="pass", source_continuity="pass", footwear_visible=True)
     assert tryon_quality.review_tryon_outfit(image, image, [image], outfit)["unexpected"] == ["Unselected footwear"]
+    vision.return_value.update(footwear_visible=False, pose_adherence="fail")
+    assert tryon_quality.review_tryon_outfit(image, image, [image], outfit, pose="Hands down")["status"] == "outfit_mismatch"
+    vision.return_value.pop("pose_adherence")
+    assert tryon_quality.review_tryon_outfit(image, image, [image], outfit, pose="Hands down")["status"] == "review_unavailable"
+    trousers = {"role": "bottom", "title": "Trousers", "garment_index": 0}
+    full_length = tryon_quality.plan_outfit({"garments": [trousers]}, [trousers], [])
+    vision.side_effect = [{**vision.return_value, "pose_adherence": "pass"}, {"footwear_visible": True}]
+    assert tryon_quality.review_tryon_outfit(
+        image, image, [image], full_length, pose="Hands down",
+    )["unexpected"] == ["Unselected footwear"]
 
 
 def test_analysis_reuses_identical_products_but_not_avatar(monkeypatch):

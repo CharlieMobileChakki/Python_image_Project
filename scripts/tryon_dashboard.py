@@ -1,5 +1,6 @@
 """Loopback-only Flask dashboard for the production Try-On pipeline."""
 from io import BytesIO
+from hashlib import sha256
 from pathlib import Path
 import secrets
 from tempfile import TemporaryDirectory
@@ -88,6 +89,12 @@ def create_app() -> Flask:
                 job["stage"] = stage
                 job["events"].append({"stage": stage, "details": details})
                 job["metrics"] = metrics.snapshot()
+                if stage == "Outfit and pose planned":
+                    job["pose_study"] = details.get("pose_reference")
+                if stage == "Image reviewed":
+                    job["actual_landmarks"] = details["garments"].get("observed_landmarks", {})
+                if stage == "Model complete" and not job.get("actual_landmarks"):
+                    job["actual_landmarks"] = details.get("outfit_review", {}).get("observed_landmarks", {})
                 if preview is not None:
                     if details.get("model_id"):
                         job["images"][details["model_id"]] = preview
@@ -104,6 +111,8 @@ def create_app() -> Flask:
                 process_virtual_tryon_pipeline(
                     portrait, garments, accessories, max_combinations=1, pose_variant=variant,
                     progress=progress, benchmark_models=models, pose_reference_bytes=pose_reference,
+                    pose_history=job["pose_history"],
+                    previous_pose_landmarks=job["previous_pose_landmarks"],
                 )
                 with lock:
                     history = comparison_history.setdefault(job["owner"], {})
@@ -124,6 +133,8 @@ def create_app() -> Flask:
                     result = process_virtual_tryon_pipeline(
                         portrait, garments, accessories, max_combinations=1, pose_variant=variant,
                         progress=progress, output_dir=Path(directory), pose_reference_bytes=pose_reference,
+                        pose_history=job["pose_history"],
+                        previous_pose_landmarks=job["previous_pose_landmarks"],
                     )
                     filename = result["combinations"][0]["url"].rsplit("/", 1)[-1]
                     image = (Path(directory) / filename).read_bytes()
@@ -162,13 +173,26 @@ def create_app() -> Flask:
 
         owner = session.setdefault("owner", secrets.token_urlsafe(24))
         job_id = secrets.token_urlsafe(16)
+        input_key = tuple(sha256(raw).digest() for raw in (
+            portrait, pose_reference or b"", *(entry["bytes"] for entry in garments + accessories),
+        ))
         with lock:
             if any(job["finished"] is None for job in jobs.values()):
                 return jsonify(error="A run is already in progress."), 409
+            previous = next(iter(jobs.values()), {})
+            pose_history = ()
+            previous_pose_landmarks = {}
+            if previous.get("owner") == owner and previous.get("input_key") == input_key:
+                pose_history = previous["pose_history"]
+                previous_pose_landmarks = previous.get("actual_landmarks", {})
+                if previous.get("pose_study") and (previous["image"] or previous["images"]):
+                    pose_history = (*pose_history, previous["pose_study"])[-5:]
             # Only the latest run is needed by the dashboard.
             jobs.clear()
             job = {"owner": owner, "stage": "Queued", "events": [], "metrics": {},
-                   "started": monotonic(), "finished": None, "error": None, "image": None, "models": [], "images": {}}
+                   "started": monotonic(), "finished": None, "error": None, "image": None, "models": [], "images": {},
+                   "input_key": input_key, "pose_history": pose_history,
+                   "previous_pose_landmarks": previous_pose_landmarks}
             jobs[job_id] = job
         Thread(target=run_job, args=(job, portrait, garments, accessories, variant, models, pose_reference), daemon=True).start()
         return jsonify(job_id=job_id), 202

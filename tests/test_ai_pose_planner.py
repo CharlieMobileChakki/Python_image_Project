@@ -2,6 +2,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
+from app.core.ai_generation.tryon_pose_references import POSE_REFERENCES, pose_distance
 from app.core.ai_generation.tryon_stylist import build_qwen_tryon_prompt, plan_outfit_pose
 
 
@@ -76,3 +77,37 @@ def test_no_key_skips_ai(monkeypatch):
     with patch("app.core.ai_generation.tryon_stylist._call_openai_json") as ai:
         assert plan_outfit_pose([garment()], [])["source"] == "deterministic_fallback"
     ai.assert_not_called()
+
+
+def test_visual_director_uses_product_pixels_and_prefers_a_fresh_pose_study(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    first = candidate("Quiet front-facing stance.")
+    first.update(
+        reference_id="open_stance",
+        photography={"camera": "Slightly elevated camera", "framing": "Full garment",
+                     "lighting": "Soft side light", "setting": "Warm white wall"},
+        footwear={"source": "ai_selected", "description": "Ivory satin flats", "visibility": "partial", "reason": "Tonal"},
+    )
+    second = {**first, "reference_id": "torso_turn", "stance": "Three-quarter torso turn."}
+    conflict = {**first, "footwear": {**first["footwear"], "visibility": "not_applicable"}}
+    diagnostics = {}
+    with patch("app.core.ai_generation.tryon_stylist._call_openai_json",
+               return_value={"candidates": [first, second, conflict]}) as ai:
+        plan = plan_outfit_pose(
+            [garment()], [], visual_subject=Image.new("RGB", (20, 40)),
+            visual_products=[Image.new("RGB", (20, 40))], pose_diagnostics=diagnostics,
+            pose_history=("open_stance",), footwear={"visibility": "full"},
+        )
+    assert second["stance"] in plan["direction"]
+    assert ai.call_count == 1
+    assert sum(part["type"] == "image_url" for part in ai.call_args.args[1]) == 2
+    assert diagnostics["selected"]["photography"]["camera"] == "Slightly elevated camera"
+    assert not diagnostics["candidates"][-1]["eligible"]
+
+
+def test_pose_distance_normalizes_camera_scale_and_requires_torso_anchors():
+    reference = POSE_REFERENCES["torso_turn"]["geometry"]
+    reframed = {name: (x * .8 + .1, y * .8 + .04) for name, (x, y) in reference.items()}
+    assert pose_distance(reference, reframed) == 0
+    assert pose_distance(reference, {"nose": reframed["nose"]}) is None
+    assert pose_distance(reference, POSE_REFERENCES["easy_step"]["geometry"]) > 0

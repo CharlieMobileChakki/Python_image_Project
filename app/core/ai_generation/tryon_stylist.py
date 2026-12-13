@@ -27,6 +27,7 @@ from PIL import Image, ImageOps
 
 from app.core.ai_generation.prompt_generator import _encode_image_for_vision
 from app.core.ai_generation.tryon_metrics import count_tryon_event, submit_tryon_work
+from app.core.ai_generation.tryon_pose_references import POSE_REFERENCES
 
 logger = logging.getLogger(__name__)
 
@@ -478,6 +479,8 @@ def _call_openai_json(
     base_url: str,
     max_tokens: int = 800,
     timeout: float = 35.0,
+    *,
+    json_schema: dict | None = None,
 ) -> dict[str, Any]:
     """Execute one OpenAI chat completion expecting strict JSON output."""
     payload = {
@@ -490,6 +493,10 @@ def _call_openai_json(
             {"role": "user", "content": user_content},
         ],
     }
+    if json_schema and base_url == "https://api.openai.com/v1" and model_name in (
+        "gpt-4o-mini", "gpt-4o-mini-2024-07-18", "gpt-4o", "gpt-4o-2024-08-06",
+    ):
+        payload["response_format"] = {"type": "json_schema", "json_schema": json_schema}
     count_tryon_event("vision_calls")
     with httpx.Client(timeout=timeout) as client:
         resp = client.post(
@@ -583,8 +590,8 @@ def review_tryon_face(source: Image.Image, output: Image.Image, *, source_detail
             "with the same overall expression. Compare eye spacing, nose, lips, jaw, skin tone, hairline, "
             "and distinguishing marks in the source and output crops if supplied. "
             "Do not penalize facial size in the frame, perspective, or a plausible lighting difference when those features match. "
-            "Allow minor pose, lighting, gaze, and lip differences within "
-            "the same expression. Clothing and selected eyewear can change. "
+            "Allow physically plausible changes in head turn, chin angle, gaze, perspective and lighting that "
+            "preserve the same stable features and recognizable expression. Clothing and selected eyewear can change. "
             "Use face_not_clear if the forehead, sides, eyes, mouth or chin are cut off, obstructed, "
             "or too blurred or distant to see clearly. Eyewear can cover eyes if the rest of the face is readable. "
             "Use face_changed only when landmarks or other stable features visibly disagree, such as a "
@@ -1151,13 +1158,16 @@ def plan_outfit_pose(
     framing: str = "",
     pose_diagnostics: dict[str, Any] | None = None,
     pose_reference: Image.Image | None = None,
+    visual_subject: Image.Image | None = None,
+    visual_products: list[Image.Image] | None = None,
+    visual_context: dict[str, Any] | None = None,
+    pose_history: tuple[str, ...] = (),
 ) -> dict[str, str]:
     """Rank compatible pose directions in one planning call, before rendering."""
     preference = f" Honor the requested {pose_preference} pose style where physically compatible." if pose_preference != "auto" else ""
     direction = (
-        "Adapt the stance to the observed head and visible build. Keep the source expression and head angle "
-        "with a balanced weight shift, relaxed shoulders and hands clear of the garment. Match the camera "
-        "perspective to the source face and use the same light across the face and body." + preference
+        "Use a natural stance compatible with the visible build, expression and perspective of the portrait. "
+        "Keep hands clear of key garment details and light the face and body consistently." + preference
     )
     fallback = {
         "direction": direction,
@@ -1168,18 +1178,30 @@ def plan_outfit_pose(
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
     if not api_key:
         return fallback
-    fields = ("stance", "arms_and_hands", "head_and_expression", "camera_and_light", "garment_drape", "rationale")
+    visual = visual_subject is not None
+    fields = ("stance", "arms_and_hands", "head_and_expression", "garment_drape", "rationale")
+    if not visual:
+        fields = (*fields[:-1], "camera_and_light", fields[-1])
+    photography_fields = ("camera", "framing", "lighting", "setting")
     minimums = {"identity": 4, "face_angle": 4, "head_alignment": 4, "anatomy": 4, "garment_visibility": 4}
     weights = dict.fromkeys(minimums, 2) | {"outfit_suitability": 1, "professional_appearance": 2, "diversity": 1}
     if pose_reference is not None:
         weights["reference_match"] = 3
+    full_foot_frame = (footwear or {}).get("visibility") == "full"
     candidate_format = dict.fromkeys(fields, "") | {
         "requires_face_reconstruction": False, "scores": dict.fromkeys(weights, 0),
     }
+    if visual:
+        candidate_format.update(
+            reference_id="",
+            photography=dict.fromkeys(photography_fields, ""),
+            footwear={"source": "", "description": "", "visibility": "", "reason": ""},
+        )
     model = os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini")
     base_url = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
     try:
         cues = ""
+        director_schema = None
         if pose_reference is not None:
             observed = _call_openai_json(
                 'Describe transferable pose and photography cues. Return JSON like {"pose_cues": "Observations here"}. '
@@ -1199,10 +1221,91 @@ def plan_outfit_pose(
             cues = cues.strip()[:1000]
             if pose_diagnostics is not None:
                 pose_diagnostics["reference_cues"] = cues
+        context = {
+            "garments": selected_garments, "accessories": selected_accessories, "occasion": occasion,
+            "pose_preference": pose_preference, "variation": pose_variant, "observed_build": body_proportions,
+            "observed_head_orientation": head_orientation, "portrait": portrait_profile,
+            "photography_style": photography, "required_shot_framing": framing,
+            "footwear": footwear, "pose_reference_cues": cues,
+        }
+        director_instruction = ""
+        if visual:
+            shoe_context = footwear or {}
+            context.update(
+                visual_context=visual_context,
+                pose_studies=list(POSE_REFERENCES.values()),
+                recent_pose_studies=list(pose_history[-5:]),
+                footwear={
+                    "supplied": shoe_context.get("style") if shoe_context.get("source") == "user_provided" else None,
+                    "observed": shoe_context.get("style") if shoe_context.get("source") == "original_preserved" else None,
+                    "expected_shot_visibility": shoe_context.get("visibility"),
+                },
+            )
+            request_context = _vision_message_for_image(
+                "Original user. Inspect actual facial geometry, eyewear, skin, hair, neck and shoulders, build, "
+                "camera perspective and light. Inspect the selected product photos below. Context: "
+                + json.dumps(context, ensure_ascii=False), visual_subject, 1024,
+            )
+            for item, image in zip(selected_garments + selected_accessories, visual_products or ()):
+                request_context += _vision_message_for_image(
+                    "Selected product only. Ignore its wearer or setting. Inventory label: " + item["title"], image, 640,
+                )
+            director_instruction = (
+                "Use the actual photos to resolve inaccurate descriptions. Choose a reference_id per candidate "
+                "from pose_studies as inspiration for the pictured person and outfit. Prefer different compatible studies. "
+                "When pose_reference_cues exist, use reference_id=uploaded and retain its visible arm, torso and leg "
+                "relationships unless anatomy or garment presentation requires adaptation. Never transfer identity or clothing. "
+                "If there is an uploaded reference, base all candidates on it and use uploaded as the reference_id. "
+                "Give photography.camera (height, perspective and distance), photography.framing (coverage and composition), "
+                "photography.lighting (direction, softness and shadows) and photography.setting (background and environment). "
+                "Honor explicitly requested styles and use visible source cues for a coherent face, neck and body. "
+                "For footwear.source use user_provided, original_preserved, ai_selected or not_required. "
+                "A supplied shoe must win. Choose original_preserved only if visible and compatible. For ai_selected "
+                "describe just one pair including category, color, design and material. Use footwear.visibility "
+                "as full, partial, hidden or not_applicable. Keep long hems intact, even when shoes remain fully hidden. "
+                "Choose shoe visibility consistent with the framing. If the shot clearly exposes feet and the pictured "
+                "outfit calls for shoes, choose a coordinating pair even if the user did not upload one. Omit shoes "
+                "when the context supports bare feet or the planned framing or hem hides them. For a required "
+                "head-to-toe shot with a clear hem, even bare feet have full or partial visibility. "
+                "Keep each photography field under 140 characters. "
+            )
+            field_schema = {"type": "string"}
+            photo_properties = dict.fromkeys(photography_fields, field_schema)
+            shoe_properties = dict.fromkeys(("source", "description", "visibility", "reason"), field_schema)
+            shoe_properties["source"] = {
+                "type": "string", "enum": ["user_provided", "original_preserved", "ai_selected", "not_required"],
+            }
+            shoe_properties["visibility"] = {
+                "type": "string", "enum": ["full", "partial"] if full_foot_frame else
+                ["full", "partial", "hidden", "not_applicable"],
+            }
+            score_properties = dict.fromkeys(weights, {"type": "integer"})
+            properties = {
+                **dict.fromkeys(fields, field_schema),
+                "requires_face_reconstruction": {"type": "boolean"},
+                "reference_id": {"type": "string", "enum": ["uploaded"] if cues else list(POSE_REFERENCES)},
+                "photography": {"type": "object", "properties": photo_properties,
+                                "required": list(photo_properties), "additionalProperties": False},
+                "footwear": {"type": "object", "properties": shoe_properties,
+                             "required": list(shoe_properties), "additionalProperties": False},
+                "scores": {"type": "object", "properties": score_properties,
+                           "required": list(score_properties), "additionalProperties": False},
+            }
+            director_schema = {
+                "name": "tryon_director", "strict": True,
+                "schema": {"type": "object", "required": ["candidates"], "additionalProperties": False,
+                           "properties": {"candidates": {"type": "array", "items": {
+                               "type": "object", "properties": properties, "required": list(properties),
+                               "additionalProperties": False,
+                           }}}},
+            }
+        else:
+            request_context = json.dumps(context, ensure_ascii=False)
         result = _call_openai_json(
             "You direct fashion photography. Use the observed portrait geometry, framing, face, build and "
             "outfit jointly. Propose three distinct compatible poses with different weight shifts, torso rotations, "
-            "or arm positions. Preserve the visible build and head angle, gaze, expression, age and skin tone. "
+            "or arm positions. Preserve facial geometry, recognizable expression, age and skin tone. "
+            "Allow subtle shifts in gaze, chin and head rotation that flow naturally from the new posture. "
             "Give each stance a plausible supporting leg or support base. Show how the other leg, knees, hips, "
             "shoulders and arms settle in response. Avoid rigid bilateral symmetry, locked knees and braced "
             "shoulders unless the outfit or the explicit pose calls for a symmetrical composition. "
@@ -1221,25 +1324,21 @@ def plan_outfit_pose(
             "observations. Return this exact JSON shape, repeating the entire candidate object three times and "
             "completing every field independently for each candidate. Never put scores or requires_face_reconstruction "
             "at the root. Replace the example scores with evaluated values. Keep each direction under 150 characters. "
-            + json.dumps({"candidates": [candidate_format]})
+            + director_instruction + json.dumps({"candidates": [candidate_format]})
             + " Scores are integers from 0 to 5. A 4 means clearly compatible with the visible evidence, "
             "5 means excellent, and 3 or less "
             "means doubtful or worse. Evaluate identity, face_angle and head_alignment against the original user's "
             "portrait observations in the text, never against the pose reference photo. Score a pose highly in these "
-            "categories when it retains the observed face and supports its orientation with a natural neck and shoulder "
-            "connection, even if the pose reference subject has a different face or head angle. Score low only when "
+            "categories when it retains the observed facial geometry through a compatible orientation with a natural neck "
+            "and shoulder connection. Subtle head and gaze changes can score highly. Score low only when "
             "the candidate direction makes a check doubtful. Flag poses needing major head rotation, new facial features or unnatural "
             "neck alignment as requiring face reconstruction. Score candidates independently and candidly. "
             "When pose_reference_cues are supplied, translate the usable cues to this original portrait and outfit. "
             "Score reference_match on how closely the pose and photography follow those cues.",
-            json.dumps({"garments": selected_garments, "accessories": selected_accessories,
-                        "occasion": occasion, "pose_preference": pose_preference,
-                        "variation": pose_variant, "observed_build": body_proportions,
-                        "observed_head_orientation": head_orientation, "portrait": portrait_profile,
-                        "photography_style": photography, "required_shot_framing": framing,
-                        "footwear": footwear, "pose_reference_cues": cues}, ensure_ascii=False),
+            request_context,
             api_key, model, base_url,
-            max_tokens=1700,
+            max_tokens=2500 if visual else 1700,
+            json_schema=director_schema,
         )
         candidates = result.get("candidates")
         if not isinstance(candidates, list):
@@ -1257,12 +1356,44 @@ def plan_outfit_pose(
             ):
                 continue
             direction = ". ".join(shorten(candidate[field], width=160, placeholder="").rstrip(".") for field in fields[:-1]) + "."
+            presentation = {}
+            footwear_compatible = True
+            if visual:
+                reference = candidate.get("reference_id")
+                photos = candidate.get("photography")
+                shoes = candidate.get("footwear")
+                if (
+                    not isinstance(reference, str)
+                    or (reference != "uploaded" if cues else reference not in POSE_REFERENCES)
+                    or not isinstance(photos, dict)
+                    or any(not isinstance(photos.get(key), str) or not photos[key].strip()
+                           for key in photography_fields)
+                    or not isinstance(shoes, dict)
+                    or shoes.get("source") not in ("user_provided", "original_preserved", "ai_selected", "not_required")
+                    or shoes.get("visibility") not in ("full", "partial", "hidden", "not_applicable")
+                    or any(not isinstance(shoes.get(key), str) for key in ("description", "reason"))
+                    or (shoes["source"] == "ai_selected" and not shoes["description"].strip())
+                ):
+                    continue
+                presentation = {
+                    "reference_id": reference,
+                    "photography": {key: shorten(photos[key], width=145, placeholder="") for key in photography_fields},
+                    "footwear": {key: shorten(shoes[key], width=140, placeholder="")
+                                 for key in ("source", "description", "visibility", "reason")},
+                }
+                # Visibility describes the planned shot, independent of whether shoes are added.
+                footwear_compatible = not (
+                    full_foot_frame
+                    and shoes["visibility"] in ("hidden", "not_applicable")
+                )
             eligible = (
                 not reconstruction
                 and all(scores[key] >= threshold for key, threshold in minimums.items())
                 and (_has_bag_reference(selected_accessories) or not _BAG_TERMS.search(direction))
+                and footwear_compatible
             )
             assessed.append({
+                **presentation,
                 "direction": direction, "rationale": candidate["rationale"].strip()[:250],
                 "scores": {key: scores[key] for key in weights}, "eligible": bool(eligible),
                 "requires_face_reconstruction": reconstruction,
@@ -1274,6 +1405,8 @@ def plan_outfit_pose(
         if not ranked:
             return fallback
         comparable = [item for item in ranked if item["score"] >= ranked[0]["score"] - 2]
+        fresh = [item for item in comparable if item.get("reference_id") not in pose_history]
+        comparable = fresh or comparable
         selected = comparable[pose_variant % len(comparable)]
         if pose_diagnostics is not None:
             pose_diagnostics["selected"] = selected

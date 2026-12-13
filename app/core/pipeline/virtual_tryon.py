@@ -11,7 +11,7 @@ from dataclasses import asdict
 import logging
 import os
 from pathlib import Path
-import secrets
+from textwrap import shorten
 import time
 from typing import Any, Callable
 import uuid
@@ -22,11 +22,13 @@ from PIL import Image, ImageFilter
 logger = logging.getLogger(__name__)
 
 from app.core.ai_generation.flux1_client import (
-    FLUX1_MODEL_LABEL, FLUX1_PARALLEL_JOBS, FluxGenerationError, generate_image_via_flux1, is_flux1_configured,
+    FLUX1_MODEL_LABEL, FLUX1_PARALLEL_JOBS, FluxGenerationError, format_flux_prompt,
+    generate_image_via_flux1, is_flux1_configured,
 )
 from app.core.ai_generation.flux1_models import DEFAULT_TRYON_MODEL, FLUX_IMAGE_MODELS
 from app.core.ai_generation.flux1_reference_urls import stage_flux_reference_urls
 from app.core.ai_generation.tryon_metrics import count_tryon_event, submit_tryon_work
+from app.core.ai_generation.tryon_pose_references import POSE_REFERENCES, local_head_geometry, local_pose_geometry, pose_distance
 from app.core.ai_generation.tryon_stylist import (
     analyze_wardrobe_and_plan_tryon,
     detect_tryon_face,
@@ -37,7 +39,7 @@ from app.core.image_processing import image_to_base64_data_uri, load_image_bytes
 from app.core.pipeline.pipeline_config import OUTPUT_DIR
 from app.core.pipeline.tryon_identity import portrait_context_crop
 from app.core.pipeline.tryon_quality import (
-    build_tryon_prompt, plan_outfit, prepare_product_reference, review_tryon_outfit,
+    apply_footwear_direction, build_tryon_prompt, plan_outfit, prepare_product_reference, review_tryon_outfit,
 )
 
 TRYON_OUTPUT_WIDTH = int(os.getenv("TRYON_OUTPUT_WIDTH", "1536"))
@@ -301,6 +303,8 @@ def process_virtual_tryon_pipeline(
     output_dir: Path | None = None,
     benchmark_models: tuple[str, ...] = (),
     pose_reference_bytes: bytes | None = None,
+    pose_history: tuple[str, ...] = (),
+    previous_pose_landmarks: dict | None = None,
 ) -> dict[str, Any]:
     """Run full virtual try-on pipeline: analyze wardrobe -> plan combinations -> synthesize try-on looks."""
     if not garment_entries:
@@ -317,7 +321,10 @@ def process_virtual_tryon_pipeline(
     job_id = uuid.uuid4().hex[:12]
     save_dir = OUTPUT_DIR if output_dir is None else output_dir
     retries = _retry_limit()
-    first_variant = secrets.randbelow(12) if pose_variant is None else pose_variant
+    first_variant = pose_variant or 0
+    prompt_limit = min(FLUX_IMAGE_MODELS[model].prompt_limit for model in model_ids)
+    if benchmark_models:
+        prompt_limit = min(prompt_limit, 3000)
 
     def report(stage: str, **details: Any):
         if progress:
@@ -338,6 +345,8 @@ def process_virtual_tryon_pipeline(
 
     avatar_rgb = load_image_bytes(avatar_bytes, normalize_color=True)
     pose_reference = load_image_bytes(pose_reference_bytes, normalize_color=False) if pose_reference_bytes else None
+    source_geometry = local_pose_geometry(avatar_rgb)
+    uploaded_geometry = local_pose_geometry(pose_reference) if pose_reference is not None else {}
     garments = _decode_group_entries(garment_entries)
     accessories = _decode_group_entries(accessory_entries or [])
 
@@ -381,6 +390,7 @@ def process_virtual_tryon_pipeline(
         "eyewear_on_face": plan.get("eyewear_on_face"),
         **plan.get("portrait_geometry", {}),
     }
+    portrait_profile["local_head_geometry"] = local_head_geometry(avatar_rgb)
     report(
         "Wardrobe analyzed", garments=plan["garments"], original_clothing=plan.get("visible_clothing", {}),
         source_framing=plan.get("source_framing", "unknown"), head_orientation=plan.get("head_orientation", ""),
@@ -395,6 +405,9 @@ def process_virtual_tryon_pipeline(
         selected_a_meta = [acc_by_idx[i] for i in a_indices]
         look_occasion = combo.get("occasion") or occasion
         outfit = plan_outfit(plan, selected_g_meta, selected_a_meta, look_occasion)
+        garment_images = [garments[i]["image"] for i in g_indices]
+        accessory_images = [accessories[i]["image"] for i in a_indices]
+        products = garment_images + accessory_images
         variant = first_variant + combo_idx
         pose_diagnostics: dict[str, Any] = {}
 
@@ -411,10 +424,24 @@ def process_virtual_tryon_pipeline(
             framing=outfit.framing,
             pose_diagnostics=pose_diagnostics,
             pose_reference=pose_reference,
+            visual_subject=avatar_rgb,
+            visual_products=products,
+            visual_context={
+                "source_landmarks": source_geometry,
+                "uploaded_reference_landmarks": uploaded_geometry,
+                "preserved_clothing": outfit.preserved_clothing,
+                "hem_can_hide_shoes": outfit.covers_footwear,
+                "user_styling_note": (custom_prompt or "")[:180],
+            },
+            pose_history=pose_history,
         )
-        garment_images = [garments[i]["image"] for i in g_indices]
-        accessory_images = [accessories[i]["image"] for i in a_indices]
-        products = garment_images + accessory_images
+        director = pose_diagnostics.get("selected", {})
+        outfit = apply_footwear_direction(outfit, director.get("footwear"))
+        reference_id = director.get("reference_id")
+        reference = POSE_REFERENCES.get(reference_id)
+        target_geometry = uploaded_geometry if reference_id == "uploaded" else (reference or {}).get("geometry", {})
+        if pose_plan["source"] != "ai_outfit_pose":
+            report("Fashion planning unavailable", look=combo_idx + 1, fallback=pose_reference is None)
         garment_references = garment_images if benchmark_models else [
             prepare_product_reference(image, item) for image, item in zip(garment_images, selected_g_meta)
         ]
@@ -425,11 +452,17 @@ def process_virtual_tryon_pipeline(
             face_ref = len(condition_images)
         base_prompt = build_tryon_prompt(
             outfit, plan, pose_plan["direction"], look_occasion, photography_style, custom_prompt, face_ref,
+            photography_direction=director.get("photography"),
+            character_limit=prompt_limit - (500 if retries and not benchmark_models else 0),
         )
         prompt_text = base_prompt
         report("Outfit and pose planned", look=combo_idx + 1, outfit=asdict(outfit), pose=pose_plan,
-               pose_reason=pose_plan.get("rationale") or "Compatible pose scoring unavailable. Keep the source head angle.",
+               pose_reason=pose_plan.get("rationale") or "Using conservative source-compatible directions.",
                pose_compatibility=pose_diagnostics, photography=photography_style,
+               photography_direction=director.get("photography"),
+               pose_reference=reference_id,
+               reference_study=reference,
+               expected_landmarks=target_geometry,
                pose_reference_status=(
                    "used" if pose_plan["source"] == "ai_outfit_pose" else "unavailable"
                ) if pose_reference is not None else None,
@@ -447,10 +480,22 @@ def process_virtual_tryon_pipeline(
                 return generate_image_via_flux1(
                     reference_image=condition_images, prompt=prompt, width=out_w, height=out_h,
                     model_id=model_id, baseline=baseline, reference_urls=urls,
+                    strict_prompt=True,
+                    on_submit_prompt=(
+                        lambda text: report("Provider prompt submitted", model_id=model_id, prompt=text)
+                    ) if progress else None,
                 )
 
         def review_outfit(image):
-            return review_tryon_outfit(avatar_rgb, image, products, outfit, pose=pose_plan["direction"])
+            assessment = review_tryon_outfit(avatar_rgb, image, products, outfit, pose=pose_plan["direction"])
+            if progress:
+                actual = local_pose_geometry(image)
+                assessment.update(
+                    observed_landmarks=actual,
+                    reference_pose_distance=pose_distance(target_geometry, actual),
+                    previous_pose_distance=pose_distance(previous_pose_landmarks or {}, actual),
+                )
+            return assessment
 
         if benchmark_models:
             results = []
@@ -492,7 +537,11 @@ def process_virtual_tryon_pipeline(
             if attempt:
                 count_tryon_event("retries")
             report("Generating image", look=combo_idx + 1, attempt=attempt + 1, prompt=prompt_text)
-            out_img, gpu_meta = render(production_model, prompt_text)
+            try:
+                out_img, gpu_meta = render(production_model, prompt_text)
+            except (RuntimeError, ValueError) as exc:
+                report("Renderer failed", look=combo_idx + 1, error=str(exc))
+                raise
             credits = gpu_meta.get("credits")
             if type(credits) is int:
                 count_tryon_event("provider_credits", credits)
@@ -513,8 +562,8 @@ def process_virtual_tryon_pipeline(
                 return None, "outfit_review_unavailable" if face_review == "accepted" and reason == "review_unavailable" else reason
             if face_review != "accepted":
                 correction = (
-                    f"Face review found {face_review.replace('_', ' ')}. Use the source facial anatomy, expression "
-                    "and observed orientation. Adjust the body stance and camera to that head angle, keeping the "
+                    f"Face review found {face_review.replace('_', ' ')}. Use the source facial anatomy and recognizable expression. "
+                    "Adjust the head and camera together while keeping the "
                     "whole face and jaw-to-neck connection visible and lit with the body."
                 )
             else:
@@ -526,7 +575,11 @@ def process_virtual_tryon_pipeline(
                 ]
                 correction = ("Correct only the reported issues against the numbered references. "
                               "Keep the verified identity and garment details. " + " ".join(corrections))
-            prompt_text = f"{base_prompt}\nCorrection from candidate review: {correction}"
+            correction_header = "\nCorrection from candidate review: "
+            spare = prompt_limit - len(format_flux_prompt(base_prompt)) - len(correction_header)
+            prompt_text = base_prompt + correction_header + shorten(
+                format_flux_prompt(correction), width=spare, placeholder="",
+            )
 
         save_dir.mkdir(parents=True, exist_ok=True)
         out_filename = f"{job_id}_look_{combo_idx + 1:03d}.png"

@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import time
+from typing import Callable
 from uuid import uuid4
 
 import httpx
@@ -39,6 +40,10 @@ def is_flux1_configured() -> bool:
     return bool(os.getenv("FLUX1_API_KEY", "").strip())
 
 
+def format_flux_prompt(prompt: str) -> str:
+    return re.sub(r"<image(\d+)>", r"reference image \1", prompt).strip()
+
+
 def generate_image_via_flux1(
     *,
     reference_image: Image.Image | list[Image.Image],
@@ -51,6 +56,8 @@ def generate_image_via_flux1(
     model_id: str = _MODEL_ID,
     baseline: bool = False,
     reference_urls: list[str] | None = None,
+    strict_prompt: bool = False,
+    on_submit_prompt: Callable[[str], None] | None = None,
 ) -> tuple[Image.Image, dict]:
     """Submit one edit with the closest supported aspect ratio and requested output canvas."""
     key = os.getenv("FLUX1_API_KEY", "").strip()
@@ -64,12 +71,14 @@ def generate_image_via_flux1(
     if not 1 <= len(references) <= model.max_references:
         raise ValueError(f"{model.label} accepts up to {model.max_references} reference photos.")
 
-    instructions = re.sub(r"<image(\d+)>", r"reference image \1", prompt).strip()
+    instructions = format_flux_prompt(prompt)
     if not instructions:
         raise ValueError("The Flux1.ai prompt must not be empty.")
     exclusions = f"\nAvoid these changes or objects: {negative_prompt[:1000]}." if negative_prompt else ""
     available = min(model.prompt_limit, 3000) - len(exclusions) if baseline else model.prompt_limit - len(exclusions)
     if len(instructions) > available:
+        if strict_prompt:
+            raise ValueError("Try-On prompt exceeds the selected model's request limit.")
         # Keep both the leading reference instructions and the final output constraints.
         head = available * 3 // 4
         tail = available - head - 1
@@ -97,6 +106,8 @@ def generate_image_via_flux1(
             # The same key and request body make a network retry safe for credits.
             for attempt in range(2):
                 try:
+                    if attempt == 0 and on_submit_prompt is not None:
+                        on_submit_prompt(instructions)
                     response = client.post(_GENERATIONS_URL, headers=submit_headers, content=request_body)
                 except httpx.TransportError:
                     if attempt:
