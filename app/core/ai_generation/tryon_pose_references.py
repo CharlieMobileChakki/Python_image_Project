@@ -248,6 +248,31 @@ def legs_crossed(joints: dict) -> bool | None:
     return hips * ankles < 0
 
 
+def waist_hand_pose(joints: dict) -> str | None:
+    """Recognize the distinct silhouettes of hands together at the waist and arms down."""
+    anchors = ("left_shoulder", "right_shoulder", "left_hip", "right_hip", "left_wrist", "right_wrist")
+    if not all(key in joints for key in anchors):
+        return None
+    ls, rs, lh, rh, lw, rw = (joints[key] for key in anchors)
+    shoulder_width = abs(ls[0] - rs[0])
+    shoulder_y = (ls[1] + rs[1]) / 2
+    hip_y = (lh[1] + rh[1]) / 2
+    torso_height = hip_y - shoulder_y
+    if shoulder_width < .07 or torso_height < .08:
+        return None
+    separation = abs(lw[0] - rw[0]) / shoulder_width
+    low, high = sorted((lw[1], rw[1]))
+    center = (lh[0] + rh[0]) / 2
+    if (
+        separation <= .62 and abs((lw[0] + rw[0]) / 2 - center) <= .30 * shoulder_width
+        and low >= shoulder_y + .62 * torso_height and high <= hip_y + .20 * torso_height
+    ):
+        return "hands_together_at_waist"
+    if separation >= .85 and min(lw[0], rw[0]) < center < max(lw[0], rw[0]) and low >= hip_y + .22 * torso_height:
+        return "arms_down_at_sides"
+    return None
+
+
 def _measure_pose(joints: dict, size: tuple[int, int], depth) -> dict:
     points = {key: np.asarray(value) * size for key, value in joints.items()}
     measurements = {}

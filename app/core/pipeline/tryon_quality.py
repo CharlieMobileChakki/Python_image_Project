@@ -5,6 +5,7 @@ import logging
 import os
 import re
 
+import numpy as np
 from PIL import Image
 
 from app.core.ai_generation.flux1_client import format_flux_prompt
@@ -335,16 +336,48 @@ def _review_unplanned_footwear(lower_frame: Image.Image, api_key: str) -> bool |
     return visible if type(visible) is bool else None
 
 
+def _subject_intersects_studio_floor_edge(output: Image.Image) -> bool:
+    """Find a sustained foreground intersection at the bottom of a smooth studio floor."""
+    sample = output.convert("RGB")
+    sample.thumbnail((256, 512))
+    band = np.asarray(sample, dtype=np.float32)[-max(8, sample.height // 40):]
+    width = sample.width
+    if width < 80 or band.shape[0] < 8:
+        return False
+    side_width = width // 12
+    left, right = band[:, :side_width], band[:, -side_width:]
+    left_floor = np.median(left, axis=1, keepdims=True)
+    right_floor = np.median(right, axis=1, keepdims=True)
+    if (np.max(np.abs(left_floor - right_floor)) > 30
+            or np.percentile(np.abs(left - left_floor), 95) > 14
+            or np.percentile(np.abs(right - right_floor), 95) > 14):
+        return False
+    position = np.linspace(0, 1, width)[None, :, None]
+    difference = band - ((1 - position) * left_floor + position * right_floor)
+    contrast = np.max(np.abs(difference), axis=2)
+    # Ordinary neutral contact shadows should not count as the outline of the subject.
+    foreground = (contrast >= 33) & ((np.ptp(difference, axis=2) >= 14) | (contrast >= 80))
+    at_edge = foreground[-1] & (foreground.mean(axis=0) >= .60)
+    run_size = max(5, round(width * .025))
+    return bool(np.any(np.convolve(at_edge.astype(int), np.ones(run_size, dtype=int), mode="valid") == run_size))
+
+
 def _recheck_frame_edges(
     output: Image.Image, lower_frame: Image.Image, footwear: FootwearPlan, api_key: str,
 ) -> dict:
-    """Isolate image-edge coverage when the outfit review conflicts with measured floor space."""
-    return _call_openai_json(
+    """Check the native image borders separately from product and pose fidelity."""
+    bottom_edge = output.crop((0, round(output.height * .85), output.width, output.height))
+    evidence = _call_openai_json(
         "Inspect the original image borders and return only JSON. For full_body_framing, return pass if "
-        "the head is within the image and the visible feet or shoes end above the actual bottom border. "
-        "A trouser cuff covering an ankle, natural overlap, and a floor-length hem above visible ground "
+        "the full figure fits inside all four native image edges, including the entire outline of each exposed "
+        "foot or shoe. A narrow margin still passes when the outline ends inside the image. A trouser cuff "
+        "covering an ankle, natural overlap, and feet naturally hidden under a complete floor-length hem "
         "are acceptable. For garment_coverage, return pass if no garment hem or cuff is cut by an actual "
-        "image boundary. In either field return fail for a visible cutoff and uncertain if not assessable. "
+        "image boundary. For either field mark fail when the native frame cuts through the subject or clothing. "
+        "Mark uncertain if unclear. Missing or different shoes are a footwear finding, separate from framing. "
+        "Inspect the bottom-edge detail closely. Return bottom_edge_cut true if the original bottom edge "
+        "intersects a leg, foot, shoe or garment hem, false if they end above the edge, or null if unclear. "
+        "A shoe or trouser disappearing flush into the bottom border is a cut even when part of it is visible. "
         "Use the lower-body detail to identify actual shoes even if they are pale, small, partly hidden by "
         "trousers, or raised off the floor. Return footwear_visible true if any shoe is visible, false if there "
         "are clearly no shoes, or null when unsure. For footwear_accuracy compare only visible footwear "
@@ -353,9 +386,13 @@ def _recheck_frame_edges(
         + _vision_message_for_image(
             "Detail of the same candidate's lower body. Its top edge is artificial. Its bottom is the original image edge.",
             lower_frame, 1100,
+        )
+        + _vision_message_for_image(
+            "Magnified strip of the candidate's original bottom edge. Look for shoes or the person continuing "
+            "outside the picture. The bottom of this strip is the true frame boundary.", bottom_edge, 1200,
         ),
         api_key, os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini"),
-        os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/"), max_tokens=120,
+        os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/"), max_tokens=150,
         json_schema={
             "name": "frame_edges", "strict": True,
             "schema": {
@@ -363,13 +400,18 @@ def _recheck_frame_edges(
                 "properties": {
                     **{key: {"type": "string", "enum": list(REVIEW_STATES)}
                        for key in ("full_body_framing", "garment_coverage")},
+                    "bottom_edge_cut": {"type": ["boolean", "null"]},
                     "footwear_visible": {"type": ["boolean", "null"]},
                     "footwear_accuracy": {"type": "string", "enum": [*REVIEW_STATES, "not_applicable"]},
                 },
-                "required": ["full_body_framing", "garment_coverage", "footwear_visible", "footwear_accuracy"],
+                "required": ["full_body_framing", "garment_coverage", "bottom_edge_cut",
+                             "footwear_visible", "footwear_accuracy"],
             },
         },
     )
+    if evidence.get("bottom_edge_cut") is True:
+        evidence["full_body_framing"] = "fail"
+    return evidence
 
 
 def _recheck_reference_pose(
@@ -560,12 +602,12 @@ def review_tryon_outfit(
         if outfit.needs_full_length:
             additional_checks["full_body_framing"] = {"type": "string", "enum": list(REVIEW_STATES)}
             reference_instruction += (
-                ' Return "full_body_framing" as pass only when the full head-to-ground shot shows the complete '
-                'feet or shoes within the image with visible ground between them and the bottom edge. Mark fail '
-                'if either ankle, heel, toe or shoe is cut off, including when a studio border surrounds the crop. '
+                ' Return "full_body_framing" as pass when the full figure fits inside all four original image edges. '
+                'A narrow margin passes when the exposed feet or shoes are complete. Mark fail when the original '
+                'image edge cuts through the figure, including when a studio border surrounds a clipped render. '
                 'A trouser cuff naturally covering an ankle, overlapping feet, or a floor-length hem is fine when '
-                'ground under the figure is visible. Mark uncertain when the crop cannot be determined. Describe the missing '
-                'coverage in issues. Seeing the trouser cuffs alone does not establish full-body coverage.'
+                'the outline is complete. Mark uncertain when the crop cannot be determined. Describe the missing '
+                'coverage in issues. Judge the choice and presence of footwear separately.'
             )
     images += _vision_message_for_image(
         "LAST PHOTO: original user before try-on. The candidate must preserve these compatible visible garments: "
@@ -674,24 +716,35 @@ def review_tryon_outfit(
         floor_margin = (measured_pose or {}).get("body", {}).get("margin_below_lowest_visible_foot")
         distance = (reference_geometry or {}).get("joint_distance")
         pose_recheck_needed = distance is not None and distance <= .10
-        disagrees_on_crop = (
-            floor_margin is not None and floor_margin >= .03
-            and (result.get("full_body_framing") != "pass" or result["garment_coverage"] != "pass")
+        framing = result.get("full_body_framing")
+        feet_unconfirmed = not outfit.covers_footwear and (
+            floor_margin is None or floor_margin < .015
+            or not {"left_foot", "right_foot"} <= (landmarks or {}).keys()
         )
         expected_shoes = outfit.allows_footwear and outfit.footwear.visibility == "full"
-        if "full_body_framing" in additional_checks and (disagrees_on_crop or (expected_shoes and not result["footwear_visible"])):
+        if "full_body_framing" in additional_checks and (
+            framing != "pass" or result["garment_coverage"] != "pass"
+            or feet_unconfirmed or (expected_shoes and not result["footwear_visible"])
+        ):
+            intersects_edge = (
+                feet_unconfirmed and not outfit.reference_prop and _subject_intersects_studio_floor_edge(output)
+            )
+            if intersects_edge:
+                result["full_body_framing"] = "fail"
+                findings["issues"].append("The subject intersects the original bottom edge of the studio image.")
             try:
                 frame_evidence = _recheck_frame_edges(output, lower_frame, outfit.footwear, api_key)
             except Exception as exc:
                 logger.warning("Try-on frame recheck unavailable (%s).", type(exc).__name__)
             else:
-                framing_corrected = (result.get("full_body_framing") != "pass"
-                                     and frame_evidence.get("full_body_framing") == "pass")
+                checked_framing = "fail" if intersects_edge else frame_evidence.get("full_body_framing")
+                framing_corrected = framing != "pass" and checked_framing == "pass"
                 shoes_corrected = (expected_shoes and not result["footwear_visible"]
                                    and frame_evidence.get("footwear_visible") is True)
-                for check in ("full_body_framing", "garment_coverage"):
-                    if frame_evidence.get(check) == "pass":
-                        result[check] = "pass"
+                if checked_framing in ("pass", "fail") or (checked_framing == "uncertain" and framing != "pass"):
+                    result["full_body_framing"] = checked_framing
+                if frame_evidence.get("garment_coverage") == "pass":
+                    result["garment_coverage"] = "pass"
                 if shoes_corrected:
                     result["footwear_visible"] = True
                     if outfit.footwear.source == "ai_selected" and result.get("footwear_accuracy") in (None, "uncertain", "not_applicable"):

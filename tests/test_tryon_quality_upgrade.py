@@ -5,7 +5,7 @@ from time import monotonic, sleep
 from unittest.mock import Mock
 
 from fastapi.testclient import TestClient
-from PIL import Image
+from PIL import Image, ImageDraw
 import pytest
 
 from app.core.ai_generation import tryon_stylist as stylist
@@ -33,6 +33,18 @@ def test_full_body_canvas_retains_provider_top_and_bottom():
     result = fit_full_body_frame(native, (80, 80))
     assert result.size == (80, 80)
     assert result.getpixel((40, 79))[0] > result.getpixel((40, 79))[1]
+
+
+def test_studio_bottom_edge_distinguishes_a_cut_shoe_from_a_complete_shoe_and_shadow():
+    floor = Image.new("RGB", (180, 300), "#e3e0dc")
+    shadow = ImageDraw.Draw(floor)
+    shadow.rectangle((44, 288, 108, 299), fill="#b6b3af")
+    complete = floor.copy()
+    ImageDraw.Draw(complete).rectangle((67, 270, 95, 292), fill="#9b673d")
+    clipped = floor.copy()
+    ImageDraw.Draw(clipped).rectangle((67, 270, 95, 299), fill="#9b673d")
+    assert not tryon_quality._subject_intersects_studio_floor_edge(complete)
+    assert tryon_quality._subject_intersects_studio_floor_edge(clipped)
 
 
 def test_pose_library_is_broad_and_maps_have_no_person_palette():
@@ -439,14 +451,12 @@ def test_full_body_pose_checks_native_crop_before_saving(engine, monkeypatch, tm
         kwargs["on_native_image"](next(native_frames))
         return engine.return_value
 
-    def measured(image):
-        measurements = {"margin_below_lowest_visible_foot": .005} if image is cropped else {}
-        return {"landmarks": {}, "measurements": measurements, "status": "measured"}
-
     monkeypatch.setattr(pipeline, "plan_outfit_pose", planned)
-    monkeypatch.setattr(pipeline, "local_pose_analysis", measured)
     monkeypatch.setenv("TRYON_QUALITY_RETRIES", str(retries))
     engine.side_effect = rendered
+    pipeline.review_tryon_outfit.side_effect = lambda source, image, *args, **kwargs: {
+        "status": "pose_framing_mismatch" if image is cropped else "accepted",
+    }
     def try_on():
         return pipeline.process_virtual_tryon_pipeline(
             photo((120, 80, 50)), [garment("Blue blazer")], pose_reference_bytes=photo((25, 50, 110)),
@@ -456,7 +466,7 @@ def test_full_body_pose_checks_native_crop_before_saving(engine, monkeypatch, tm
         try_on()
         assert "Step the camera back" in engine.call_args.kwargs["prompt"]
     else:
-        with pytest.raises(RuntimeError, match="full-body framing with feet and footwear"):
+        with pytest.raises(RuntimeError, match="crop that cut off part of the body"):
             try_on()
 
     first = engine.call_args_list[0]
@@ -551,9 +561,35 @@ def test_review_checks_visual_references_and_rejects_contradictory_acceptance(mo
     ]
     assert tryon_quality.review_tryon_outfit(
         image, image, [image], full_pose, pose_reference=pose_photo, reference_head_to_floor=True,
-        measured_pose={"body": {"margin_below_lowest_visible_foot": .05}},
     )["status"] == "accepted"
     assert "Uncropped candidate" in vision.call_args.args[1][0]["text"]
+    for verified_framing, expected in (("pass", "accepted"), ("fail", "pose_framing_mismatch")):
+        vision.side_effect = [
+            {**vision.return_value, "full_body_framing": "pass"},
+            {"full_body_framing": verified_framing, "garment_coverage": "pass"},
+        ]
+        assert tryon_quality.review_tryon_outfit(
+            image, image, [image], full_pose, pose_reference=pose_photo, reference_head_to_floor=True,
+            measured_pose={"body": {"margin_below_lowest_visible_foot": .005}},
+        )["status"] == expected
+    vision.side_effect = [
+        {**vision.return_value, "full_body_framing": "fail"},
+        {"full_body_framing": "uncertain", "garment_coverage": "pass"},
+    ]
+    assert tryon_quality.review_tryon_outfit(
+        image, image, [image], full_pose, pose_reference=pose_photo, reference_head_to_floor=True,
+    )["status"] == "pose_framing_unavailable"
+    clipped = Image.new("RGB", (180, 300), "#e3e0dc")
+    ImageDraw.Draw(clipped).rectangle((67, 270, 95, 299), fill="#9b673d")
+    vision.side_effect = [
+        {**vision.return_value, "full_body_framing": "pass"},
+        {"full_body_framing": "pass", "garment_coverage": "pass"},
+    ]
+    reviewed = tryon_quality.review_tryon_outfit(
+        image, clipped, [image], full_pose, pose_reference=pose_photo, reference_head_to_floor=True,
+    )
+    assert reviewed["status"] == "pose_framing_mismatch"
+    assert "original bottom edge" in reviewed["issues"][0]
     vision.side_effect = None
     vision.side_effect = [
         {**vision.return_value, "full_body_framing": "pass", "footwear_visible": False,

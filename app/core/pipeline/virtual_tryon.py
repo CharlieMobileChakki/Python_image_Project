@@ -592,14 +592,9 @@ def process_virtual_tryon_pipeline(
                 } if pose_reference is not None else None,
                 landmarks=actual["landmarks"],
             )
-            if assessment["status"] == "accepted" and pose_reference is not None:
-                floor_margin = actual["measurements"].get("margin_below_lowest_visible_foot")
-                if outfit.needs_full_length and not outfit.covers_footwear and floor_margin is not None and floor_margin < .015:
-                    assessment = {**assessment, "status": "pose_framing_mismatch",
-                                  "issues": ["Insufficient floor below the feet."]}
-                elif observed_crossing is not None and crossing != observed_crossing:
-                    assessment = {**assessment, "status": "pose_mismatch",
-                                  "issues": ["Leg crossing differs from the reference."]}
+            if assessment["status"] == "accepted" and observed_crossing is not None and crossing != observed_crossing:
+                assessment = {**assessment, "status": "pose_mismatch",
+                              "issues": ["Leg crossing differs from the reference."]}
             if progress:
                 assessment.update(
                     observed_landmarks=actual["landmarks"],
@@ -825,8 +820,10 @@ def process_virtual_tryon_pipeline(
         for index, (look, reason) in enumerate(checked_looks) if look is None
     ]
     if rejected_looks and not generated_looks:
-        if any(item["reason"].startswith("pose_framing_") for item in rejected_looks):
-            raise RuntimeError("Virtual Try-On could not verify full-body framing with feet and footwear in view. Please retry.")
+        if any(item["reason"] == "pose_framing_mismatch" for item in rejected_looks):
+            raise RuntimeError("Virtual Try-On rendered a crop that cut off part of the body. Please retry for a full-body shot.")
+        if any(item["reason"] == "pose_framing_unavailable" for item in rejected_looks):
+            raise RuntimeError("Virtual Try-On could not determine whether the full figure was inside the frame. Please retry.")
         if any(item["reason"].startswith("pose_") for item in rejected_looks):
             raise RuntimeError("Virtual Try-On could not verify a match to the uploaded pose reference. Please retry.")
         if any(item["reason"] == "accessory_mismatch" for item in rejected_looks):
