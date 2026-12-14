@@ -44,6 +44,8 @@ Seedream 5.0 Flash charges 3 credits per generated image. Two separate generated
 
 Try-On builds a look from compatible uploaded garments and preserves compatible clothing visible in the original photo. If the source does not show a missing slot, the pipeline favors framing around that area. It uses discreet neutral coverage only when needed. One look is generated when `max_combinations` is omitted. Explicit requests can still specify up to four alternatives.
 
+Upload jewelry in the Try-On `accessories` field for any portrait. Try-On checks the supplied design and wearing position, including each component of a set. Necklaces should sit around the neck, earrings should attach at the earlobes, and bangles should encircle visible wrists. A missing or incorrectly worn item can use the configured correction budget.
+
 ## Hosted generation
 
 Try-On uses one OpenAI planning request per look to inspect the portrait and selected

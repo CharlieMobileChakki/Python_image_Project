@@ -10,6 +10,7 @@ import pytest
 
 from app.core.ai_generation import tryon_stylist as stylist
 from app.core.ai_generation.flux1_client import fit_full_body_frame
+from app.core.ai_generation.tryon_accessories import accessory_wear, jewelry_components
 from app.core.ai_generation.tryon_pose_references import POSE_REFERENCES, neutral_pose_map
 from app.core.pipeline import tryon_identity, tryon_quality, virtual_tryon as pipeline
 
@@ -139,6 +140,140 @@ def test_footwear_respects_garment_framing_and_selected_shoes(titles, accessorie
     assert outcome.footwear.visibility == visibility
     if source == "user_provided":
         assert outcome.footwear.style == "Brown boots"
+
+
+@pytest.mark.parametrize(("avatar_gender", "jewelry_gender"), [("male", "women"), ("female", "men")])
+def test_uploaded_jewelry_is_worn_on_both_avatar_genders(avatar_gender, jewelry_gender, engine, monkeypatch):
+    from app.api import virtual_tryon as route
+    from app.main import app
+
+    base_analysis = pipeline.analyze_wardrobe_and_plan_tryon
+    original_analyze = stylist._analyze_accessory_single
+    fixtures = {
+        "set.png": {
+            "accessory_type": "jewelry set", "title": "Gold necklace and earrings", "body_placement": "held in hand",
+            "jewelry_components": [{"kind": "necklace", "count": 1}, {"kind": "earrings", "count": 2}],
+            "product_box_2d": [220, 220, 780, 780],
+        },
+        "chudi.png": {"accessory_type": "chudi", "title": "Gold chudi", "body_placement": "around waist"},
+    }
+
+    def planned(**kwargs):
+        plan = base_analysis(**kwargs)
+        items = []
+        for entry in kwargs["accessories"]:
+            vision = Mock(return_value={**fixtures[entry["filename"]], "target_gender": jewelry_gender})
+            with monkeypatch.context() as patch:
+                patch.setattr(stylist, "_call_openai_json", vision)
+                items.append(original_analyze(entry, "test-key", "test-model", "https://example.test"))
+        plan["avatar_gender"], plan["accessories"] = avatar_gender, items
+        plan["combinations"] = stylist._build_deterministic_combinations(plan["garments"], items, 1, "smart_casual")
+        return plan
+
+    async def read(upload, expected="product"):
+        return await upload.read()
+
+    monkeypatch.setattr(route, "validate_and_read_image", read)
+    monkeypatch.setattr(pipeline, "analyze_wardrobe_and_plan_tryon", planned)
+    client = TestClient(app)
+    response = client.post("/api/virtual-tryon", files=[
+        ("avatar", ("avatar.png", photo((100, 60, 40)), "image/png")),
+        ("tops", ("shirt.png", photo((20, 30, 50)), "image/png")),
+        ("accessories", ("set.png", photo((200, 180, 50)), "image/png")),
+        ("accessories", ("chudi.png", photo((150, 130, 70)), "image/png")),
+    ], data={"include_base64": "false"})
+    assert response.status_code == 200, response.text
+    look = response.json()["combinations"][0]
+    assert look["selected_accessory_indices"] == [0, 1]
+    assert "around the neck" in look["accessory_details"][0]["body_placement"]
+    assert "earlobes" in look["accessory_details"][0]["body_placement"]
+    assert "encircling the wrist" in look["accessory_details"][1]["body_placement"]
+    assert "exactly 2 supplied pieces" in engine.call_args.kwargs["prompt"]
+    assert "wear this set on exactly one wrist" in engine.call_args.kwargs["prompt"]
+    assert engine.call_args.kwargs["compact_reference"]
+    assert engine.call_args.kwargs["reference_image"][2].width < 256
+    assert "_product_box_2d" not in response.json()["accessory_catalog"][0]
+
+
+def test_unverified_accessories_fail_review_and_name_the_correct_wear_position(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    monkeypatch.setattr(tryon_quality, "detect_tryon_face", lambda image: (65, 30, 125, 95))
+    image = Image.new("RGB", (200, 330))
+    top = {"role": "top", "title": "Open collar shirt", "garment_index": 0}
+    accessories = [
+        {"accessory_index": 0, "accessory_type": "earrings", "title": "Gold pair"},
+        {"accessory_index": 1, "accessory_type": "chudi", "title": "Gold chudi"},
+    ]
+    outfit = tryon_quality.plan_outfit({"garments": [top]}, [top], accessories)
+    result = {
+        **dict.fromkeys(tryon_quality.CORE_CHECKS + tryon_quality.INTEGRATION_CHECKS, "pass"),
+        "missing": [], "unexpected": [], "issues": [], "footwear_visible": False,
+        "pose": "suitable", "layering": "pass", "professional_pose": "pass", "footwear_accuracy": "not_applicable",
+        "accessory_wearing": [{"accessory_index": 0, "status": "fail", "issue": "Earrings hanging from the necklace."}],
+    }
+    vision = Mock(return_value=result)
+    monkeypatch.setattr(tryon_quality, "_call_openai_json", vision)
+    kwargs = {"landmarks": {"left_wrist": (.3, .6), "right_wrist": (.7, .62)}}
+    failed = tryon_quality.review_tryon_outfit(image, image, [image, image, image], outfit, **kwargs)
+    assert failed["status"] == "accessory_mismatch"
+    assert "earlobes" in failed["issues"][0]
+    assert "encircling the wrist" in failed["issues"][1]
+    labels = [block["text"] for block in vision.call_args.args[1] if block["type"] == "text"]
+    assert any("both ears, neck" in label for label in labels)
+    assert any("right wrist" in label for label in labels)
+    result["accessory_wearing"] = [
+        {"accessory_index": 0, "status": "pass", "issue": ""},
+        {"accessory_index": 1, "status": "pass", "issue": "", "bangle_wrists": 2, "bangle_count": 6},
+    ]
+    duplicate = tryon_quality.review_tryon_outfit(image, image, [image, image, image], outfit, **kwargs)
+    assert duplicate["status"] == "accessory_mismatch"
+    assert "Expected the supplied bangles on 1 wrist" in duplicate["issues"][0]
+    result["accessory_wearing"][1].update(bangle_wrists=1, bangle_count=3)
+    assert tryon_quality.review_tryon_outfit(image, image, [image, image, image], outfit, **kwargs)["status"] == "accepted"
+
+
+def test_single_earring_and_chain_strap_keep_their_distinct_placements():
+    single = {"accessory_type": "earrings", "jewelry_components": [{"kind": "earring", "count": 1}]}
+    assert "one visible earlobe" in accessory_wear(single)
+    assert jewelry_components({"accessory_type": "handbag", "title": "Gold chain strap handbag"}) == []
+    assert jewelry_components({"accessory_type": "nose ring"})[0]["kind"] == "nose_ring"
+
+
+def test_independent_bangle_count_can_override_a_passing_first_review(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    monkeypatch.setattr(tryon_quality, "detect_tryon_face", lambda image: None)
+    image = Image.new("RGB", (200, 330))
+    top = {"role": "top", "title": "Shirt", "garment_index": 0}
+    item = {"accessory_index": 0, "title": "Gold chudi", "accessory_type": "chudi",
+            "jewelry_components": [{"kind": "bangles", "count": 3, "wrists": 1}]}
+    outfit = tryon_quality.plan_outfit({"garments": [top]}, [top], [item])
+    result = {
+        **dict.fromkeys(tryon_quality.CORE_CHECKS + tryon_quality.INTEGRATION_CHECKS, "pass"),
+        "missing": [], "unexpected": [], "issues": [], "footwear_visible": False,
+        "pose": "suitable", "layering": "pass", "professional_pose": "pass", "footwear_accuracy": "not_applicable",
+        "accessory_wearing": [{"accessory_index": 0, "status": "pass", "issue": "", "bangle_count": 3, "bangle_wrists": 2}],
+    }
+    independent = {"region_a_count": 4, "region_b_count": 0}
+    vision = Mock(side_effect=[result, independent])
+    monkeypatch.setattr(tryon_quality, "_call_openai_json", vision)
+    reviewed = tryon_quality.review_tryon_outfit(image, image, [image, image], outfit)
+    assert reviewed["status"] == "accessory_mismatch"
+    assert "Expected 3 bangles total" in reviewed["issues"][0]
+    assert reviewed["accessory_wearing"][0]["bangle_count"] == 4
+
+
+def test_accessory_mismatch_uses_configured_correction_budget(engine, monkeypatch, tmp_path):
+    monkeypatch.setenv("TRYON_QUALITY_RETRIES", "1")
+    pipeline.review_tryon_outfit.side_effect = [
+        {"status": "accessory_mismatch", "issues": ["Gold chudi is held in the hand. Place it around the wrist."]},
+        {"status": "accepted"},
+    ]
+    pipeline.process_virtual_tryon_pipeline(
+        photo((120, 80, 50)), [garment("Black shirt")], accessory_entries=[garment("gold chudi")],
+    )
+    assert engine.call_count == 2
+    assert "Place it around the wrist" in engine.call_args.kwargs["prompt"]
+    assert len(list(tmp_path.glob("*.png"))) == 1
 
 
 def test_directed_footwear_respects_supplied_shoes_and_covered_hem():

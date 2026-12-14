@@ -178,7 +178,7 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
         self.assertEqual(looks[0]["selected_accessory_indices"], [])
         self.assertNotIn("complement_top", looks[0])
 
-    def test_stylist_isolated_parallel_vision_and_gender_accessory_filtering(self):
+    def test_stylist_isolated_parallel_vision_and_keeps_supplied_accessories(self):
         from app.core.ai_generation.tryon_stylist import analyze_wardrobe_and_plan_tryon
         from app.core.pipeline.virtual_tryon import prepare_face_identity_ref
 
@@ -210,7 +210,7 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
             elif "ONE standalone fashion accessory" in sys_txt:
                 tag_text = user_content[0]["text"]
                 if "[ACCESSORY_0]" in tag_text:
-                    res = {"accessory_type": "wristwatch", "target_gender": "unisex", "body_placement": "left wrist", "title": "Silver Steel Dress Watch", "design_details": "white dial, black leather strap"}
+                    res = {"accessory_type": "wristwatch", "target_gender": "women", "body_placement": "left wrist", "title": "Silver Steel Dress Watch", "design_details": "white dial, black leather strap"}
                 elif "[ACCESSORY_1]" in tag_text:
                     res = {"accessory_type": "jhumkas", "target_gender": "women", "body_placement": "both earlobes", "title": "Gold Bridal Jhumka Earrings", "design_details": "22K yellow gold bell drops with pearl fringe"}
                 else:
@@ -250,9 +250,9 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
         combo = plan["combinations"][0]
         self.assertEqual(plan["avatar_gender"], "male")
         self.assertEqual(combo["selected_garment_indices"], [0, 1])
-        # Women-only jhumka earrings (1) excluded automatically for male avatar; watch (0) and sneakers (2) kept!
-        self.assertEqual(sorted(combo["selected_accessory_indices"]), [0, 2])
-        self.assertEqual([a["title"] for a in plan["excluded_accessories"]], ["Gold Bridal Jhumka Earrings"])
+        self.assertEqual(sorted(combo["selected_accessory_indices"]), [0, 1, 2])
+        self.assertEqual(plan["excluded_accessories"], [])
+        self.assertIn("earlobes", plan["accessories"][1]["body_placement"])
         self.assertEqual(plan["avatar_face_box_2d"], [100, 350, 380, 650])
         self.assertEqual(plan["original_worn_clothes"], "light blue tropical floral collared shirt")
         self.assertIn("Adidas 3-bar logo", plan["garments"][0]["patterns_and_design"])

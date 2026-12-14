@@ -3,7 +3,7 @@
 Analyzes `[AVATAR]`, each uploaded `[GARMENT_i]`, and each uploaded `[ACCESSORY_j]` in
 strictly isolated parallel single-image Vision calls so clothing worn in the user's
 original avatar photo can NEVER bleed into or replace uploaded garment descriptions.
-Applies gender-aware styling & accessory filtering, defaults to solid jet-black pants
+Uses avatar presentation for styling and preserves supplied accessories, defaults to solid jet-black pants
 when no bottom garment is uploaded, and builds precision Qwen-2.1 multi-image prompts.
 """
 from __future__ import annotations
@@ -26,6 +26,7 @@ import httpx
 from PIL import Image, ImageOps
 
 from app.core.ai_generation.prompt_generator import _encode_image_for_vision
+from app.core.ai_generation.tryon_accessories import JEWELRY_WEAR, accessory_wear, jewelry_components
 from app.core.ai_generation.tryon_metrics import count_tryon_event, submit_tryon_work
 from app.core.ai_generation.tryon_pose_references import POSE_PROPS, retrieve_pose_studies
 
@@ -129,16 +130,16 @@ Return STRICTLY valid JSON:
   "patterns_and_design": "..."
 }"""
 
-ACCESSORY_ANALYSIS_SYSTEM_PROMPT = """You are a luxury accessories catalog director performing a deep pixel-by-pixel inspection of ONE standalone fashion accessory.
+ACCESSORY_ANALYSIS_SYSTEM_PROMPT = """Inspect ONE standalone fashion accessory image. It may show a matching jewelry set.
 
 Identify carefully:
 - `accessory_type`: e.g., "wristwatch", "sneakers", "leather_shoes", "sunglasses", "necklace", "earrings", "jhumkas", "bangles", "kada", "ring", "belt", "handbag", "bracelet", "cap", "heels", "anklet", "dupatta", "stole", "shawl", "scarf".
-- `target_gender`: "men" | "women" | "unisex":
-  * Women-only items: jhumkas, dangling/stud women's earrings, bridal necklaces, chokers, mangalsutra, kundan/pearl haar, bridal/ladies bangle stacks, payal/anklets, women's heels/stiletto sandals, ladies clutch purses, dupattas, chunnis -> "women".
-  * Men's or unisex items: wristwatches, sneakers, loafers/dress shoes, sunglasses, belts, caps, backpacks -> "unisex" (or "men" if distinctly men's oxford/mens kada/necktie).
+- `target_gender`: "men" | "women" | "unisex". Jewelry is wearable by any person. Do not use its style, size, metal, or catalog display to infer gender.
 - `body_placement`: exact natural wearing position (e.g., "left wrist", "worn on both feet", "on face/eyes", "around neck against collarbone", "both earlobes", "around wrist", "around waist", "on ring finger", "draped gracefully over the shoulder and cascading down over the arm and side").
 - `title`: Specific concise title.
-- `design_details`: Exhaustive visual details (case finish, dial color/markers, strap texture/color; shoe upper material, toe box, side stripes/logos, midsole/outsole shape; metal karat luster, stones, lens tint).
+- `design_details`: Visible design, finish, colors, count, and distinctive details. Do not infer gold purity.
+- `jewelry_components`: list every visible jewelry type supplied in the photo, including sets. List each kind once, with kind from necklace, earrings, bangles (including chudi, bracelet and kada), ring, anklet, nose_ring and count equal to the number of visible pieces of that kind or null if unclear. A pair of earrings has count 2; a single earring has count 1. Do not count reflections, watch straps or bag chains as separate pieces. For bangles, set wrists to 2 only if the reference clearly shows a separate matching group for each wrist; otherwise set wrists to 1. For other kinds set wrists to null.
+- `product_box_2d`: tight [ymin, xmin, ymax, xmax] normalized 0..1000 around all parts of the supplied product or set, excluding empty background, stand or unrelated objects where possible. Use null if the full product cannot be localized.
 
 Return STRICTLY valid JSON:
 {
@@ -146,8 +147,34 @@ Return STRICTLY valid JSON:
   "target_gender": "unisex",
   "body_placement": "...",
   "title": "...",
-  "design_details": "..."
+  "design_details": "...",
+  "jewelry_components": [],
+  "product_box_2d": null
 }"""
+
+_ACCESSORY_ANALYSIS_PROPERTIES = {
+    **dict.fromkeys(("accessory_type", "target_gender", "body_placement", "title", "design_details"), {"type": "string"}),
+    "jewelry_components": {
+        "type": "array",
+        "items": {
+            "type": "object", "additionalProperties": False,
+            "properties": {
+                "kind": {"type": "string", "enum": list(JEWELRY_WEAR)},
+                "count": {"type": ["integer", "null"]},
+                "wrists": {"type": ["integer", "null"]},
+            },
+            "required": ["kind", "count", "wrists"],
+        },
+    },
+    "product_box_2d": {"type": ["array", "null"], "items": {"type": "integer"}},
+}
+ACCESSORY_ANALYSIS_SCHEMA = {
+    "name": "tryon_accessory", "strict": True,
+    "schema": {
+        "type": "object", "additionalProperties": False, "properties": _ACCESSORY_ANALYSIS_PROPERTIES,
+        "required": list(_ACCESSORY_ANALYSIS_PROPERTIES),
+    },
+}
 
 COMBO_CURATION_SYSTEM_PROMPT = """You are a celebrity fashion stylist curating complete, modest, head-to-toe outfit combinations from an already-analyzed catalog JSON for the specified `avatar_gender` and `occasion`.
 
@@ -282,15 +309,6 @@ def _normalize_target_gender(raw_gender: str | None, text_blob: str = "") -> str
     if any(k in lowered for k in _MEN_ITEM_HINTS):
         return "men"
     return "unisex"
-
-
-def _is_item_gender_compatible(target_gender: str, avatar_gender: str) -> bool:
-    """Return False when a gendered item clearly belongs to the opposite sex."""
-    if avatar_gender == "male" and target_gender == "women":
-        return False
-    if avatar_gender == "female" and target_gender == "men":
-        return False
-    return True
 
 
 def _default_body_placement(accessory_type: str, filename: str = "") -> str:
@@ -433,15 +451,17 @@ def _build_fallback_garment_item(g: dict[str, Any], idx: int, total: int) -> dic
 def _build_fallback_accessory_item(acc: dict[str, Any], idx: int) -> dict[str, Any]:
     raw_name = str(acc.get("filename") or f"Accessory {idx + 1}")
     stem = os.path.splitext(raw_name)[0].replace("_", " ").replace("-", " ").strip()
-    placement = _default_body_placement(stem, stem)
-    return {
+    item = {
         "accessory_index": idx,
         "accessory_type": stem or "accessory",
         "target_gender": _normalize_target_gender("auto", stem),
-        "body_placement": placement,
+        "body_placement": _default_body_placement(stem),
         "title": stem.title() or f"Accessory #{idx + 1}",
         "design_details": f"exact shape, color, strap/material finish, and hardware details visible in Accessory #{idx + 1}",
     }
+    if components := jewelry_components(item):
+        item.update(jewelry_components=components, body_placement=accessory_wear(item))
+    return item
 
 
 def _build_deterministic_combinations(
@@ -815,29 +835,44 @@ def _analyze_accessory_single(
     """Analyze ONE standalone accessory image in isolation."""
     idx = acc_entry["index"]
     fallback = _build_fallback_accessory_item(acc_entry, idx)
+    hint = ""
+    if fallback.get("jewelry_components"):
+        label = str(acc_entry.get("filename", ""))[:120]
+        hint = f" The upload is named {label!r}. Use the name only to disambiguate visually consistent designs."
     try:
         parsed = _call_openai_json(
             ACCESSORY_ANALYSIS_SYSTEM_PROMPT,
             _vision_message_for_image(
-                f"[ACCESSORY_{idx}] Analyze ONLY this accessory's exact type, target_gender (men/women/unisex), wearing placement, colors, dials/stripes/soles/gemstones, and materials.",
+                f"[ACCESSORY_{idx}] Identify the exact product and every supplied piece, its natural wear position, "
+                "and visible colors and materials. Use the wearer or a stand to judge scale, but do not describe it "
+                "as part of the product." + hint,
                 acc_entry["image"],
+                max_edge=1200,
             ),
             api_key,
             model_name,
             base_url,
-            max_tokens=450,
+            max_tokens=650,
+            json_schema=ACCESSORY_ANALYSIS_SCHEMA,
         )
         acc_type = str(parsed.get("accessory_type") or fallback["accessory_type"]).strip()
         title = str(parsed.get("title") or fallback["title"]).strip()
         details = str(parsed.get("design_details") or fallback["design_details"]).strip()
-        return {
+        item = {
             "accessory_index": idx,
             "accessory_type": acc_type,
             "target_gender": _normalize_target_gender(parsed.get("target_gender"), f"{acc_type} {title} {details}"),
             "body_placement": str(parsed.get("body_placement") or _default_body_placement(acc_type)).strip(),
             "title": title,
             "design_details": details,
+            "_product_box_2d": _validate_face_box_2d(parsed.get("product_box_2d")),
+            "jewelry_components": parsed.get("jewelry_components"),
         }
+        if components := jewelry_components(item):
+            item.update(jewelry_components=components, body_placement=accessory_wear(item))
+        else:
+            item.pop("jewelry_components")
+        return item
     except Exception as exc:
         logger.warning("Isolated accessory #%d Vision analysis failed (%s); using fallback.", idx, exc)
         return fallback
@@ -859,24 +894,6 @@ def _fit_accessories(indices: list[int], catalog: dict[int, dict], limit: int) -
         return indices[:limit]
     selected = (shoes[:1] + [idx for idx in indices if idx not in shoes])[:limit]
     return [idx for idx in indices if idx in selected]
-
-
-def _filter_catalogs_by_gender(
-    avatar_gender: str,
-    garment_catalog: list[dict[str, Any]],
-    accessory_catalog: list[dict[str, Any]],
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
-    """Keep uploaded clothing eligible and apply the existing accessory styling filter."""
-    if avatar_gender not in ("male", "female"):
-        return garment_catalog, accessory_catalog, [], []
-
-    compatible_a = [
-        a for a in accessory_catalog
-        if _is_item_gender_compatible(a.get("target_gender", "unisex"), avatar_gender)
-        or is_footwear_accessory(a)
-    ]
-    excluded_a = [a for a in accessory_catalog if a not in compatible_a]
-    return garment_catalog, compatible_a, [], excluded_a
 
 
 def _sanitize_combinations(
@@ -931,7 +948,7 @@ def _sanitize_combinations(
             used_slots = {acc_by_idx[i]["body_placement"].lower() for i in a_sel}
             for a_idx in sorted(valid_a):
                 slot = acc_by_idx[a_idx]["body_placement"].lower()
-                if a_idx not in a_sel and slot not in used_slots:
+                if a_idx not in a_sel and (slot not in used_slots or jewelry_components(acc_by_idx[a_idx])):
                     a_sel.append(a_idx)
                     used_slots.add(slot)
 
@@ -1043,18 +1060,7 @@ def analyze_wardrobe_and_plan_tryon(
         accessory_catalog = sorted((f.result() for f in accessory_futs), key=lambda x: x["accessory_index"])
 
     avatar_gender = avatar_info.get("avatar_gender", "unknown")
-    eligible_g, eligible_a, excluded_g, excluded_a = _filter_catalogs_by_gender(
-        avatar_gender, garment_catalog, accessory_catalog
-    )
-    if excluded_a:
-        logger.info(
-            "Filtered %d gender-incompatible accessory item(s) for %s avatar: %s",
-            len(excluded_a),
-            avatar_gender,
-            [a["title"] for a in excluded_a],
-        )
-
-    possible_pairs = _generate_diverse_garment_pairs(eligible_g, max_combinations=max(4, max_combinations))
+    possible_pairs = _generate_diverse_garment_pairs(garment_catalog, max_combinations=max(4, max_combinations))
     has_multiple_garment_choices = len(possible_pairs) > 1
 
     combinations: list[dict[str, Any]]
@@ -1064,8 +1070,8 @@ def analyze_wardrobe_and_plan_tryon(
                 "avatar_gender": avatar_gender,
                 "occasion": occasion,
                 "max_combinations": max_combinations,
-                "garments": eligible_g,
-                "accessories": eligible_a,
+                "garments": garment_catalog,
+                "accessories": accessory_catalog,
             }
             parsed_combos = _call_openai_json(
                 COMBO_CURATION_SYSTEM_PROMPT,
@@ -1078,24 +1084,24 @@ def analyze_wardrobe_and_plan_tryon(
             )
             combinations = _sanitize_combinations(
                 parsed_combos.get("combinations") or [],
-                eligible_g,
-                eligible_a,
+                garment_catalog,
+                accessory_catalog,
                 max_combinations,
                 occasion,
             )
         except Exception as exc:
             logger.warning("Combo curation text call failed (%s); using deterministic stylist pairing.", exc)
             combinations = _build_deterministic_combinations(
-                eligible_g, eligible_a, max_combinations, occasion
+                garment_catalog, accessory_catalog, max_combinations, occasion
             )
     else:
         combinations = _build_deterministic_combinations(
-            eligible_g, eligible_a, max_combinations, occasion
+            garment_catalog, accessory_catalog, max_combinations, occasion
         )
 
     if len(combinations) < max_combinations and has_multiple_garment_choices:
         covered = {index for look in combinations for index in look["selected_garment_indices"]}
-        alternatives = _build_deterministic_combinations(eligible_g, eligible_a, 4096, occasion)
+        alternatives = _build_deterministic_combinations(garment_catalog, accessory_catalog, 4096, occasion)
         for alternative in alternatives:
             indices = set(alternative["selected_garment_indices"])
             if indices - covered:
@@ -1118,8 +1124,8 @@ def analyze_wardrobe_and_plan_tryon(
         "avatar_face_box_2d": avatar_info.get("avatar_face_box_2d"),
         "garments": garment_catalog,
         "accessories": accessory_catalog,
-        "excluded_garments": excluded_g,
-        "excluded_accessories": excluded_a,
+        "excluded_garments": [],
+        "excluded_accessories": [],
         "combinations": combinations[:max_combinations],
         "prompt_source": avatar_info.get("source") or f"openai:{model_name}",
     }
@@ -1346,6 +1352,9 @@ def plan_outfit_pose(
             "Honor balanced posture, natural neck and shoulder alignment and the requested style when compatible. "
             "Choose camera height and lighting that work with the original face and the whole body in one photo. "
             "Keep hands, hair, drapes and accessories clear of the face unless the selected accessory is eyewear. "
+            "Keep ears visible for earrings, neck and upper chest clear for necklaces, and wrists visible for bangles "
+            "or watches. Keep the garment construction intact and make only small natural adjustments to hair, "
+            "hand position or sleeves to show the uploaded accessory. "
             "Preserve hem length, embroidery visibility and every supplied accessory. Floor-length clothing "
             "may cover shoes: never lift or shorten it to display footwear. Only use pockets if documented. "
             "If looks use several torso layers, keep the required underlayers visible through the outerwear. "

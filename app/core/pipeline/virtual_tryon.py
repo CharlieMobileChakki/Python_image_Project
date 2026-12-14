@@ -501,7 +501,10 @@ def process_virtual_tryon_pipeline(
         garment_references = garment_images if benchmark_models else [
             prepare_product_reference(image, item) for image, item in zip(garment_images, selected_g_meta)
         ]
-        condition_images = [avatar_rgb, *garment_references, *accessory_images]
+        accessory_references = accessory_images if benchmark_models else [
+            prepare_product_reference(image, item) for image, item in zip(accessory_images, selected_a_meta)
+        ]
+        condition_images = [avatar_rgb, *garment_references, *accessory_references]
         pose_instructions = ""
         if pose_reference is not None:
             if len(condition_images) >= reference_limit - diagram_reserve:
@@ -560,6 +563,7 @@ def process_virtual_tryon_pipeline(
                 candidate, metadata = generate_image_via_flux1(
                     reference_image=images, prompt=prompt, width=out_w, height=out_h,
                     model_id=model_id, baseline=baseline, reference_urls=urls,
+                    compact_reference=bool(selected_a_meta),
                     strict_prompt=True, preserve_frame=outfit.needs_full_length or pose_reference is not None,
                     on_native_image=capture_native if progress or (pose_reference is not None and not baseline) else None,
                     on_submit_prompt=(
@@ -586,6 +590,7 @@ def process_virtual_tryon_pipeline(
                     "reference_legs_crossed": crossing,
                     "candidate_legs_crossed": observed_crossing,
                 } if pose_reference is not None else None,
+                landmarks=actual["landmarks"],
             )
             if assessment["status"] == "accepted" and pose_reference is not None:
                 floor_margin = actual["measurements"].get("margin_below_lowest_visible_foot")
@@ -713,6 +718,12 @@ def process_virtual_tryon_pipeline(
                         f"\nUse <image{len(retry_references)}> as a joint-placement guide for the same pose. "
                         "Keep its orientation. Do not draw any lines or markers in the photograph."
                     )
+            elif reason == "accessory_mismatch":
+                correction = (
+                    "Make the supplied accessories clearly visible on their correct body positions. "
+                    "Correct each item against its product reference and keep its design and count. "
+                    + " ".join(quality.get("issues", []))
+                )
             else:
                 corrections = [
                     f"{instruction}: {', '.join(quality[field])[:130]}."
@@ -818,6 +829,8 @@ def process_virtual_tryon_pipeline(
             raise RuntimeError("Virtual Try-On could not verify full-body framing with feet and footwear in view. Please retry.")
         if any(item["reason"].startswith("pose_") for item in rejected_looks):
             raise RuntimeError("Virtual Try-On could not verify a match to the uploaded pose reference. Please retry.")
+        if any(item["reason"] == "accessory_mismatch" for item in rejected_looks):
+            raise RuntimeError("Virtual Try-On could not verify that the uploaded accessories were worn correctly. Please retry.")
         if any(item["reason"].startswith("outfit_") for item in rejected_looks):
             raise RuntimeError("Virtual Try-On could not verify a generated outfit against the uploaded garments. Please retry.")
         if all(item["reason"] == "review_unavailable" for item in rejected_looks):
@@ -832,7 +845,8 @@ def process_virtual_tryon_pipeline(
         "total_combinations": len(generated_looks),
         "combinations": generated_looks,
         "garment_catalog": [{key: value for key, value in item.items() if not key.startswith("_")} for item in plan["garments"]],
-        "accessory_catalog": plan["accessories"],
+        "accessory_catalog": [{key: value for key, value in item.items() if not key.startswith("_")}
+                              for item in plan["accessories"]],
         "processing_time_sec": round(total_ms / 1000.0, 2),
         "execution_time_ms": total_ms,
         "mode": "virtual_tryon_stylist",
@@ -849,7 +863,7 @@ def process_virtual_tryon_pipeline(
             "combinations_requested": max_combinations,
             "combinations_generated": len(generated_looks),
             "face_review_rejections": [
-                item for item in rejected_looks if not item["reason"].startswith(("outfit_", "pose_"))
+                item for item in rejected_looks if not item["reason"].startswith(("outfit_", "pose_", "accessory_"))
             ],
             "output_resolution": f"{out_w}x{out_h}",
         },

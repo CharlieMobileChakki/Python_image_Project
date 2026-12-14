@@ -8,6 +8,7 @@ import re
 from PIL import Image
 
 from app.core.ai_generation.flux1_client import format_flux_prompt
+from app.core.ai_generation.tryon_accessories import accessory_wear, jewelry_components
 from app.core.ai_generation.tryon_stylist import (
     _call_openai_json,
     _has_floor_length_garment,
@@ -27,6 +28,20 @@ INTEGRATION_CHECKS = (
 CORE_CHECKS = ("garment_fidelity", "garment_coverage", "source_continuity", "anatomy", "photographic_quality")
 REVIEW_LISTS = ("missing", "unexpected", "issues")
 REVIEW_STATES = ("pass", "fail", "uncertain")
+ACCESSORY_REVIEW = {
+    "type": "array",
+    "items": {
+        "type": "object", "additionalProperties": False,
+        "properties": {
+            "accessory_index": {"type": "integer"},
+            "status": {"type": "string", "enum": list(REVIEW_STATES)},
+            "issue": {"type": "string"},
+            "bangle_wrists": {"type": ["integer", "null"]},
+            "bangle_count": {"type": ["integer", "null"]},
+        },
+        "required": ["accessory_index", "status", "issue", "bangle_wrists", "bangle_count"],
+    },
+}
 OPTIONAL_EVIDENCE = ("footwear_accuracy", "head_to_body_proportions", "neck_alignment")
 REVIEW_PROPERTIES = {
     **{key: {"type": "array", "items": {"type": "string"}} for key in REVIEW_LISTS},
@@ -226,7 +241,12 @@ def build_tryon_prompt(outfit: OutfitPlan, wardrobe: dict, pose: str, occasion: 
         lines.append("Keep the original eyewear.")
     details = []
     for index, item in enumerate(outfit.items + outfit.accessories, 2):
-        lines.append(f"<image{index}> {item.get('layer', item.get('body_placement', 'accessory'))[:40]}: {item['title'][:45]}.")
+        if index < len(outfit.items) + 2:
+            lines.append(f"<image{index}> {item.get('layer', 'garment')[:40]}: {item['title'][:45]}.")
+        elif not is_footwear_accessory(item):
+            lines.append(f"<image{index}> {item['title'][:45]}: {accessory_wear(item)}.")
+        else:
+            lines.append(f"<image{index}> footwear: {item['title'][:45]}.")
         description = "; ".join(filter(None, (
             item.get("colors", "")[:40], item.get("patterns_and_design", "")[:65],
             item.get("fabric_texture", "")[:45], item.get("_intended_fit", "")[:40],
@@ -235,6 +255,16 @@ def build_tryon_prompt(outfit: OutfitPlan, wardrobe: dict, pose: str, occasion: 
         )))
         if description:
             details.append(f"<image{index}> details: {description}.")
+    if outfit.accessories:
+        lines.append(
+            "Wear or carry each numbered accessory as specified, at true scale, with natural contact and matching "
+            "design. Keep its contact area in frame. Keep the garment cut unchanged. Use opposite wrists for "
+            "a watch and bangles if they would overlap. Do not replace the supplied jewelry with another design."
+        )
+        if any(part["kind"] in {"bangles", "ring"}
+               for item in outfit.accessories for part in jewelry_components(item)):
+            lines.append("Keep the wrists and visible hands clear of the image border. If the hands are in pockets, "
+                         "keep the wrist jewelry above the pocket openings and visible.")
     if outfit.preserved_clothing:
         clothing = ", ".join(f"{slot} ({description[:45]})" for slot, description in outfit.preserved_clothing.items())
         lines.append(f"Retain visible, compatible original clothing: {clothing}.")
@@ -362,16 +392,89 @@ def _recheck_reference_pose(
     )
 
 
+def _accessory_wearing_issues(required: dict[int, dict], rows: list[dict]) -> list[str]:
+    reviewed = {}
+    for row in rows:
+        if not isinstance(row, dict) or type(row.get("accessory_index")) is not int:
+            continue
+        index = row["accessory_index"]
+        if index in required:
+            reviewed[index] = row if index not in reviewed else {}
+
+    issues = []
+    for index, item in required.items():
+        row = reviewed.get(index, {})
+        issue = None if row.get("status") == "pass" else (
+            row.get("issue") or "Wearing position or product could not be verified."
+        )
+        for component in jewelry_components(item):
+            if component["kind"] != "bangles":
+                continue
+            if row.get("bangle_wrists") != component["wrists"]:
+                issue = issue or f"Expected the supplied bangles on {component['wrists']} wrist(s)."
+            elif component["count"] is not None and row.get("bangle_count") != component["count"]:
+                issue = issue or f"Expected {component['count']} bangles total across both wrists."
+        if issue:
+            issues.append(f"{item['title']}: {str(issue)[:120]} Required wear: {accessory_wear(item)}.")
+    return issues
+
+
+def _wrist_crops(image: Image.Image, landmarks: dict) -> list[tuple[str, Image.Image]]:
+    crops = []
+    for side in ("left", "right"):
+        point = landmarks.get(f"{side}_wrist")
+        if point:
+            x, y = round(point[0] * image.width), round(point[1] * image.height)
+            extent = max(24, round(min(image.size) * .095))
+            crops.append((f"subject's {side} wrist", image.crop((
+                max(0, x - extent), max(0, y - extent), min(image.width, x + extent), min(image.height, y + extent),
+            ))))
+    return crops if len(crops) == 2 else [
+        ("candidate's lower half including both sides", image.crop((0, image.height // 2, image.width, image.height))),
+    ]
+
+
+def _recheck_bangle_counts(image: Image.Image, landmarks: dict, api_key: str) -> dict:
+    """Count each candidate wrist once without showing the reference or expected count."""
+    crops = _wrist_crops(image, landmarks)
+    if len(crops) == 1:
+        # The bottom-only fallback serves the main review. Use non-overlapping sides here.
+        middle, top = image.width // 2, image.height // 2
+        crops = [
+            ("image-left", image.crop((0, top, middle, image.height))),
+            ("image-right", image.crop((middle, top, image.width, image.height))),
+        ]
+    content = []
+    for label, (_, crop) in zip(("A", "B"), crops):
+        content += _vision_message_for_image(f"Region {label}.", crop, 900)
+    result = _call_openai_json(
+        'Count separate rigid bangles actually worn around a wrist in each region independently. '
+        'Count each physical band once. Ignore a shirt cuff, shadows, reflections and the two edges of one band. '
+        'For a region with no visible bangles return 0, even if the rest of the hand is outside the crop. '
+        'Use null only when jewelry is visible but a count cannot be established. '
+        'Return JSON with "region_a_count" and "region_b_count", each an integer or null.',
+        content, api_key, os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini"),
+        os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/"), max_tokens=100,
+    )
+    counts = [result.get(key) for key in ("region_a_count", "region_b_count")]
+    if any(type(count) is not int or count < 0 for count in counts):
+        return {"bangle_count": None, "bangle_wrists": None}
+    return {"bangle_count": sum(counts), "bangle_wrists": sum(count > 0 for count in counts)}
+
+
 def review_tryon_outfit(
     source: Image.Image, output: Image.Image, references: list[Image.Image], outfit: OutfitPlan, *, pose: str = "",
     pose_reference: Image.Image | None = None, reference_head_to_floor: bool = False,
     pose_experiment: bool = False, measured_pose: dict | None = None, reference_geometry: dict | None = None,
+    landmarks: dict | None = None,
 ) -> dict:
     """Review the candidate against the actual garment images and source outfit."""
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
     if not api_key:
         return {"status": "review_unavailable"}
     inventory = outfit.items + outfit.accessories
+    required_accessories = {item["accessory_index"]: item for item in outfit.accessories if not is_footwear_accessory(item)}
+    jewelry_kinds = {part["kind"] for item in required_accessories.values() for part in jewelry_components(item)}
     images = _vision_message_for_image(
         "FIRST PHOTO: generated candidate to score. Required framing: " + outfit.framing
         + " Intended pose: " + pose + f" Footwear plan: {outfit.footwear}."
@@ -389,6 +492,22 @@ def review_tryon_outfit(
             "HEAD AND NECK DETAIL of the first photo. Inspect the jaw, neck, hair boundary, shoulders, shadows "
             "and local focus at this scale. Judge proportions and posture using the full first photo.", head_detail, 900,
         )
+    if face_box and jewelry_kinds.intersection({"necklace", "earrings", "nose_ring"}):
+        left, top, right, bottom = face_box
+        width, height = right - left, bottom - top
+        head_and_chest = output.crop((
+            max(0, left - width), max(0, top - height // 3),
+            min(output.width, right + width), min(output.height, bottom + round(height * 1.5)),
+        ))
+        images += _vision_message_for_image(
+            "DETAIL OF CANDIDATE: both ears, neck and upper chest. Inspect attachment and necklace shape.",
+            head_and_chest, 1000,
+        )
+    if jewelry_kinds.intersection({"bangles", "ring"}):
+        for side, crop in _wrist_crops(output, landmarks or {}):
+            images += _vision_message_for_image(
+                f"DETAIL OF CANDIDATE: {side}. Use the full photo if a wrist is outside this crop.", crop, 800,
+            )
     lower_frame = None
     if outfit.needs_full_length or outfit.footwear.visibility in {"full", "partial"}:
         lower_frame = output.crop((0, round(output.height * (0.55 if pose_reference is not None else 0.72)),
@@ -400,6 +519,8 @@ def review_tryon_outfit(
             )
     for number, (item, image) in enumerate(zip(inventory, references), 1):
         instruction = f"PRODUCT PHOTO {number}: {item['title'][:90]}."
+        if item.get("accessory_index") in required_accessories and number > len(outfit.items):
+            instruction += f" Accessory index {item['accessory_index']}. Required placement: {accessory_wear(item)}."
         if number > len(outfit.items) and is_footwear_accessory(item) and outfit.footwear.visibility in (
             "hidden", "partial", "not_applicable"
         ):
@@ -459,8 +580,23 @@ def review_tryon_outfit(
             'or uncertain if clarity prevents judgment.'
         )
     schema = REVIEW_SCHEMA
-    if additional_checks:
-        fields = {**REVIEW_PROPERTIES, **additional_checks}
+    accessory_instruction = ""
+    if required_accessories:
+        accessory_instruction = (
+            f" Return one accessory_wearing entry for each supplied accessory index {sorted(required_accessories)}. "
+            "For pass, verify the actual supplied design and visible count on the intended body region, with correct "
+            "physical attachment. Verify every component of a set. A necklace must follow the neck, earrings must "
+            "attach to the lobe, and bangles must surround the wrist. Mark fail for a missing item, a substituted design, "
+            "the wrong visible count, or an item floating or worn in the wrong place. Mark uncertain if it is hidden by "
+            "hair, clothing or framing and cannot be verified. Use the issue field to identify the discrepancy."
+            " For a bangle accessory, inspect both wrists in the full photo and any detail crops, and explicitly "
+            "report bangle_wrists and bangle_count for that supplied design. Count the total visible pieces "
+            "across both wrists. A duplicated stack adds to the count. If the count or wrist placement cannot "
+            "be determined, use null for that field. For other items use null for both fields."
+        )
+    if additional_checks or required_accessories:
+        fields = {**REVIEW_PROPERTIES, **additional_checks,
+                  **({"accessory_wearing": ACCESSORY_REVIEW} if required_accessories else {})}
         schema = {**REVIEW_SCHEMA, "schema": {**REVIEW_SCHEMA["schema"], "properties": fields,
                                             "required": list(fields)}}
     try:
@@ -511,9 +647,10 @@ def review_tryon_outfit(
             'that differs from the requested stance and keeps the essential outfit features visible. '
             'Return "issues" as an array describing only visual evidence for failed or uncertain checks. '
             'Leave "issues" empty for passed checks or harmless pose differences. Include every one of these keys: '
-            + ", ".join(schema["schema"]["required"]) + "." + experiment_text + reference_instruction,
+            + ", ".join(schema["schema"]["required"]) + "." + experiment_text + reference_instruction + accessory_instruction,
             images, api_key, os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini"),
-            os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/"), max_tokens=850,
+            os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/"),
+            max_tokens=850 + 120 * len(required_accessories),
             json_schema=schema,
         )
         fields = REVIEW_LISTS
@@ -608,6 +745,22 @@ def review_tryon_outfit(
                 failed_checks.append(check)
         if result["pose"] == "obstructed":
             failed_checks.append("pose")
+        accessory_rows = result.get("accessory_wearing") or []
+        if "bangles" in jewelry_kinds:
+            passed_indices = {row["accessory_index"] for row in accessory_rows
+                              if isinstance(row, dict) and type(row.get("accessory_index")) is int
+                              and row.get("status") == "pass"}
+            bangle_items = [(index, part) for index, item in required_accessories.items()
+                            for part in jewelry_components(item) if part["kind"] == "bangles"]
+            if len(bangle_items) == 1:
+                index, component = bangle_items[0]
+                if index in passed_indices and component["count"] is not None:
+                    counts = _recheck_bangle_counts(output, landmarks or {}, api_key)
+                    for row in accessory_rows:
+                        if isinstance(row, dict) and row.get("accessory_index") == index:
+                            row.update(counts)
+        accessory_findings = _accessory_wearing_issues(required_accessories, accessory_rows)
+        findings["issues"].extend(accessory_findings)
         mismatch = bool(findings["missing"] or findings["unexpected"] or failed_checks)
         status = "accepted"
         if extra_checks.get("full_body_framing", "pass") != "pass":
@@ -615,6 +768,8 @@ def review_tryon_outfit(
                       else "pose_framing_unavailable")
         elif pose_reference is not None and extra_checks["pose_adherence"] == "fail":
             status = "pose_mismatch"
+        elif accessory_findings:
+            status = "accessory_mismatch"
         elif mismatch:
             status = "outfit_mismatch"
             if failed_checks and not findings["issues"]:
@@ -629,6 +784,7 @@ def review_tryon_outfit(
         observed_pose = result.get("observed_pose")
         return {"status": status, **findings, "pose": result["pose"],
                 "observed_pose": observed_pose[:350] if isinstance(observed_pose, str) else "",
+                **({"accessory_wearing": accessory_rows} if required_accessories else {}),
                 "checks": {**{key: result[key] for key in checks}, **extra_checks, **integration}}
     except Exception as exc:
         logger.warning("Try-on outfit review unavailable (%s).", type(exc).__name__)
