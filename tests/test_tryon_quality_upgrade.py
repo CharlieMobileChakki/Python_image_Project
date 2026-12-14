@@ -502,6 +502,52 @@ def test_pose_retry_uses_measured_joint_guide(engine, monkeypatch):
     assert pipeline.review_tryon_outfit.call_args.kwargs["pose_experiment"]
 
 
+def test_reference_head_instructions_and_landmark_hand_mismatch(engine, monkeypatch):
+    target = Image.new("RGB", (80, 120))
+    joined = {
+        "left_shoulder": (.63, .23), "right_shoulder": (.37, .23),
+        "left_hip": (.58, .45), "right_hip": (.42, .45),
+        "left_wrist": (.55, .42), "right_wrist": (.45, .42),
+        "nose": (.5, .12), "left_elbow": (.68, .36), "right_elbow": (.32, .36),
+    }
+    lowered = {**joined, "left_wrist": (.66, .57), "right_wrist": (.34, .57)}
+
+    def planned(*args, pose_diagnostics, **kwargs):
+        pose_diagnostics.update(reference_cues="Standing with elbows bent.",
+                                reference_head_pose="Turn toward the viewer's right with a lowered chin.")
+        return {"direction": "Standing with elbows bent.", "source": "ai_outfit_pose"}
+
+    monkeypatch.setattr(pipeline, "plan_outfit_pose", planned)
+    monkeypatch.setattr(pipeline, "local_head_geometry", lambda image: {})
+    monkeypatch.setattr(pipeline, "local_pose_analysis", lambda image: {
+        "landmarks": joined if image.size == target.size else lowered, "measurements": {}, "status": "measured",
+    })
+
+    with pytest.raises(RuntimeError, match="match to the uploaded pose reference"):
+        pipeline.process_virtual_tryon_pipeline(
+            photo((120, 80, 50)), [garment("Blue blazer")],
+            pose_reference_bytes=photo((25, 50, 110), target.size),
+        )
+
+    prompt = engine.call_args.kwargs["prompt"]
+    assert "lowered chin" in prompt
+    assert "bring both hands together in front of the waist" in prompt
+    assert "only to place the elbows and joined hands" in prompt
+    assert "Preserve the original person's facial features and expression" in prompt
+    assert pipeline.review_tryon_face.call_count == 1
+    assert pipeline.review_tryon_outfit.call_args.kwargs["reference_geometry"]["candidate_waist_hand_pose"] == "arms_down_at_sides"
+
+
+def test_high_collar_gown_does_not_require_neckwear_from_old_outfit():
+    gown = {"garment_index": 0, "role": "full_outfit", "title": "Evening gown",
+            "patterns_and_design": "Silver embroidery and high collar"}
+    necklace = {"accessory_index": 0, "accessory_type": "necklace", "title": "Uploaded pendant"}
+    wardrobe = {"garments": [gown], "visible_clothing": {"neckwear": "Thin chain."}}
+    outfit = tryon_quality.plan_outfit(wardrobe, [gown], [necklace])
+    assert "neckwear" not in outfit.preserved_clothing
+    assert outfit.accessories == [necklace]
+
+
 def test_review_checks_visual_references_and_rejects_contradictory_acceptance(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "test")
     vision = Mock(return_value={
@@ -535,11 +581,22 @@ def test_review_checks_visual_references_and_rejects_contradictory_acceptance(mo
     vision.return_value.update(footwear_visible=False, pose_adherence="fail")
     assert tryon_quality.review_tryon_outfit(image, image, [image], outfit, pose="Hands down")["status"] == "outfit_mismatch"
     pose_photo = Image.new("RGB", (50, 90))
+    vision.return_value.update(reference_head_alignment="pass", reference_hand_alignment="pass")
     assert tryon_quality.review_tryon_outfit(
         image, image, [image], outfit, pose_reference=pose_photo,
     )["status"] == "pose_mismatch"
     assert len([entry for entry in vision.call_args.args[1] if entry["type"] == "image_url"]) == 4
     assert "Compare the first photo directly to it" in vision.call_args.args[0]
+    vision.return_value.update(pose_adherence="pass", reference_head_alignment="fail")
+    review = tryon_quality.review_tryon_outfit(
+        image, image, [image], outfit, pose_reference=pose_photo,
+        reference_head_pose="Turn to the viewer's right with the chin lowered.",
+    )
+    assert review["status"] == "pose_mismatch"
+    assert "avatar face" in review["issues"][0]
+    vision.return_value.update(reference_head_alignment="pass", reference_hand_alignment="fail")
+    assert tryon_quality.review_tryon_outfit(image, image, [image], outfit, pose_reference=pose_photo)["status"] == "pose_mismatch"
+    vision.return_value["reference_hand_alignment"] = "pass"
     vision.return_value["pose_adherence"] = "uncertain"
     assert tryon_quality.review_tryon_outfit(
         image, image, [image], outfit, pose_reference=pose_photo,

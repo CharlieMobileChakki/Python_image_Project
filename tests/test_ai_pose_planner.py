@@ -63,16 +63,20 @@ def test_pose_reference_guides_ranking_without_overriding_identity(monkeypatch):
     alternate["scores"]["reference_match"] = 1
     diagnostics = {}
     with patch("app.core.ai_generation.tryon_stylist._call_openai_json",
-               side_effect=[{"pose_cues": "Weight on the rear leg; one hand contacts a block.", "pose_prop": "block"},
+               side_effect=[{"pose_cues": {"stance": "Weight on the rear leg."}, "pose_prop": "block",
+                             "arm_pose_cues": {"hands": "One hand contacts a block."},
+                             "head_pose_cues": "Head turned toward the viewer's right, chin lowered."},
                             {"candidates": [unsafe, alternate, compatible]}]) as ai:
         plan = plan_outfit_pose([garment()], [], pose_reference=Image.new("RGB", (40, 80)),
                                 pose_diagnostics=diagnostics)
     assert compatible["stance"] in plan["direction"]
     instruction, content = ai.call_args_list[0].args[:2]
-    assert "Ignore the reference person's face" in instruction
+    assert "Ignore the reference person's facial identity" in instruction
     assert content[1]["type"] == "image_url"
     assert "Weight on the rear leg" in ai.call_args_list[1].args[1]
     assert diagnostics["reference_prop"] == "plain support block"
+    assert "contacts a block" in diagnostics["reference_arm_pose"]
+    assert "chin lowered" in diagnostics["reference_head_pose"]
 
 
 def test_no_key_skips_ai(monkeypatch):

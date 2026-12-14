@@ -30,6 +30,7 @@ from app.core.ai_generation.flux1_reference_urls import stage_flux_reference_url
 from app.core.ai_generation.tryon_metrics import count_tryon_event, submit_tryon_work
 from app.core.ai_generation.tryon_pose_references import (
     POSE_REFERENCES, legs_crossed, local_head_geometry, local_pose_analysis, neutral_pose_map, pose_distance,
+    waist_hand_pose, waist_pose_detail,
 )
 from app.core.ai_generation.tryon_stylist import (
     analyze_wardrobe_and_plan_tryon,
@@ -375,6 +376,9 @@ def process_virtual_tryon_pipeline(
     source_geometry = source_analysis["landmarks"]
     uploaded_analysis = local_pose_analysis(pose_reference) if pose_reference is not None else None
     uploaded_geometry = uploaded_analysis["landmarks"] if uploaded_analysis else {}
+    uploaded_head = local_head_geometry(pose_reference) if pose_reference is not None else {}
+    uploaded_hands = waist_hand_pose(uploaded_geometry)
+    uploaded_hand_detail = waist_pose_detail(pose_reference, uploaded_geometry) if uploaded_hands else None
     garments = _decode_group_entries(garment_entries)
     accessories = _decode_group_entries(accessory_entries or [])
 
@@ -467,11 +471,18 @@ def process_virtual_tryon_pipeline(
         photography_direction = director.get("photography")
         reference_id = "uploaded" if pose_reference is not None else director.get("reference_id")
         reference_head_to_floor = False
+        reference_head_pose = ""
         crossing = None
         if pose_reference is not None:
             cues = pose_diagnostics.get("reference_cues")
             if not cues:
                 raise RuntimeError("Could not score a pose from the uploaded reference. Please retry.")
+            reference_head_pose = pose_diagnostics.get("reference_head_pose", "")
+            arm_pose_cues = pose_diagnostics.get("reference_arm_pose", "")
+            if uploaded_hands == "hands_together_at_waist":
+                arm_pose_cues = "Bend both elbows and bring both hands together in front of the waist."
+            if arm_pose_cues:
+                cues = f"{arm_pose_cues} {cues}"
             reference_head_to_floor = bool(
                 pose_diagnostics.get("reference_head_to_floor")
                 or {"nose", "left_foot", "right_foot"} <= uploaded_geometry.keys()
@@ -488,6 +499,8 @@ def process_virtual_tryon_pipeline(
             photography_direction = {key: value for key, value in (photography_direction or {}).items()
                                      if key in ("lighting", "setting")}
             pose_plan = {**pose_plan, "direction": cues}
+            if reference_head_pose:
+                pose_plan["head_orientation"] = reference_head_pose
             crossing = legs_crossed(uploaded_geometry) if not outfit.covers_footwear else None
         reference = POSE_REFERENCES.get(reference_id)
         target_geometry = uploaded_geometry if reference_id == "uploaded" else (reference or {}).get("geometry", {})
@@ -512,17 +525,32 @@ def process_virtual_tryon_pipeline(
             condition_images.append(pose_reference)
             pose_tag = f"<image{len(condition_images)}>"
             pose_instructions = (
-                f"Use {pose_tag} as the required body pose. Match its torso turn, weight shift, elbows and hands. "
+                f"Use {pose_tag} as the required body pose. Match its head turn, side tilt, chin angle and visible gaze "
+                "relative to the camera, including the head's position over the shoulders. "
+                "Preserve the original person's facial features and expression. "
+                "Match the reference torso turn, weight shift, elbow bends and how both hands meet or rest. "
                 "Reproduce which leg crosses in front, the knee bends, the spacing and direction of both toes, "
                 "and which heel is lifted. Keep the same left-right arrangement as seen by the camera, including "
                 "the side of each hand gesture or prop. Do not mirror the pose. "
                 "Use the same hand placement near the hip if the selected garment has no matching pocket. "
-                f"Use <image1> for identity, build and explicitly retained clothes. Ignore the clothes and appearance in {pose_tag}.\n"
+                f"Use <image1> for identity, build and explicitly retained clothes. Ignore the identity and clothes in {pose_tag}.\n"
             )
+            if reference_head_pose:
+                pose_instructions += f"Reference head orientation: {reference_head_pose}\n"
         face_ref = None
         if portrait_context is not None and len(condition_images) < reference_limit - diagram_reserve:
             condition_images.append(portrait_context)
             face_ref = len(condition_images)
+        initial_pose_guide = bool(
+            pose_reference is not None and not benchmark_models and uploaded_hands == "hands_together_at_waist"
+            and len(condition_images) < reference_limit and "nose" in target_geometry and len(target_geometry) >= 8
+        )
+        if initial_pose_guide:
+            condition_images.append(neutral_pose_map(target_geometry, (out_w, out_h), target_size))
+            pose_instructions += (
+                f"Use <image{len(condition_images)}> only to place the elbows and joined hands. "
+                "Take head orientation from the pose photo. Do not draw the guide in the output.\n"
+            )
         prompt_budget = prompt_limit - (500 if retries and not benchmark_models else 0) - 220 * diagram_reserve
         default_pose = (
             "\nUse a clean, natural, straight-facing standing pose looking directly toward the camera."
@@ -533,6 +561,7 @@ def process_virtual_tryon_pipeline(
             outfit, plan, pose_plan["direction"], look_occasion, photography_style, custom_prompt, face_ref,
             photography_direction=photography_direction,
             character_limit=prompt_budget,
+            uploaded_pose=pose_reference is not None,
         ) + default_pose
         prompt_text = base_prompt
         report("Outfit and pose planned", look=combo_idx + 1, outfit=asdict(outfit), pose=pose_plan,
@@ -575,8 +604,9 @@ def process_virtual_tryon_pipeline(
 
         def review_outfit(image, *, pose_guide=False):
             actual = local_pose_analysis(image)
-            head = local_head_geometry(image) if actual["landmarks"] else {}
+            head = local_head_geometry(image) if actual["landmarks"] or uploaded_head else {}
             observed_crossing = legs_crossed(actual["landmarks"]) if crossing is not None else None
+            observed_hands = waist_hand_pose(actual["landmarks"]) if uploaded_hands else None
             distance = pose_distance(target_geometry, actual["landmarks"],
                                      expected_size=target_size, observed_size=image.size)
             assessment = review_tryon_outfit(
@@ -584,17 +614,32 @@ def process_virtual_tryon_pipeline(
                 pose=pose_plan["direction"], pose_reference=pose_reference,
                 reference_head_to_floor=reference_head_to_floor,
                 pose_experiment=diagram_mode or pose_guide,
-                measured_pose={"body": actual["measurements"], "head": head} if actual["measurements"] else None,
+                measured_pose={"body": actual["measurements"], "head": head} if actual["measurements"] or head else None,
                 reference_geometry={
                     "joint_distance": distance,
                     "reference_legs_crossed": crossing,
                     "candidate_legs_crossed": observed_crossing,
+                    "reference_waist_hand_pose": uploaded_hands,
+                    "candidate_waist_hand_pose": observed_hands,
+                    "reference_head": uploaded_head,
+                    "candidate_head": head,
                 } if pose_reference is not None else None,
                 landmarks=actual["landmarks"],
+                reference_head_pose=reference_head_pose,
+                hand_pose_details=(waist_pose_detail(image, actual["landmarks"]), uploaded_hand_detail)
+                if observed_hands and uploaded_hand_detail is not None else None,
             )
-            if assessment["status"] == "accepted" and observed_crossing is not None and crossing != observed_crossing:
-                assessment = {**assessment, "status": "pose_mismatch",
-                              "issues": ["Leg crossing differs from the reference."]}
+            if assessment["status"] == "accepted":
+                pose_issues = []
+                if observed_crossing is not None and crossing != observed_crossing:
+                    pose_issues.append("Leg crossing differs from the reference.")
+                if observed_hands is not None and uploaded_hands != observed_hands:
+                    expected_hands = uploaded_hands.replace("_", " ")
+                    pose_issues.append(f"Use {expected_hands} as in the reference, with matching elbow bends.")
+                if uploaded_head and head and abs(uploaded_head["eye_line_roll_degrees"] - head["eye_line_roll_degrees"]) >= 18:
+                    pose_issues.append("Match the reference head tilt while preserving the avatar's face.")
+                if pose_issues:
+                    assessment = {**assessment, "status": "pose_mismatch", "issues": pose_issues}
             if progress:
                 assessment.update(
                     observed_landmarks=actual["landmarks"],
@@ -677,7 +722,7 @@ def process_virtual_tryon_pipeline(
             face_review = review_tryon_face(avatar_rgb, out_img, source_detail=face_detail)
             quality = (
                 review_outfit(native_frame if pose_reference is not None and native_frame is not None else out_img,
-                              pose_guide=bool(pose_guide_instruction))
+                              pose_guide=initial_pose_guide or bool(pose_guide_instruction))
                 if face_review == "accepted" else {"status": "skipped_for_face"}
             )
             report("Image reviewed", look=combo_idx + 1, face=face_review, garments=quality)
@@ -690,8 +735,8 @@ def process_virtual_tryon_pipeline(
             if face_review != "accepted":
                 correction = (
                     f"Face review found {face_review.replace('_', ' ')}. Use the source facial anatomy and recognizable expression. "
-                    "Adjust the head and camera together while keeping the "
-                    "whole face and jaw-to-neck connection visible and lit with the body."
+                    "Keep the required pose's head orientation, with the whole face and jaw-to-neck connection "
+                    "visible and lit with the body."
                 )
             elif reason.startswith("pose_framing_"):
                 correction = (
@@ -701,12 +746,14 @@ def process_virtual_tryon_pipeline(
                 )
             elif reason == "pose_mismatch":
                 correction = (
-                    "Match the uploaded reference's body pose. Correct these visible differences: "
+                    "Match the uploaded reference's body and head pose while retaining the avatar face. Correct these visible differences: "
                     + ", ".join(quality.get("issues") or [quality.get("observed_pose") or "the stance and gestures"])
                 )
-                if (pose_reference is not None and not pose_guide_instruction and len(condition_images) < reference_limit
-                        and {"nose", "left_shoulder", "right_shoulder", "left_hip", "right_hip",
-                             "left_ankle", "right_ankle"} <= target_geometry.keys() and len(target_geometry) >= 8):
+                if (pose_reference is not None and not initial_pose_guide and not pose_guide_instruction
+                        and len(condition_images) < reference_limit
+                        and {"nose", "left_shoulder", "right_shoulder", "left_hip", "right_hip"} <= target_geometry.keys()
+                        and ({"left_wrist", "right_wrist"} <= target_geometry.keys()
+                             or {"left_ankle", "right_ankle"} <= target_geometry.keys()) and len(target_geometry) >= 8):
                     guide = neutral_pose_map(target_geometry, (out_w, out_h), target_size)
                     retry_references = [*condition_images, guide]
                     pose_guide_instruction = (

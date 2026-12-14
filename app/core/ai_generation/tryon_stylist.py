@@ -1149,6 +1149,13 @@ def _has_bag_reference(accessories: list[dict[str, Any]]) -> bool:
     )
 
 
+def _pose_observation_text(value: Any, fields: tuple[str, ...], limit: int) -> str:
+    if isinstance(value, dict):
+        value = ". ".join(value[key].strip().rstrip(".") for key in fields
+                          if isinstance(value.get(key), str) and value[key].strip())
+    return shorten(value, width=limit, placeholder="") if isinstance(value, str) else ""
+
+
 def plan_outfit_pose(
     selected_garments: list[dict[str, Any]],
     selected_accessories: list[dict[str, Any]],
@@ -1218,15 +1225,17 @@ def plan_outfit_pose(
         director_schema = None
         if pose_reference is not None:
             observed = _call_openai_json(
-                'Return JSON with "pose_cues" (text), "head_pose_cues" (text), "head_to_floor" (boolean), "footwear_visible" (boolean), '
+                'Return JSON with "pose_cues" (stance, torso and legs only), "arm_pose_cues" (elbows, wrists and hands only), '
+                '"head_pose_cues" (text), "head_to_floor" (boolean), "footwear_visible" (boolean), '
                 'and "pose_prop" (one of none, chair, stool, bench, block, wall, bag). Only name a prop needed '
                 'for the exact pose, such as a seat, a leaning support or a bag held by its handle. '
                 '"head_to_floor" is true when the full figure and its ground or support are in frame, including '
                 'when the garment naturally covers the shoes. "footwear_visible" refers to visible shoes only. '
                 "In head_pose_cues describe only head orientation relative to the camera and shoulders: the turn, "
-                "side tilt, whether the chin points up or down, and gaze if visible. For a mannequin infer only "
-                "the angles visible from its head and neck silhouette. Use an empty string if the head is cropped or unreadable. "
-                "Use up to 80 words for pose_cues. Describe the stance, torso, and exactly where both hands meet or rest. "
+                "side tilt or shift toward either shoulder, whether the chin points up or down, and gaze if visible. For a mannequin infer only "
+                "the angles visible from its head and neck silhouette. Include front-facing if that is visible. "
+                "Use an empty string only if the head angle is unclear. "
+                "Describe the stance and torso in pose_cues, and where both elbows bend and hands meet or rest in arm_pose_cues. "
                 "Use the viewer's left and right throughout, including which hand holds a bag or touches a support. "
                 "Describe which leg crosses in front, where each foot rests and any heel lift. Use visible evidence. "
                 "A foot resting on a knee, stool rung or in the air cannot be planted on the floor. "
@@ -1239,13 +1248,11 @@ def plan_outfit_pose(
                 key in observed for key in ("error", "refusal")
             ):
                 raise ValueError("Missing pose reference observations")
-            cues = observed.get("pose_cues")
-            if not isinstance(cues, str) or not cues.strip():
+            cues = _pose_observation_text(observed.get("pose_cues"), ("stance", "torso", "legs", "feet"), 500)
+            if not cues:
                 raise ValueError("Missing pose reference cues")
-            cues = shorten(cues, width=500, placeholder="").strip()
-            observed_head = observed.get("head_pose_cues")
-            if isinstance(observed_head, str):
-                head_pose_cues = shorten(observed_head, width=200, placeholder="")
+            arm_pose_cues = _pose_observation_text(observed.get("arm_pose_cues"), ("elbows", "wrists", "hands"), 220)
+            head_pose_cues = _pose_observation_text(observed.get("head_pose_cues"), ("turn", "tilt", "chin", "gaze"), 200)
             head_to_floor = observed.get("head_to_floor") is True
             footwear_visible = observed.get("footwear_visible") is True
             prop_name = observed.get("pose_prop")
@@ -1259,7 +1266,7 @@ def plan_outfit_pose(
             if pose_diagnostics is not None:
                 pose_diagnostics.update(reference_cues=cues, reference_head_to_floor=head_to_floor,
                                         reference_footwear_visible=footwear_visible, reference_prop=pose_prop,
-                                        reference_head_pose=head_pose_cues)
+                                        reference_head_pose=head_pose_cues, reference_arm_pose=arm_pose_cues)
         context = {
             "garments": selected_garments, "accessories": selected_accessories, "occasion": occasion,
             "pose_preference": pose_preference, "variation": pose_variant, "observed_build": body_proportions,

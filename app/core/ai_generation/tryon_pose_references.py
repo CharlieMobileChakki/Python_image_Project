@@ -264,13 +264,26 @@ def waist_hand_pose(joints: dict) -> str | None:
     low, high = sorted((lw[1], rw[1]))
     center = (lh[0] + rh[0]) / 2
     if (
-        separation <= .62 and abs((lw[0] + rw[0]) / 2 - center) <= .30 * shoulder_width
+        separation <= .78 and abs((lw[0] + rw[0]) / 2 - center) <= .30 * shoulder_width
         and low >= shoulder_y + .62 * torso_height and high <= hip_y + .20 * torso_height
     ):
         return "hands_together_at_waist"
     if separation >= .85 and min(lw[0], rw[0]) < center < max(lw[0], rw[0]) and low >= hip_y + .22 * torso_height:
         return "arms_down_at_sides"
     return None
+
+
+def waist_pose_detail(image: Image.Image, joints: dict) -> Image.Image:
+    """Show the arms and hand contact at the waist without distant framing."""
+    names = ("left_shoulder", "right_shoulder", "left_elbow", "right_elbow", "left_wrist", "right_wrist")
+    x, y = zip(*(joints[name] for name in names if name in joints))
+    padding = (max(y) - min(y)) * .22
+    return image.crop((
+        max(0, round((min(x) - padding) * image.width)),
+        max(0, round((min(y) - padding) * image.height)),
+        min(image.width, round((max(x) + padding) * image.width)),
+        min(image.height, round((max(y) + padding) * image.height)),
+    ))
 
 
 def _measure_pose(joints: dict, size: tuple[int, int], depth) -> dict:

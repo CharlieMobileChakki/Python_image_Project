@@ -101,6 +101,12 @@ def plan_outfit(wardrobe: dict, garments: list[dict], accessories: list[dict], o
     if slots.intersection({"top", "outerwear", "full_outfit", "midlayer", "coat"}):
         # Old outerwear can hide a selected garment or collide with a new layer.
         covered.add("outerwear")
+    if "full_outfit" in slots and any(
+        re.search(r"\b(?:high[ -](?:collar|neck(?:line)?)|turtleneck|mock[ -]neck|stand[ -]collar)\b",
+                  f"{item['title']} {item.get('patterns_and_design', '')}", re.I)
+        for item in garments if _layer_slot(item) == "full_outfit"
+    ):
+        covered.add("neckwear")
     source = dict(wardrobe.get("visible_clothing", {}))
     original = wardrobe.get("original_worn_clothes", "")
     top_description = next((
@@ -217,12 +223,17 @@ def frame_uploaded_pose(
 
 def build_tryon_prompt(outfit: OutfitPlan, wardrobe: dict, pose: str, occasion: str, photography: str,
                        custom_prompt: str | None, face_reference: int | None, *,
-                       photography_direction: dict | None = None, character_limit: int = 3000) -> str:
+                       photography_direction: dict | None = None, character_limit: int = 3000,
+                       uploaded_pose: bool = False) -> str:
     """Fit descriptive detail around complete identity, reference, pose and coverage instructions."""
+    head_direction = (
+        "Apply the uploaded pose's head orientation to this same face and preserve the source expression. "
+        if uploaded_pose else "Allow subtle compatible head and gaze changes. "
+    )
     lines = [
         "Create a believable photograph of the same person in <image1> wearing the specified products. "
         "Preserve facial structure, age, skin tone, hairline, hairstyle, facial hair and recognizable expression. "
-        "Allow subtle compatible head and gaze changes. Keep neck, shoulders, skin texture, focus and lighting continuous. "
+        + head_direction + "Keep neck, shoulders, skin texture, focus and lighting continuous. "
         "Preserve visible build. Where unseen, use plausible anatomy. Remove avatar borders and decorations.",
         outfit.framing,
         "Use the numbered product images exactly. Ignore their wearers and background. Preserve color, texture, "
@@ -235,7 +246,8 @@ def build_tryon_prompt(outfit: OutfitPlan, wardrobe: dict, pose: str, occasion: 
             "and points of physical contact from the pose reference. Use a matching supplied item if available."
         )
     if face_reference is not None:
-        lines.append(f"<image{face_reference}> shows the same head and neck in more detail.")
+        lines.append(f"<image{face_reference}> shows the avatar identity in more detail."
+                     + (" Use it for facial features only, not head orientation." if uploaded_pose else ""))
     if wardrobe.get("eyewear_on_face") is True and not any(
         re.search(r"glasses|spectacle|eyewear", item.get("accessory_type", ""), re.I) for item in outfit.accessories
     ):
@@ -416,19 +428,32 @@ def _recheck_frame_edges(
 
 def _recheck_reference_pose(
     output: Image.Image, reference: Image.Image, prop: str, api_key: str, reference_geometry: dict | None,
+    hand_pose_details: tuple[Image.Image, Image.Image] | None = None,
 ) -> dict:
+    images = _vision_message_for_image("Candidate.", output, 1200) + _vision_message_for_image("Target body pose.", reference, 1200)
+    hand_instruction = ""
+    if hand_pose_details:
+        candidate_detail, target_detail = hand_pose_details
+        images += _vision_message_for_image("Candidate arm and hand close-up, from image 1.", candidate_detail, 900)
+        images += _vision_message_for_image("TARGET arm and hand close-up, from image 2.", target_detail, 900)
+        hand_instruction = (
+            ' Use the labeled close-ups for hand contact and elbow bend. Report an independent '
+            '"reference_hand_alignment" of pass, fail or uncertain. Compare the hand placement, not the hand appearance. '
+        )
     return _call_openai_json(
         "Compare body pose only. Return JSON with pose_adherence (pass, fail, or uncertain) and issues (list). "
         "Image 1 is the candidate. Image 2 is the target. Use viewer-left/right. Compare the seat or supporting "
-        "leg, which leg crosses in front, stance and foot directions, torso lean, head tilt, hand positions and points of "
+        "leg, which leg crosses in front, stance and foot directions, torso lean, head turn, head tilt, chin angle, "
+        "elbow bend, hand positions and points of "
         f"contact with any required prop ({prop or 'none'}). Ignore clothing style, facial identity and "
         "the color and style of shoes. If a foot is out of view and required, mark uncertain. Report concrete "
         "differences. A reversed limb or hand gesture is a failure. If measured crossing agrees, do not "
         "claim reversed or missing crossing unless the physical overlap in the images clearly contradicts it. "
+        "If both measured waist-hand poses show hands together, do not claim arms at sides. "
+        "When opaque clothing hides the legs in both images, judge the visible body rather than guessing hidden joints. "
         "Treat small joint, head and hand variations as acceptable when the same stance and gesture are present. "
-        f"Measurements supplied as supporting evidence: {json.dumps(reference_geometry or {})}.",
-        _vision_message_for_image("Candidate.", output, 1200)
-        + _vision_message_for_image("Target body pose.", reference, 1200),
+        f"Measurements supplied as supporting evidence: {json.dumps(reference_geometry or {})}." + hand_instruction,
+        images,
         api_key, os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini"),
         os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/"), max_tokens=200,
     )
@@ -508,7 +533,8 @@ def review_tryon_outfit(
     source: Image.Image, output: Image.Image, references: list[Image.Image], outfit: OutfitPlan, *, pose: str = "",
     pose_reference: Image.Image | None = None, reference_head_to_floor: bool = False,
     pose_experiment: bool = False, measured_pose: dict | None = None, reference_geometry: dict | None = None,
-    landmarks: dict | None = None,
+    landmarks: dict | None = None, reference_head_pose: str = "",
+    hand_pose_details: tuple[Image.Image, Image.Image] | None = None,
 ) -> dict:
     """Review the candidate against the actual garment images and source outfit."""
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
@@ -571,8 +597,12 @@ def review_tryon_outfit(
     additional_checks = {}
     reference_instruction = ""
     if pose_reference is not None:
+        additional_checks.update({
+            key: {"type": "string", "enum": [*REVIEW_STATES, "not_applicable"]}
+            for key in ("reference_head_alignment", "reference_hand_alignment")
+        })
         images += _vision_message_for_image(
-            "REQUIRED BODY POSE REFERENCE. Use it to compare stance, gestures and framing only.",
+            "REQUIRED BODY POSE REFERENCE. Use it to compare body stance, hand gestures and head orientation.",
             pose_reference, 1200,
         )
         reference_instruction = (
@@ -588,6 +618,22 @@ def review_tryon_outfit(
             "if a required gesture cannot be judged. Report visible pose mismatches in issues even when the "
             "generated pose is natural and the garments are visible."
         )
+        reference_instruction += (
+            ' Score "reference_head_alignment" independently. Compare head turn toward the viewer left or right, '
+            'side tilt or shift over the shoulders, and chin angle. Compare visible gaze when possible. Compare '
+            'orientation even for a faceless mannequin. Use the source portrait for identity only. '
+            'Score "reference_hand_alignment" independently. Compare both elbow bends, wrist locations relative to '
+            'the waist, and whether the hands meet, overlap, or hang apart. If the target has hands together in '
+            'front of the waist, arms down with separate hands must fail. Mark uncertain for ambiguous visible '
+            'features. Use not_applicable only when that region of the reference is genuinely unobservable. '
+            'A material change in either check must fail even if the overall stance looks similar. '
+        )
+        if reference_head_pose:
+            reference_instruction += f" Observed reference head orientation: {reference_head_pose}."
+        if (reference_geometry or {}).get("reference_waist_hand_pose") == "hands_together_at_waist":
+            reference_instruction += " The reference has both elbows bent and its hands meeting in front of the waist."
+        if outfit.covers_footwear:
+            reference_instruction += " Compare the visible stance. A long opaque hem can naturally conceal legs and feet."
         if reference_head_to_floor:
             reference_instruction += (
                 " The pose reference shows the whole figure. Compare the visible lower-body pose down to its support. "
@@ -753,10 +799,12 @@ def review_tryon_outfit(
                         findings["missing"] = [item for item in findings["missing"]
                                                if item.lower() not in {"planned footwear", "footwear", "shoes"}]
                 pose_recheck_needed |= framing_corrected or shoes_corrected
-        if pose_reference is not None and pose_recheck_needed and result.get("pose_adherence") != "pass":
+        hand_recheck_needed = hand_pose_details is not None and result.get("reference_hand_alignment") != "pass"
+        if pose_reference is not None and ((pose_recheck_needed and result.get("pose_adherence") != "pass")
+                                           or hand_recheck_needed):
             try:
                 pose_evidence = _recheck_reference_pose(output, pose_reference, outfit.reference_prop,
-                                                      api_key, reference_geometry)
+                                                      api_key, reference_geometry, hand_pose_details)
             except Exception as exc:
                 logger.warning("Try-on pose recheck unavailable (%s).", type(exc).__name__)
             else:
@@ -765,6 +813,8 @@ def review_tryon_outfit(
                     pose_issues = pose_evidence.get("issues")
                     if isinstance(pose_issues, list) and all(isinstance(issue, str) for issue in pose_issues):
                         findings["issues"] = [issue[:140] for issue in pose_issues[:8]]
+                if hand_recheck_needed and pose_evidence.get("reference_hand_alignment") in REVIEW_STATES:
+                    result["reference_hand_alignment"] = pose_evidence["reference_hand_alignment"]
         if (lower_frame is not None and not outfit.allows_footwear and not outfit.covers_footwear
                 and not result["footwear_visible"] and not findings["missing"] and not findings["unexpected"]
                 and not any(result[key] == "fail" for key in checks)
@@ -786,7 +836,22 @@ def review_tryon_outfit(
         if pose or pose_reference is not None:
             extra_checks["pose_adherence"] = result.get("pose_adherence", "uncertain")
         extra_checks.update({check: result.get(check, "uncertain") for check in additional_checks})
+        pose_alignment_checks = ("reference_head_alignment", "reference_hand_alignment")
+        if pose_reference is not None:
+            observed_alignment = {
+                "reference_head_alignment": bool(reference_head_pose),
+                "reference_hand_alignment": bool((reference_geometry or {}).get("reference_waist_hand_pose")),
+            }
+            for check in pose_alignment_checks:
+                if extra_checks[check] == "not_applicable" and observed_alignment[check]:
+                    extra_checks[check] = "uncertain"
+            if extra_checks["reference_head_alignment"] == "fail":
+                findings["issues"].insert(0, "Match the reference head turn, tilt and chin angle while preserving the avatar face.")
+            if extra_checks["reference_hand_alignment"] == "fail":
+                findings["issues"].insert(0, "Match the reference elbow bends and the position and contact of both hands.")
         for check, value in extra_checks.items():
+            if check in pose_alignment_checks and value == "not_applicable":
+                continue
             if value not in ("pass", "fail", "uncertain"):
                 hidden_shoes = outfit.footwear.visibility in ("hidden", "not_applicable")
                 if check != "footwear_accuracy" or value != "not_applicable" or (
@@ -819,7 +884,7 @@ def review_tryon_outfit(
         if extra_checks.get("full_body_framing", "pass") != "pass":
             status = ("pose_framing_mismatch" if extra_checks["full_body_framing"] == "fail"
                       else "pose_framing_unavailable")
-        elif pose_reference is not None and extra_checks["pose_adherence"] == "fail":
+        elif pose_reference is not None and any(extra_checks[check] == "fail" for check in ("pose_adherence", *pose_alignment_checks)):
             status = "pose_mismatch"
         elif accessory_findings:
             status = "accessory_mismatch"
@@ -827,7 +892,7 @@ def review_tryon_outfit(
             status = "outfit_mismatch"
             if failed_checks and not findings["issues"]:
                 findings["issues"] = [check.replace("_", " ") + " failed review" for check in failed_checks]
-        elif pose_reference is not None and extra_checks["pose_adherence"] == "uncertain":
+        elif pose_reference is not None and any(extra_checks[check] == "uncertain" for check in ("pose_adherence", *pose_alignment_checks)):
             status = "pose_review_unavailable"
         elif ("uncertain" in extra_checks.values() or any(result[check] == "uncertain" for check in checks)
               or "uncertain" in integration.values()):
