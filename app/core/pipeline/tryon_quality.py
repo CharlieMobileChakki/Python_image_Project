@@ -95,9 +95,8 @@ def plan_outfit(wardrobe: dict, garments: list[dict], accessories: list[dict], o
     slots = {_layer_slot(garment) for garment in garments}
     covered = set(slots)
     if "full_outfit" in slots:
-        covered.update(("top", "bottom", "underlayer"))
-        if any(item.get("drape_details") or re.search(r"\b(?:saree|sari)\b", item["title"], re.I) for item in garments):
-            covered.add("drape")
+        # A source scarf or shawl can cover the neckline and bodice of a complete outfit.
+        covered.update(("top", "bottom", "underlayer", "drape"))
     if slots.intersection({"top", "outerwear", "full_outfit", "midlayer", "coat"}):
         # Old outerwear can hide a selected garment or collide with a new layer.
         covered.add("outerwear")
@@ -203,17 +202,18 @@ def frame_uploaded_pose(
                        "Keep all selected garments complete and widen the shot as needed.")
 
     footwear = outfit.footwear
-    framing = (
-        "Pull the camera back for a head-to-floor shot, with clear space above the head and a strip of ground "
-        "below both feet. Keep both ankles, heels, and toes or the complete shoes inside the frame, including "
-        "a lifted or crossed foot. Preserve both trouser cuffs and every garment hem."
-    )
-    if floor_margin is not None and not outfit.covers_footwear:
-        framing += f" Keep around {max(5, round(floor_margin * 100))}% of the image height below the lowest shoe or foot."
+    framing = "Pull the camera back for a head-to-floor shot, with clear space above the head and ground below the figure. "
     if outfit.covers_footwear:
-        framing += " Let the original floor-length hem cover footwear naturally and show ground below the hem."
+        framing += (
+            "Keep the exact stance or seated leg arrangement underneath the fabric. "
+            "Let the original floor-length hem cover footwear naturally and show ground below the hem."
+        )
         footwear = replace(footwear, visibility="hidden")
     else:
+        framing += ("Keep both ankles, heels, and toes or the complete shoes inside the frame, including "
+                    "a lifted or crossed foot. Preserve both trouser cuffs and every garment hem.")
+        if floor_margin is not None:
+            framing += f" Keep around {max(5, round(floor_margin * 100))}% of the image height below the lowest shoe or foot."
         if reference_shoes and footwear.source == "not_required":
             footwear = FootwearPlan("ai_selected", "Neutral shoes that suit the outfit and support the reference stance",
                                     "full", "The pose reference shows footwear and no shoes were supplied or preserved.")
@@ -240,6 +240,8 @@ def build_tryon_prompt(outfit: OutfitPlan, wardrobe: dict, pose: str, occasion: 
         "pattern, logo, neckline, closure, fit, sleeve and hem. Layer selected pieces according to their listed roles. "
         "Add only minimal necessary coverage, explicitly planned shoes and the designated pose prop, if present.",
     ]
+    if wardrobe.get("visible_clothing", {}).get("drape") and "drape" not in outfit.preserved_clothing:
+        lines.append("Remove the avatar's scarf or drape. Use only the drape included in the selected outfit or uploaded separately.")
     if outfit.reference_prop:
         lines.append(
             f"Use a {outfit.reference_prop} only where the pose requires it. Match the viewer-side position, grip, "
@@ -302,7 +304,7 @@ def build_tryon_prompt(outfit: OutfitPlan, wardrobe: dict, pose: str, occasion: 
         lines.append(f"Honor the requested photography style: {photography[:80]}.")
     if custom_prompt:
         details.insert(0, f"Additional direction within the pose, identity and coverage constraints: {custom_prompt[:150]}")
-    # Budget for the longer provider wire spelling of reference tags, plus any caller-reserved retry budget.
+    # Budget for the longer provider spelling of reference tags.
     def wire_length(items):
         return len(format_flux_prompt("\n".join(items)))
 

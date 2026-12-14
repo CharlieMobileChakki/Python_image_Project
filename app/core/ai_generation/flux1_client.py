@@ -73,6 +73,7 @@ def generate_image_via_flux1(
     on_submit_prompt: Callable[[str], None] | None = None,
     on_native_image: Callable[[Image.Image], None] | None = None,
     preserve_frame: bool = False,
+    idempotency_key: str | None = None,
 ) -> tuple[Image.Image, dict]:
     """Submit one edit with the closest supported aspect ratio and requested output canvas."""
     key = os.getenv("FLUX1_API_KEY", "").strip()
@@ -113,7 +114,7 @@ def generate_image_via_flux1(
         request_body = _encode_generation_body(body, references, compact_reference=compact_reference)
     encoded_at = time.perf_counter()
     auth = {"Authorization": f"Bearer {key}"}
-    submit_headers = {**auth, "Content-Type": "application/json", "Idempotency-Key": uuid4().hex}
+    submit_headers = {**auth, "Content-Type": "application/json", "Idempotency-Key": idempotency_key or uuid4().hex}
     deadline = time.monotonic() + model.timeout
     job = {}
     try:

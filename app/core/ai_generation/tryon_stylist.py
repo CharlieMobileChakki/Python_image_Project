@@ -491,6 +491,10 @@ def _build_deterministic_combinations(
     return combinations
 
 
+class TryOnVisionQuotaError(RuntimeError):
+    """Vision planning or review is blocked by the provider account balance."""
+
+
 def _call_openai_json(
     system_prompt: str,
     user_content: str | list[dict[str, Any]],
@@ -524,6 +528,16 @@ def _call_openai_json(
             headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
             json=payload,
         )
+        if resp.status_code == 429:
+            try:
+                error = resp.json().get("error", {})
+            except (AttributeError, ValueError):
+                error = {}
+            if isinstance(error, dict) and (
+                error.get("type") == "insufficient_quota"
+                or error.get("code") in ("insufficient_quota", "credit_balance_exhausted")
+            ):
+                raise TryOnVisionQuotaError("OpenAI Vision credit balance is exhausted. Restore the balance to verify try-on images.")
         resp.raise_for_status()
         data = resp.json()
     return json.loads(data["choices"][0]["message"]["content"])
@@ -629,6 +643,8 @@ def review_tryon_face(source: Image.Image, output: Image.Image, *, source_detail
         decision = result.get("decision")
         if decision in decisions:
             return decision
+    except TryOnVisionQuotaError:
+        raise
     except Exception as exc:
         logger.warning("Try-on face review unavailable (%s).", type(exc).__name__)
     return "review_unavailable"
@@ -693,6 +709,8 @@ def _analyze_avatar_single(
             "avatar_face_box_2d": _validate_face_box_2d(parsed.get("avatar_face_box_2d")),
             "source": f"openai:{model_name}",
         }
+    except TryOnVisionQuotaError:
+        raise
     except Exception as exc:
         logger.warning("Isolated avatar Vision analysis failed (%s); using fallback.", exc)
         return {**default_avatar, "source": "deterministic_fallback"}
@@ -769,6 +787,8 @@ def _analyze_garment_single(
                 for field in ("included_components", "drape_details"):
                     if construction.get(field):
                         parsed[field] = construction[field]
+            except TryOnVisionQuotaError:
+                raise
             except Exception as exc:
                 logger.warning("Garment length recheck failed (%s); retaining unknown length", type(exc).__name__)
         included_components = parsed.get("included_components", [])
@@ -821,6 +841,8 @@ def _analyze_garment_single(
             "_intended_fit": str(parsed.get("intended_fit") or "").strip()[:140],
             "_product_box_2d": _validate_face_box_2d(parsed.get("product_box_2d")),
         }
+    except TryOnVisionQuotaError:
+        raise
     except Exception as exc:
         logger.warning("Isolated garment #%d Vision analysis failed (%s); using fallback.", idx, exc)
         return fallback
@@ -873,6 +895,8 @@ def _analyze_accessory_single(
         else:
             item.pop("jewelry_components")
         return item
+    except TryOnVisionQuotaError:
+        raise
     except Exception as exc:
         logger.warning("Isolated accessory #%d Vision analysis failed (%s); using fallback.", idx, exc)
         return fallback
@@ -1089,6 +1113,8 @@ def analyze_wardrobe_and_plan_tryon(
                 max_combinations,
                 occasion,
             )
+        except TryOnVisionQuotaError:
+            raise
         except Exception as exc:
             logger.warning("Combo curation text call failed (%s); using deterministic stylist pairing.", exc)
             combinations = _build_deterministic_combinations(
@@ -1476,6 +1502,8 @@ def plan_outfit_pose(
             "rationale": selected["rationale"],
             "source": "ai_outfit_pose",
         }
+    except TryOnVisionQuotaError:
+        raise
     except Exception as exc:
         logger.warning("Outfit pose planning failed (%s); using compatible fallback", type(exc).__name__)
         return fallback

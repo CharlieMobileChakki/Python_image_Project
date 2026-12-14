@@ -1,3 +1,4 @@
+import asyncio
 from dataclasses import replace
 from io import BytesIO
 from pathlib import Path
@@ -6,6 +7,7 @@ from unittest.mock import Mock
 
 from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw
+import httpx
 import pytest
 
 from app.core.ai_generation import tryon_stylist as stylist
@@ -56,8 +58,7 @@ def test_pose_library_is_broad_and_maps_have_no_person_palette():
 
 @pytest.fixture
 def engine(monkeypatch, tmp_path):
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    monkeypatch.setenv("TRYON_QUALITY_RETRIES", "0")
+    monkeypatch.setenv("OPENAI_API_KEY", "")
     monkeypatch.setattr(pipeline, "OUTPUT_DIR", tmp_path)
     monkeypatch.setattr(pipeline, "is_flux1_configured", lambda: True)
     monkeypatch.setattr(pipeline, "TRYON_OUTPUT_WIDTH", 320)
@@ -116,13 +117,14 @@ def test_portrait_conditioning_and_conservative_pose_fallback(engine, monkeypatc
     assert pipeline.review_tryon_face.call_count == 3
 
 
-def test_conflicting_items_are_alternatives(engine):
+def test_conflicting_items_generate_the_best_single_outfit(engine):
     names = ["Dress", "Kurti", "Palazzo", "Dupatta"]
     output = pipeline.process_virtual_tryon_pipeline(
         photo((62, 28, 11)), [garment(name, index) for index, name in enumerate(names)], max_combinations=2,
     )
     sets = {frozenset(look["selected_garment_indices"]) for look in output["combinations"]}
-    assert sets == {frozenset({1, 2, 3}), frozenset({0, 3})}
+    assert sets == {frozenset({1, 2, 3})}
+    assert engine.call_count == 1
 
 
 def test_old_portrait_analysis_still_preserves_a_visible_shirt_under_outerwear():
@@ -274,18 +276,17 @@ def test_independent_bangle_count_can_override_a_passing_first_review(monkeypatc
     assert reviewed["accessory_wearing"][0]["bangle_count"] == 4
 
 
-def test_accessory_mismatch_uses_configured_correction_budget(engine, monkeypatch, tmp_path):
+def test_accessory_mismatch_never_submits_a_second_render(engine, monkeypatch, tmp_path):
     monkeypatch.setenv("TRYON_QUALITY_RETRIES", "1")
-    pipeline.review_tryon_outfit.side_effect = [
-        {"status": "accessory_mismatch", "issues": ["Gold chudi is held in the hand. Place it around the wrist."]},
-        {"status": "accepted"},
-    ]
-    pipeline.process_virtual_tryon_pipeline(
-        photo((120, 80, 50)), [garment("Black shirt")], accessory_entries=[garment("gold chudi")],
-    )
-    assert engine.call_count == 2
-    assert "Place it around the wrist" in engine.call_args.kwargs["prompt"]
-    assert len(list(tmp_path.glob("*.png"))) == 1
+    pipeline.review_tryon_outfit.return_value = {
+        "status": "accessory_mismatch", "issues": ["Gold chudi is held in the hand."],
+    }
+    with pytest.raises(RuntimeError, match="accessories were worn correctly"):
+        pipeline.process_virtual_tryon_pipeline(
+            photo((120, 80, 50)), [garment("Black shirt")], accessory_entries=[garment("gold chudi")],
+        )
+    assert engine.call_count == 1
+    assert not list(tmp_path.glob("*.png"))
 
 
 def test_directed_footwear_respects_supplied_shoes_and_covered_hem():
@@ -341,17 +342,11 @@ def test_paired_benchmark_adds_only_a_neutral_diagram(engine, monkeypatch):
     assert [record["conditioning_mode"] for record in result["models"]] == ["text", "diagram"]
 
 
-def test_targeted_correction_and_reject_unverified_face(engine, monkeypatch, tmp_path):
-    monkeypatch.setenv("TRYON_QUALITY_RETRIES", "1")
-    pipeline.review_tryon_outfit.side_effect = [
-        {"status": "outfit_mismatch", "missing": ["blue blazer"], "unexpected": ["gray hoodie"], "issues": []},
-        {"status": "accepted"},
-    ]
-    pipeline.process_virtual_tryon_pipeline(photo((120, 80, 50)), [garment("Blue blazer")], pose_variant=1)
-    assert engine.call_count == 2
-    assert "Correction from candidate review:" in engine.call_args.kwargs["prompt"]
-    assert "Restore missing items: blue blazer. Remove unexpected items: gray hoodie." in engine.call_args.kwargs["prompt"]
-    assert len(list(tmp_path.glob("*.png"))) == 1
+def test_garment_mismatch_and_unverified_face_each_stop_at_one_render(engine, tmp_path):
+    pipeline.review_tryon_outfit.return_value = {"status": "outfit_mismatch", "missing": ["blue blazer"]}
+    with pytest.raises(RuntimeError, match="against the uploaded garments"):
+        pipeline.process_virtual_tryon_pipeline(photo((120, 80, 50)), [garment("Blue blazer")], pose_variant=1)
+    assert engine.call_count == 1
     engine.reset_mock()
     pipeline.review_tryon_outfit.reset_mock()
     pipeline.review_tryon_face.return_value = "review_unavailable"
@@ -359,7 +354,16 @@ def test_targeted_correction_and_reject_unverified_face(engine, monkeypatch, tmp
         pipeline.process_virtual_tryon_pipeline(photo((120, 80, 50)), [garment("Blue blazer")])
     assert engine.call_count == 1
     pipeline.review_tryon_outfit.assert_not_called()
-    assert len(list(tmp_path.glob("*.png"))) == 1
+    assert not list(tmp_path.glob("*.png"))
+
+
+def test_exhausted_vision_balance_stops_before_seedream(engine, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    response = httpx.Response(429, json={"error": {"code": "credit_balance_exhausted"}})
+    monkeypatch.setattr(httpx.Client, "post", Mock(return_value=response))
+    with pytest.raises(stylist.TryOnVisionQuotaError, match="credit balance is exhausted"):
+        pipeline.process_virtual_tryon_pipeline(photo((120, 80, 50)), [garment("Blue blazer")])
+    engine.assert_not_called()
 
 
 def test_context_crop_keeps_the_neck_and_avoids_face_only_crops():
@@ -412,16 +416,11 @@ def test_uploaded_pose_stays_in_render_and_wrong_pose_is_never_saved(engine, mon
     ]
     pose_color = (25, 50, 110)
     args = (photo((120, 80, 50)), [garment("Blue blazer")])
-    if retries:
-        result = pipeline.process_virtual_tryon_pipeline(*args, pose_reference_bytes=photo(pose_color, (205, 426)))
-        assert result["combinations"][0]["pose_plan"]["direction"] == cues
-        assert "Parallel legs and hands down" in engine.call_args.kwargs["prompt"]
-    else:
-        with pytest.raises(RuntimeError, match="match to the uploaded pose reference"):
-            pipeline.process_virtual_tryon_pipeline(*args, pose_reference_bytes=photo(pose_color, (205, 426)))
+    with pytest.raises(RuntimeError, match="match to the uploaded pose reference"):
+        pipeline.process_virtual_tryon_pipeline(*args, pose_reference_bytes=photo(pose_color, (205, 426)))
 
     face_detail.assert_called_once()
-    assert engine.call_count == 1 + retries
+    assert engine.call_count == 1
     for call in engine.call_args_list:
         assert call.kwargs["prompt"].startswith("Use <image3> as the required body pose")
         assert cues in call.kwargs["prompt"]
@@ -431,13 +430,12 @@ def test_uploaded_pose_stays_in_render_and_wrong_pose_is_never_saved(engine, mon
         assert abs(call.kwargs["width"] / call.kwargs["height"] - 205 / 426) < 0.06
     reviewed_reference = pipeline.review_tryon_outfit.call_args.kwargs["pose_reference"]
     assert reviewed_reference is engine.call_args.kwargs["reference_image"][2]
-    assert len(list(tmp_path.glob("*.png"))) == retries
+    assert not list(tmp_path.glob("*.png"))
 
 
 @pytest.mark.parametrize("retries", [0, 1])
 def test_full_body_pose_checks_native_crop_before_saving(engine, monkeypatch, tmp_path, retries):
     cropped = Image.new("RGB", (122, 244))
-    complete = Image.new("RGB", (124, 248))
 
     def planned(*args, pose_diagnostics, **kwargs):
         pose_diagnostics.update(reference_cues="Crossed legs, both hands in pockets.",
@@ -445,10 +443,8 @@ def test_full_body_pose_checks_native_crop_before_saving(engine, monkeypatch, tm
                                 reference_prop="plain chair")
         return {"direction": "Crossed legs.", "source": "ai_outfit_pose"}
 
-    native_frames = iter((cropped, complete))
-
     def rendered(**kwargs):
-        kwargs["on_native_image"](next(native_frames))
+        kwargs["on_native_image"](cropped)
         return engine.return_value
 
     monkeypatch.setattr(pipeline, "plan_outfit_pose", planned)
@@ -462,22 +458,19 @@ def test_full_body_pose_checks_native_crop_before_saving(engine, monkeypatch, tm
             photo((120, 80, 50)), [garment("Blue blazer")], pose_reference_bytes=photo((25, 50, 110)),
         )
 
-    if retries:
+    with pytest.raises(RuntimeError, match="crop that cut off part of the body"):
         try_on()
-        assert "Step the camera back" in engine.call_args.kwargs["prompt"]
-    else:
-        with pytest.raises(RuntimeError, match="crop that cut off part of the body"):
-            try_on()
 
+    assert engine.call_count == 1
     first = engine.call_args_list[0]
     assert "including a lifted or crossed foot" in first.kwargs["prompt"]
     assert "Use a plain chair only where the pose requires it" in first.kwargs["prompt"]
     assert "Add this one coordinating pair" in first.kwargs["prompt"]
-    assert [call.args[1] for call in pipeline.review_tryon_outfit.call_args_list] == [cropped, complete][:1 + retries]
-    assert len(list(tmp_path.glob("*.png"))) == retries
+    assert [call.args[1] for call in pipeline.review_tryon_outfit.call_args_list] == [cropped]
+    assert not list(tmp_path.glob("*.png"))
 
 
-def test_pose_retry_uses_measured_joint_guide(engine, monkeypatch):
+def test_first_pose_render_uses_measured_joint_guide(engine, monkeypatch):
     joints = POSE_REFERENCES["open_stance"]["geometry"]
 
     def planned(*args, pose_diagnostics, **kwargs):
@@ -489,16 +482,13 @@ def test_pose_retry_uses_measured_joint_guide(engine, monkeypatch):
     monkeypatch.setattr(pipeline, "local_pose_analysis", lambda image: {
         "landmarks": joints, "measurements": {}, "status": "measured",
     })
-    pipeline.review_tryon_outfit.side_effect = [
-        {"status": "pose_mismatch", "issues": ["Hands mirrored"]}, {"status": "accepted"},
-    ]
-    pipeline.process_virtual_tryon_pipeline(
-        photo((120, 80, 50)), [garment("Blue blazer")], pose_reference_bytes=photo((25, 50, 110)),
-    )
-    first, second = engine.call_args_list
-    assert second.kwargs["reference_image"][:-1] == first.kwargs["reference_image"]
-    assert "Hands mirrored" in second.kwargs["prompt"]
-    assert "joint-placement guide" in second.kwargs["prompt"]
+    pipeline.review_tryon_outfit.return_value = {"status": "pose_mismatch", "issues": ["Hands mirrored"]}
+    with pytest.raises(RuntimeError, match="match to the uploaded pose reference"):
+        pipeline.process_virtual_tryon_pipeline(
+            photo((120, 80, 50)), [garment("Blue blazer")], pose_reference_bytes=photo((25, 50, 110)),
+        )
+    assert engine.call_count == 1
+    assert "body and arm-placement skeleton guide" in engine.call_args.kwargs["prompt"]
     assert pipeline.review_tryon_outfit.call_args.kwargs["pose_experiment"]
 
 
@@ -533,7 +523,7 @@ def test_reference_head_instructions_and_landmark_hand_mismatch(engine, monkeypa
     assert "lowered chin" in prompt
     assert "bring both hands together in front of the waist" in prompt
     assert "only to place the elbows and joined hands" in prompt
-    assert "Preserve the original person's facial features and expression" in prompt
+    assert "Use the avatar portrait for the face, hair and expression" in prompt
     assert pipeline.review_tryon_face.call_count == 1
     assert pipeline.review_tryon_outfit.call_args.kwargs["reference_geometry"]["candidate_waist_hand_pose"] == "arms_down_at_sides"
 
@@ -542,9 +532,10 @@ def test_high_collar_gown_does_not_require_neckwear_from_old_outfit():
     gown = {"garment_index": 0, "role": "full_outfit", "title": "Evening gown",
             "patterns_and_design": "Silver embroidery and high collar"}
     necklace = {"accessory_index": 0, "accessory_type": "necklace", "title": "Uploaded pendant"}
-    wardrobe = {"garments": [gown], "visible_clothing": {"neckwear": "Thin chain."}}
+    wardrobe = {"garments": [gown], "visible_clothing": {"neckwear": "Thin chain.", "drape": "Patterned scarf."}}
     outfit = tryon_quality.plan_outfit(wardrobe, [gown], [necklace])
     assert "neckwear" not in outfit.preserved_clothing
+    assert "drape" not in outfit.preserved_clothing
     assert outfit.accessories == [necklace]
 
 
@@ -723,7 +714,43 @@ def test_production_multipart_contract_and_headers(engine, monkeypatch):
     explicit = TestClient(app).post("/api/virtual-tryon", files=files, data={"max_combinations": "2"})
     assert default.status_code == explicit.status_code == 200
     assert default.json()["total_combinations"] == 1
-    assert explicit.json()["total_combinations"] == 2
+    assert explicit.json()["total_combinations"] == 1
+
+
+def test_duplicate_tryon_requests_share_one_provider_job(engine, monkeypatch):
+    from app.api import virtual_tryon as route
+    from app.main import app
+
+    async def read(upload, expected="product"):
+        return await upload.read()
+
+    monkeypatch.setattr(route, "validate_and_read_image", read)
+    headers = {"Idempotency-Key": "tryon-duplicate-regression"}
+    files = [
+        ("avatar", ("avatar.png", photo((100, 50, 20)), "image/png")),
+        ("tops", ("shirt.png", garment("shirt")["bytes"], "image/png")),
+        ("tops", ("polo.png", garment("polo", 1)["bytes"], "image/png")),
+    ]
+
+    async def send_requests():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            async def submit(occasion="smart_casual"):
+                return await client.post("/api/virtual-tryon", files=files, headers=headers,
+                                         data={"max_combinations": "4", "occasion": occasion, "include_base64": "false"})
+
+            first, duplicate = await asyncio.gather(submit(), submit())
+            replay = await submit()
+            conflict = await submit("formal")
+            return first, duplicate, replay, conflict
+
+    first, duplicate, replay, conflict = asyncio.run(send_requests())
+    assert first.status_code == duplicate.status_code == replay.status_code == 200
+    assert first.json() == duplicate.json() == replay.json()
+    assert first.json()["total_combinations"] == 1
+    assert conflict.status_code == 409
+    assert engine.call_count == 1
+    assert engine.call_args.kwargs["idempotency_key"]
+
 
 
 def test_flask_dashboard_uses_private_job_output_and_live_progress(engine, monkeypatch):

@@ -42,9 +42,9 @@ Cloth Studio requests native 2048×2048 from Seedream for every generated garmen
 
 Seedream 5.0 Flash charges 3 credits per generated image. Two separate generated outputs require two jobs and cost 6 credits. Several pieces rendered together as one outfit require one job. Cloth Studio does not automatically buy a second image when the first output fails a quality check. Network retries reuse the original generation key.
 
-Try-On builds a look from compatible uploaded garments and preserves compatible clothing visible in the original photo. If the source does not show a missing slot, the pipeline favors framing around that area. It uses discreet neutral coverage only when needed. One look is generated when `max_combinations` is omitted. Explicit requests can still specify up to four alternatives.
+Try-On builds a look from compatible uploaded garments and preserves compatible clothing visible in the original photo. If the source does not show a missing slot, the pipeline favors framing around that area. It uses discreet neutral coverage only when needed. Each try-on request generates at most one image. The existing `max_combinations` field still accepts values from 1 to 4 for compatibility. Clients can send a unique `Idempotency-Key` per generation and reuse it with the same inputs on a retry.
 
-Upload jewelry in the Try-On `accessories` field for any portrait. Try-On checks the supplied design and wearing position, including each component of a set. Necklaces should sit around the neck, earrings should attach at the earlobes, and bangles should encircle visible wrists. A missing or incorrectly worn item can use the configured correction budget.
+Upload jewelry in the Try-On `accessories` field for any portrait. Try-On checks the supplied design and wearing position, including each component of a set. Necklaces should sit around the neck, earrings should attach at the earlobes, and bangles should encircle visible wrists.
 
 ## Hosted generation
 
@@ -59,12 +59,12 @@ Try-On sends the full original portrait first, then the selected garments and ac
 When useful and within the model's reference limit, it adds an unmodified crop that
 includes the head and visible neck and shoulder context. The generated image must pass
 a likeness review and an outfit review that checks pose, anatomy, and face-to-body
-continuity. A failed review can use the configured correction budget. Try-On saves
+continuity. A failed review ends the run. Try-On saves
 accepted model output without replacing facial pixels. The in-memory garment cache
 saves repeat analysis calls for unchanged garment images. Seedream generates at the
 closest supported aspect ratio and up to 2K. The backend fits the result to the requested canvas.
 
-`TRYON_QUALITY_RETRIES` defaults to `0` and accepts up to `2` targeted correction attempts per look. A correction attempt is another hosted generation job. Turn it on only when the provider budget allows. Seedream can still miss small logos, deform patterns, change a face, or ignore a pose. Face and outfit reviews are qualitative visual checks.
+Seedream can still miss small logos, deform patterns, change a face, or miss a pose. Face and outfit reviews are qualitative visual checks.
 
 ## Local Try-On dashboard
 
@@ -77,7 +77,7 @@ python -m scripts.tryon_dashboard
 
 Open the access URL printed in the terminal. Flask listens on loopback port 5051 and defaults to the production Try-On pipeline. The dashboard shows the face angle, chosen pose study, footwear, photography, provider-transmitted prompt, expected and observed pose, quality checks, elapsed time, model calls and provider credits. Use **Try another pose** with the current uploads to test variation. The dashboard retains the latest candidate in memory, including rejected candidates.
 
-Upload an optional **Pose reference** to set the visible stance, hand gestures, head orientation, and framing. Try-On uses the avatar portrait for facial identity and expression. It checks the head turn, tilt and chin angle against the pose reference and reviews the avatar likeness separately. The pose can include essential support, such as a chair or a block. A head-to-floor reference requires a complete figure. Cropped frames and pose mismatches can use the configured correction budget. When local landmarks and a reference slot are available, a pose correction can include a joint-placement guide.
+Upload an optional **Pose reference** to set the visible stance, hand gestures, head orientation, and framing. Try-On uses the avatar portrait for facial identity and expression. It checks the head turn, tilt and chin angle against the pose reference and reviews the avatar likeness separately. The pose can include essential support, such as a chair or a block. A head-to-floor reference requires a complete figure. When local landmarks and a reference slot are available, the first render includes a joint-placement guide.
 
 For local body landmark diagnostics, configure `TRYON_POSE_LANDMARKER_MODEL` with a local MediaPipe Pose Landmarker task file in an environment that has MediaPipe installed. Choose **Model benchmark** to test one explicit model or compare multiple models with a shared outfit plan. [Model contracts, setup and live benchmark results](docs/tryon_model_testing.md)
 

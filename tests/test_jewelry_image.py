@@ -65,7 +65,8 @@ def test_flux1_retry_keeps_generation_key_and_download_omits_auth(monkeypatch, r
         with pytest.raises(RuntimeError, match="returned 96x144 instead of 64x96"):
             flux1_client.generate_image_via_flux1(**options, require_native_size=True)
     else:
-        image, metadata = flux1_client.generate_image_via_flux1(**options)
+        image, metadata = flux1_client.generate_image_via_flux1(**options, idempotency_key="tryon-test-key")
+        assert all(key == "tryon-test-key" for key, _ in submissions)
         assert image.size == (64, 96)
         assert image.tobytes() == reference.tobytes()
         assert metadata["credits"] == 3

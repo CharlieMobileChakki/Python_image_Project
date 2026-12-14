@@ -5,13 +5,11 @@ with Seedream multi-image synthesis via Flux1.ai.
 """
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import asdict, replace
 import logging
 import os
 from pathlib import Path
-from textwrap import shorten
 import time
 from typing import Any, Callable
 import uuid
@@ -22,12 +20,12 @@ from PIL import Image, ImageFilter
 logger = logging.getLogger(__name__)
 
 from app.core.ai_generation.flux1_client import (
-    FLUX1_MODEL_LABEL, FLUX1_PARALLEL_JOBS, FluxGenerationError, fit_full_body_frame, format_flux_prompt,
+    FLUX1_MODEL_LABEL, FluxGenerationError, fit_full_body_frame, format_flux_prompt,
     generate_image_via_flux1, is_flux1_configured,
 )
 from app.core.ai_generation.flux1_models import DEFAULT_TRYON_MODEL, FLUX_IMAGE_MODELS
 from app.core.ai_generation.flux1_reference_urls import stage_flux_reference_urls
-from app.core.ai_generation.tryon_metrics import count_tryon_event, submit_tryon_work
+from app.core.ai_generation.tryon_metrics import count_tryon_event
 from app.core.ai_generation.tryon_pose_references import (
     POSE_REFERENCES, legs_crossed, local_head_geometry, local_pose_analysis, neutral_pose_map, pose_distance,
     waist_hand_pose, waist_pose_detail,
@@ -281,13 +279,6 @@ def _decode_group_entries(
     return decoded
 
 
-def _retry_limit() -> int:
-    try:
-        return min(2, max(0, int(os.getenv("TRYON_QUALITY_RETRIES", "0"))))
-    except ValueError:
-        return 0
-
-
 def _match_pose_reference_dimensions(
     ref_size: tuple[int, int],
     base_w: int,
@@ -326,6 +317,7 @@ def process_virtual_tryon_pipeline(
     pose_history: tuple[str, ...] = (),
     previous_pose_landmarks: dict | None = None,
     benchmark_pose_modes: tuple[str, ...] = ("text",),
+    generation_key: str | None = None,
 ) -> dict[str, Any]:
     """Run full virtual try-on pipeline: analyze wardrobe -> plan combinations -> synthesize try-on looks."""
     if not garment_entries:
@@ -334,8 +326,8 @@ def process_virtual_tryon_pipeline(
     model_ids = benchmark_models or (production_model,)
     if any(model_id not in FLUX_IMAGE_MODELS for model_id in model_ids):
         raise ValueError("Unsupported Flux1 Try-On model.")
-    if benchmark_models:
-        max_combinations = 1
+    # Accept the legacy argument while limiting each production request to one paid look.
+    max_combinations = 1
     if benchmark_pose_modes not in (("text",), ("diagram",), ("text", "diagram")) or (
         not benchmark_models and benchmark_pose_modes != ("text",)
     ):
@@ -345,7 +337,6 @@ def process_virtual_tryon_pipeline(
     t_start = time.perf_counter()
     job_id = uuid.uuid4().hex[:12]
     save_dir = OUTPUT_DIR if output_dir is None else output_dir
-    retries = _retry_limit()
     first_variant = pose_variant or 0
     prompt_limit = min(FLUX_IMAGE_MODELS[model].prompt_limit for model in model_ids)
     if benchmark_models:
@@ -395,7 +386,7 @@ def process_virtual_tryon_pipeline(
 
     garment_by_idx = {g["garment_index"]: g for g in plan["garments"]}
     acc_by_idx = {a["accessory_index"]: a for a in plan["accessories"]}
-    combos = plan["combinations"]
+    combos = plan["combinations"][:max_combinations]
     face_box = plan.get("avatar_face_box_2d")
     if face_box:
         ymin, xmin, ymax, xmax = face_box
@@ -527,13 +518,14 @@ def process_virtual_tryon_pipeline(
             pose_instructions = (
                 f"Use {pose_tag} as the required body pose. Match its head turn, side tilt, chin angle and visible gaze "
                 "relative to the camera, including the head's position over the shoulders. "
-                "Preserve the original person's facial features and expression. "
+                "Use the avatar portrait for the face, hair and expression, and the pose photo for head orientation. "
                 "Match the reference torso turn, weight shift, elbow bends and how both hands meet or rest. "
                 "Reproduce which leg crosses in front, the knee bends, the spacing and direction of both toes, "
                 "and which heel is lifted. Keep the same left-right arrangement as seen by the camera, including "
                 "the side of each hand gesture or prop. Do not mirror the pose. "
                 "Use the same hand placement near the hip if the selected garment has no matching pocket. "
-                f"Use <image1> for identity, build and explicitly retained clothes. Ignore the identity and clothes in {pose_tag}.\n"
+                f"Use <image1> for identity, build and explicitly retained clothes. Use the product references for garment cut, fit, "
+                f"neckline, sleeves, hem, fabric and details. Ignore the identity and clothes in {pose_tag}.\n"
             )
             if reference_head_pose:
                 pose_instructions += f"Reference head orientation: {reference_head_pose}\n"
@@ -543,7 +535,8 @@ def process_virtual_tryon_pipeline(
             face_ref = len(condition_images)
         initial_pose_guide = bool(
             pose_reference is not None and not benchmark_models
-            and len(condition_images) < reference_limit and "nose" in target_geometry and len(target_geometry) >= 8
+            and len(condition_images) < reference_limit and len(target_geometry) >= 8
+            and {"nose", "left_shoulder", "right_shoulder", "left_hip", "right_hip"} <= target_geometry.keys()
         )
         if initial_pose_guide:
             condition_images.append(neutral_pose_map(target_geometry, (out_w, out_h), target_size))
@@ -558,18 +551,14 @@ def process_virtual_tryon_pipeline(
                     "(keep left and right sides as shown, do not mirror). "
                     "Take head orientation from the pose photo. Do not draw the guide in the output.\n"
                 )
-        prompt_budget = prompt_limit - (500 if retries and not benchmark_models else 0) - 220 * diagram_reserve
-        default_pose = (
-            "\nUse a clean, natural, straight-facing standing pose looking directly toward the camera."
-            if pose_reference is None else ""
-        )
-        prompt_budget -= len(format_flux_prompt(pose_instructions or default_pose)) + 1
+        prompt_budget = prompt_limit - 220 * diagram_reserve
+        prompt_budget -= len(format_flux_prompt(pose_instructions)) + 1
         base_prompt = pose_instructions + build_tryon_prompt(
             outfit, plan, pose_plan["direction"], look_occasion, photography_style, custom_prompt, face_ref,
             photography_direction=photography_direction,
             character_limit=prompt_budget,
             uploaded_pose=pose_reference is not None,
-        ) + default_pose
+        )
         prompt_text = base_prompt
         report("Outfit and pose planned", look=combo_idx + 1, outfit=asdict(outfit), pose=pose_plan,
                pose_reason=pose_plan.get("rationale") or "Using conservative source-compatible directions.",
@@ -600,6 +589,7 @@ def process_virtual_tryon_pipeline(
                     reference_image=images, prompt=prompt, width=out_w, height=out_h,
                     model_id=model_id, baseline=baseline, reference_urls=urls,
                     compact_reference=bool(selected_a_meta),
+                    **({"idempotency_key": generation_key} if generation_key and not baseline else {}),
                     strict_prompt=True, preserve_frame=outfit.needs_full_length or pose_reference is not None,
                     on_native_image=capture_native if progress or (pose_reference is not None and not baseline) else None,
                     on_submit_prompt=(
@@ -707,87 +697,31 @@ def process_virtual_tryon_pipeline(
                 results.append(record)
             return {"models": results}, "benchmark_complete"
 
-        retry_references = condition_images
-        pose_guide_instruction = ""
-        for attempt in range(retries + 1):
-            if attempt:
-                count_tryon_event("retries")
-            report("Generating image", look=combo_idx + 1, attempt=attempt + 1, prompt=prompt_text)
-            try:
-                out_img, gpu_meta, native_frame = render(production_model, prompt_text, images=retry_references)
-            except (RuntimeError, ValueError) as exc:
-                report("Renderer failed", look=combo_idx + 1, error=str(exc))
-                raise
-            credits = gpu_meta.get("credits")
-            if type(credits) is int:
-                count_tryon_event("provider_credits", credits)
-                count_tryon_event("jobs_with_credit_data")
-            report("Candidate rendered", look=combo_idx + 1, candidate=out_img,
-                   native_size=gpu_meta.get("native_size"), final_size=list(out_img.size),
-                   provider_timings_ms=gpu_meta.get("timings_ms"), credits=credits)
-            report("Reviewing face and outfit", look=combo_idx + 1)
-            face_review = review_tryon_face(avatar_rgb, out_img, source_detail=face_detail)
-            quality = (
-                review_outfit(native_frame if pose_reference is not None and native_frame is not None else out_img,
-                              pose_guide=initial_pose_guide or bool(pose_guide_instruction))
-                if face_review == "accepted" else {"status": "skipped_for_face"}
-            )
-            report("Image reviewed", look=combo_idx + 1, face=face_review, garments=quality)
-            if face_review == "accepted" and quality["status"] == "accepted":
-                break
+        report("Generating image", look=combo_idx + 1, attempt=1, prompt=prompt_text)
+        try:
+            out_img, gpu_meta, native_frame = render(production_model, prompt_text)
+        except (RuntimeError, ValueError) as exc:
+            report("Renderer failed", look=combo_idx + 1, error=str(exc))
+            raise
+        credits = gpu_meta.get("credits")
+        if type(credits) is int:
+            count_tryon_event("provider_credits", credits)
+            count_tryon_event("jobs_with_credit_data")
+        report("Candidate rendered", look=combo_idx + 1, candidate=out_img,
+               native_size=gpu_meta.get("native_size"), final_size=list(out_img.size),
+               provider_timings_ms=gpu_meta.get("timings_ms"), credits=credits)
+        report("Reviewing face and outfit", look=combo_idx + 1)
+        face_review = review_tryon_face(avatar_rgb, out_img, source_detail=face_detail)
+        quality = (
+            review_outfit(native_frame if pose_reference is not None and native_frame is not None else out_img,
+                          pose_guide=initial_pose_guide)
+            if face_review == "accepted" else {"status": "skipped_for_face"}
+        )
+        report("Image reviewed", look=combo_idx + 1, face=face_review, garments=quality)
+        if face_review != "accepted" or quality["status"] != "accepted":
             reason = face_review if face_review != "accepted" else quality["status"]
-            if reason in ("review_unavailable", "pose_review_unavailable") or attempt == retries:
-                logger.info("Try-on review rejected look | job_id=%s look=%s reason=%s", job_id, combo_idx + 1, reason)
-                return None, "outfit_review_unavailable" if face_review == "accepted" and reason == "review_unavailable" else reason
-            if face_review != "accepted":
-                correction = (
-                    f"Face review found {face_review.replace('_', ' ')}. Use the source facial anatomy and recognizable expression. "
-                    "Keep the required pose's head orientation, with the whole face and jaw-to-neck connection "
-                    "visible and lit with the body."
-                )
-            elif reason.startswith("pose_framing_"):
-                correction = (
-                    "Step the camera back. Keep the reference stance with the whole figure, both complete "
-                    "feet or shoes, and a visible strip of floor beyond both toes and heels. "
-                    "Preserve natural overlap and full-length hems."
-                )
-            elif reason == "pose_mismatch":
-                correction = (
-                    "Match the uploaded reference's body and head pose while retaining the avatar face. Correct these visible differences: "
-                    + ", ".join(quality.get("issues") or [quality.get("observed_pose") or "the stance and gestures"])
-                )
-                if (pose_reference is not None and not initial_pose_guide and not pose_guide_instruction
-                        and len(condition_images) < reference_limit
-                        and {"nose", "left_shoulder", "right_shoulder", "left_hip", "right_hip"} <= target_geometry.keys()
-                        and ({"left_wrist", "right_wrist"} <= target_geometry.keys()
-                             or {"left_ankle", "right_ankle"} <= target_geometry.keys()) and len(target_geometry) >= 8):
-                    guide = neutral_pose_map(target_geometry, (out_w, out_h), target_size)
-                    retry_references = [*condition_images, guide]
-                    pose_guide_instruction = (
-                        f"\nUse <image{len(retry_references)}> as a joint-placement guide for the same pose. "
-                        "Keep its orientation. Do not draw any lines or markers in the photograph."
-                    )
-            elif reason == "accessory_mismatch":
-                correction = (
-                    "Make the supplied accessories clearly visible on their correct body positions. "
-                    "Correct each item against its product reference and keep its design and count. "
-                    + " ".join(quality.get("issues", []))
-                )
-            else:
-                corrections = [
-                    f"{instruction}: {', '.join(quality[field])[:130]}."
-                    for field, instruction in (("missing", "Restore missing items"), ("unexpected", "Remove unexpected items"),
-                                               ("issues", "Correct these visible problems"))
-                    if quality.get(field)
-                ]
-                correction = ("Correct only the reported issues against the numbered references. "
-                              "Keep the verified identity and garment details. " + " ".join(corrections))
-            correction_header = "\nCorrection from candidate review: "
-            guide_length = len(format_flux_prompt(pose_guide_instruction)) + 1 if pose_guide_instruction else 0
-            spare = prompt_limit - len(format_flux_prompt(base_prompt)) - len(correction_header) - guide_length
-            prompt_text = base_prompt + correction_header + shorten(
-                format_flux_prompt(correction), width=spare, placeholder="",
-            ) + pose_guide_instruction
+            logger.info("Try-on review rejected look | job_id=%s look=%s reason=%s", job_id, combo_idx + 1, reason)
+            return None, "outfit_review_unavailable" if face_review == "accepted" and reason == "review_unavailable" else reason
 
         save_dir.mkdir(parents=True, exist_ok=True)
         out_filename = f"{job_id}_look_{combo_idx + 1:03d}.png"
@@ -860,13 +794,7 @@ def process_virtual_tryon_pipeline(
         result, _ = _synthesize_combo(0, combos[0])
         return result
 
-    workers = max(1, min(len(combos), FLUX1_PARALLEL_JOBS))
-    if len(combos) > 1 and workers > 1:
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = [submit_tryon_work(pool, _synthesize_combo, idx, c) for idx, c in enumerate(combos)]
-            checked_looks = [fut.result() for fut in futures]
-    else:
-        checked_looks = [_synthesize_combo(idx, c) for idx, c in enumerate(combos)]
+    checked_looks = [_synthesize_combo(idx, c) for idx, c in enumerate(combos)]
 
     generated_looks = [look for look, _ in checked_looks if look is not None]
     rejected_looks = [

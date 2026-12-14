@@ -306,9 +306,9 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
                 base_url="https://bg.arangtik.com",
             )
 
-            self.assertEqual(res["total_combinations"], 2)
-            self.assertEqual(len(captured_calls), 2)
-            self.assertEqual(review.call_count, 2)
+            self.assertEqual(res["total_combinations"], 1)
+            self.assertEqual(len(captured_calls), 1)
+            self.assertEqual(review.call_count, 1)
             self.assertTrue(all(call.args[1].size == (1536, 2048) for call in review.call_args_list))
             for refs, prompt, w, h in captured_calls:
                 self.assertEqual((w, h), (1536, 2048))
@@ -362,16 +362,16 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
                 {"bytes": _make_image_bytes((240, 240, 255)), "role_hint": "top", "filename": "shirt_a.jpg"},
                 {"bytes": _make_image_bytes((20, 40, 90)), "role_hint": "top", "filename": "shirt_b.jpg"},
             ]
-            partial = virtual_tryon.process_virtual_tryon_pipeline(
-                avatar_bytes=_make_image_bytes((210, 180, 160), (256, 384)),
-                garment_entries=garment_entries,
-                max_combinations=2,
-            )
-            self.assertEqual(partial["total_combinations"], 1)
-            self.assertEqual(partial["diagnostics"]["face_review_rejections"][0]["reason"], "face_not_clear")
-            outputs = list(Path(tmpdir).glob(f"{partial['job_id']}_look_*.png"))
-            self.assertEqual(len(outputs), 1)
-            self.assertEqual(outputs[0].name, Path(partial["combinations"][0]["url"]).name)
+            existing_outputs = set(Path(tmpdir).glob("*.png"))
+            call_count = len(captured_calls)
+            with self.assertRaisesRegex(RuntimeError, "clear photographic face"):
+                virtual_tryon.process_virtual_tryon_pipeline(
+                    avatar_bytes=_make_image_bytes((210, 180, 160), (256, 384)),
+                    garment_entries=garment_entries,
+                    max_combinations=2,
+                )
+            self.assertEqual(len(captured_calls), call_count + 1)
+            self.assertEqual(set(Path(tmpdir).glob("*.png")), existing_outputs)
 
             review.side_effect = None
             review.return_value = "non_photographic_face"

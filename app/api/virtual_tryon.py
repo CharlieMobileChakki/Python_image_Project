@@ -1,10 +1,14 @@
 """API router for Multi-Garment & Accessory Virtual Try-On endpoint."""
 from __future__ import annotations
 
+import asyncio
+from hashlib import sha256
+import json
 import logging
+from time import monotonic
 from typing import Any
 
-from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 
@@ -60,7 +64,7 @@ async def virtual_tryon(
     drapes: list[UploadFile] | None = File(None, description="Optional draping garments (dupatta, odhni, chunni, stole, shawl, scarf)."),
     accessories: list[UploadFile] | None = File(None, description="Optional accessories (watch, shoes, sunglasses, bag, jewelry)."),
     pose: UploadFile | None = File(None, description="Optional pose reference image whose body posture and framing should be matched."),
-    max_combinations: int = Form(2, ge=1, le=4, description="Maximum curated outfit combinations to generate (1 to 4)."),
+    max_combinations: int = Form(1, ge=1, le=4, description="Legacy look count. Each try-on generates at most one image."),
     occasion: str = Form("smart_casual", description="Target styling occasion."),
     photography_style: str = Form("auto", description="Photography aesthetic: auto, premium_studio, editorial_lookbook, natural_casual, traditional_royal, streetwear_lifestyle."),
     pose_preference: str = Form("auto", description="Pose style: auto (natural contrapposto), relaxed_casual, confident_executive, traditional_graceful, classic_catalog."),
@@ -68,6 +72,7 @@ async def virtual_tryon(
     custom_prompt: str | None = Form(None, description="Optional extra styling prompt note."),
     include_base64: bool = Form(True),
     seed: int | None = Form(None),
+    idempotency_key: str | None = Header(None, min_length=16, max_length=128),
 ):
     """Curate outfit pairings from multiple garments + accessories and render avatar try-on images."""
     try:
@@ -97,17 +102,15 @@ async def virtual_tryon(
         finally:
             await pose.close()
     public_base = _resolve_base_url(request)
-    # Keep the published multipart schema while using one look when the caller omits the limit.
-    requested_combinations = max_combinations if "max_combinations" in await request.form() else 1
 
-    try:
+    async def render(generation_key: str | None = None):
         async with get_semaphore():
-            result = await run_in_threadpool(
+            return await run_in_threadpool(
                 process_virtual_tryon_pipeline,
                 avatar_bytes=avatar_bytes,
                 garment_entries=garment_entries,
                 accessory_entries=accessory_entries,
-                max_combinations=requested_combinations,
+                max_combinations=1,
                 occasion=occasion,
                 custom_prompt=custom_prompt,
                 base_url=public_base,
@@ -117,7 +120,44 @@ async def virtual_tryon(
                 pose_preference=pose_preference,
                 quality_preset=quality,
                 pose_reference_bytes=pose_bytes,
+                **({"generation_key": generation_key} if generation_key else {}),
             )
+
+    try:
+        if idempotency_key is None:
+            result = await render()
+        else:
+            # Bind the key to the uploads and settings before sharing a running or completed job.
+            fingerprint = sha256(json.dumps([
+                sha256(avatar_bytes).hexdigest(),
+                sha256(pose_bytes).hexdigest() if pose_bytes is not None else None,
+                [[sha256(item["bytes"]).hexdigest(), item["role_hint"], item["filename"]]
+                 for item in garment_entries + accessory_entries],
+                occasion, custom_prompt, public_base, include_base64, seed,
+                photography_style, pose_preference, quality,
+            ]).encode()).digest()
+            generation_key = sha256(f"virtual-tryon:{idempotency_key}".encode()).hexdigest()
+            jobs = getattr(request.app.state, "tryon_requests", None)
+            if jobs is None:
+                jobs = request.app.state.tryon_requests = {}
+            now = monotonic()
+            for key, (_, task, started) in list(jobs.items()):
+                if task.done() and now - started > 900:
+                    del jobs[key]
+            if generation_key in jobs:
+                previous_fingerprint, task, _ = jobs[generation_key]
+                if fingerprint != previous_fingerprint:
+                    raise HTTPException(status_code=409, detail="Idempotency-Key already used with different try-on inputs.")
+            else:
+                if len(jobs) >= 32:
+                    oldest_complete = next((key for key, (_, past, _) in jobs.items() if past.done()), None)
+                    if oldest_complete is not None:
+                        del jobs[oldest_complete]
+                task = asyncio.create_task(render(generation_key))
+                # Keep the generation running if the browser disconnects, and retain its outcome for a replay.
+                jobs[generation_key] = (fingerprint, task, now)
+                task.add_done_callback(lambda completed: None if completed.cancelled() else completed.exception())
+            result = await asyncio.shield(task)
     except HTTPException:
         raise
     except ValueError as exc:

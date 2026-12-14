@@ -265,7 +265,7 @@
           <div class="banner-icon">👗</div>
           <div class="banner-details">
             <h3>Virtual Try-On &amp; AI Outfit Stylist</h3>
-            <p>Upload User Avatar (Same Face Lock) + Multiple Clothes (Shirts, Pants, Dresses) + Accessories (Watch, Shoes, Shades). ChatGPT curates combinations &amp; renders try-on looks.</p>
+            <p>Upload a portrait, garments and optional accessories to generate one try-on image.</p>
           </div>
         </div>
         <div class="banner-tags">
@@ -276,16 +276,6 @@
 
       <div class="control-bar">
         <div class="control-group">
-          <div class="setting-item">
-            <label for="tryonMaxCombos">Looks:</label>
-            <select id="tryonMaxCombos" class="studio-select" style="min-width: 115px;">
-              <option value="1" selected>1 Combination</option>
-              <option value="2">2 Combinations</option>
-              <option value="3">3 Combinations</option>
-              <option value="4">4 Combinations</option>
-            </select>
-          </div>
-
           <div class="setting-item">
             <label for="tryonOccasion">Occasion:</label>
             <select id="tryonOccasion" class="studio-select" style="min-width: 125px;">
@@ -1306,6 +1296,7 @@
       busy: false,
       timerId: null,
       pollId: null,
+      pendingRequest: null,
     };
 
     function switchWorkspaceMode(mode) {
@@ -1588,6 +1579,7 @@
       tryonState.garments = [];
       tryonState.accessories = [];
       tryonState.result = null;
+      tryonState.pendingRequest = null;
       renderTryonGroup('garments');
       renderTryonGroup('accessories');
       document.getElementById('tryonComboTabs').style.display = 'none';
@@ -1641,7 +1633,8 @@
         if (poseInput && poseInput.files && poseInput.files[0]) {
           fd.append('pose', poseInput.files[0]);
         }
-        fd.append('max_combinations', document.getElementById('tryonMaxCombos').value);
+        fd.append('max_combinations', '1');
+        fd.append('include_base64', 'false');
         fd.append('occasion', document.getElementById('tryonOccasion').value);
         fd.append('photography_style', document.getElementById('tryonPhotographyStyle').value);
         fd.append('pose_preference', document.getElementById('tryonPosePreference').value);
@@ -1650,17 +1643,35 @@
         const note = document.getElementById('tryonCustomPrompt').value.trim();
         if (note) fd.append('custom_prompt', note);
 
-        const resp = await fetch('/api/virtual-tryon', { method: 'POST', body: fd });
+        const entries = [...fd];
+        const pending = tryonState.pendingRequest;
+        const sameInputs = pending && pending.entries.length === entries.length &&
+          entries.every(([field, value], index) =>
+            field === pending.entries[index][0] && value === pending.entries[index][1]);
+        const key = sameInputs ? pending.key : Array.from(crypto.getRandomValues(new Uint8Array(16)),
+          byte => byte.toString(16).padStart(2, '0')).join('');
+        tryonState.pendingRequest = { key, entries };
+        const send = () => fetch('/api/virtual-tryon', {
+          method: 'POST', body: fd, headers: { 'Idempotency-Key': key },
+        });
+        let resp;
+        try {
+          resp = await send();
+        } catch (error) {
+          resp = await send();
+        }
         if (!resp.ok) {
           let detail = `HTTP ${resp.status}`;
           try {
             const errJson = await resp.json();
             detail = errJson.detail || errJson.message || detail;
+            if (errJson.detail) tryonState.pendingRequest = null;
           } catch (e) {}
           throw new Error(detail);
         }
 
         tryonState.result = await resp.json();
+        tryonState.pendingRequest = null;
         tryonState.activeComboIndex = 0;
         renderTryonResult();
       } catch (err) {
