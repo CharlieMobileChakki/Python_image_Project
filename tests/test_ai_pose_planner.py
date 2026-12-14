@@ -2,7 +2,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from app.core.ai_generation.tryon_pose_references import POSE_REFERENCES, pose_distance
+from app.core.ai_generation.tryon_pose_references import POSE_REFERENCES, legs_crossed, pose_distance
 from app.core.ai_generation.tryon_stylist import build_qwen_tryon_prompt, plan_outfit_pose
 
 
@@ -61,15 +61,18 @@ def test_pose_reference_guides_ranking_without_overriding_identity(monkeypatch):
     unsafe["scores"]["reference_match"] = 5
     alternate = candidate("Relaxed front-facing stance.")
     alternate["scores"]["reference_match"] = 1
+    diagnostics = {}
     with patch("app.core.ai_generation.tryon_stylist._call_openai_json",
-               side_effect=[{"pose_cues": "Weight on the rear leg."},
+               side_effect=[{"pose_cues": "Weight on the rear leg; one hand contacts a block.", "pose_prop": "block"},
                             {"candidates": [unsafe, alternate, compatible]}]) as ai:
-        plan = plan_outfit_pose([garment()], [], pose_reference=Image.new("RGB", (40, 80)))
+        plan = plan_outfit_pose([garment()], [], pose_reference=Image.new("RGB", (40, 80)),
+                                pose_diagnostics=diagnostics)
     assert compatible["stance"] in plan["direction"]
     instruction, content = ai.call_args_list[0].args[:2]
     assert "Ignore the reference person's face" in instruction
     assert content[1]["type"] == "image_url"
-    assert "Weight on the rear leg." in ai.call_args_list[1].args[1]
+    assert "Weight on the rear leg" in ai.call_args_list[1].args[1]
+    assert diagnostics["reference_prop"] == "plain support block"
 
 
 def test_no_key_skips_ai(monkeypatch):
@@ -111,3 +114,11 @@ def test_pose_distance_normalizes_camera_scale_and_requires_torso_anchors():
     assert pose_distance(reference, reframed) == 0
     assert pose_distance(reference, {"nose": reframed["nose"]}) is None
     assert pose_distance(reference, POSE_REFERENCES["easy_step"]["geometry"]) > 0
+
+
+def test_crossed_legs_require_landmarks_for_both_hips_and_ankles():
+    hips = {"left_hip": (.65, .45), "right_hip": (.4, .45)}
+    assert legs_crossed({**hips, "left_ankle": (.43, .84), "right_ankle": (.61, .89)}) is True
+    assert legs_crossed({**hips, "left_ankle": (.61, .89), "right_ankle": (.43, .84)}) is False
+    assert legs_crossed({**hips, "left_ankle": (.49, .89), "right_ankle": (.51, .84)}) is None
+    assert legs_crossed({**hips, "left_ankle": (.61, .89)}) is None

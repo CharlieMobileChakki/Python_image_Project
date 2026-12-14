@@ -1,3 +1,4 @@
+from dataclasses import replace
 from io import BytesIO
 from pathlib import Path
 from time import monotonic, sleep
@@ -241,6 +242,121 @@ def test_unscored_pose_reference_stops_before_generation(engine):
     engine.assert_not_called()
 
 
+@pytest.mark.parametrize("retries", [0, 1])
+def test_uploaded_pose_stays_in_render_and_wrong_pose_is_never_saved(engine, monkeypatch, tmp_path, retries):
+    cues = "Left leg crossed in front of the right. Both hands at the trouser pockets."
+
+    def planned(*args, pose_diagnostics, **kwargs):
+        pose_diagnostics["reference_cues"] = cues
+        return {"direction": "Stand straight with hands down.", "source": "deterministic_fallback"}
+
+    monkeypatch.setattr(pipeline, "plan_outfit_pose", planned)
+    monkeypatch.setattr(pipeline, "detect_tryon_face", lambda image: (40, 40, 160, 160))
+    face_detail = Mock(return_value=Image.new("RGB", (60, 80)))
+    monkeypatch.setattr(pipeline, "portrait_context_crop", face_detail)
+    model_id = "seedream-5-0-flash"
+    monkeypatch.setenv("TRYON_FLUX1_MODEL", model_id)
+    monkeypatch.setitem(pipeline.FLUX_IMAGE_MODELS, model_id,
+                        replace(pipeline.FLUX_IMAGE_MODELS[model_id], max_references=3))
+    monkeypatch.setenv("TRYON_QUALITY_RETRIES", str(retries))
+    pipeline.review_tryon_outfit.side_effect = [
+        {"status": "pose_mismatch", "issues": ["Parallel legs and hands down"]},
+        {"status": "accepted"},
+    ]
+    pose_color = (25, 50, 110)
+    args = (photo((120, 80, 50)), [garment("Blue blazer")])
+    if retries:
+        result = pipeline.process_virtual_tryon_pipeline(*args, pose_reference_bytes=photo(pose_color, (205, 426)))
+        assert result["combinations"][0]["pose_plan"]["direction"] == cues
+        assert "Parallel legs and hands down" in engine.call_args.kwargs["prompt"]
+    else:
+        with pytest.raises(RuntimeError, match="match to the uploaded pose reference"):
+            pipeline.process_virtual_tryon_pipeline(*args, pose_reference_bytes=photo(pose_color, (205, 426)))
+
+    face_detail.assert_called_once()
+    assert engine.call_count == 1 + retries
+    for call in engine.call_args_list:
+        assert call.kwargs["prompt"].startswith("Use <image3> as the required body pose")
+        assert cues in call.kwargs["prompt"]
+        assert "Stand straight" not in call.kwargs["prompt"]
+        assert call.kwargs["reference_image"][2].getpixel((0, 0)) == pose_color
+        assert call.kwargs["preserve_frame"]
+        assert abs(call.kwargs["width"] / call.kwargs["height"] - 205 / 426) < 0.06
+    reviewed_reference = pipeline.review_tryon_outfit.call_args.kwargs["pose_reference"]
+    assert reviewed_reference is engine.call_args.kwargs["reference_image"][2]
+    assert len(list(tmp_path.glob("*.png"))) == retries
+
+
+@pytest.mark.parametrize("retries", [0, 1])
+def test_full_body_pose_checks_native_crop_before_saving(engine, monkeypatch, tmp_path, retries):
+    cropped = Image.new("RGB", (122, 244))
+    complete = Image.new("RGB", (124, 248))
+
+    def planned(*args, pose_diagnostics, **kwargs):
+        pose_diagnostics.update(reference_cues="Crossed legs, both hands in pockets.",
+                                reference_head_to_floor=True, reference_footwear_visible=True,
+                                reference_prop="plain chair")
+        return {"direction": "Crossed legs.", "source": "ai_outfit_pose"}
+
+    native_frames = iter((cropped, complete))
+
+    def rendered(**kwargs):
+        kwargs["on_native_image"](next(native_frames))
+        return engine.return_value
+
+    def measured(image):
+        measurements = {"margin_below_lowest_visible_foot": .005} if image is cropped else {}
+        return {"landmarks": {}, "measurements": measurements, "status": "measured"}
+
+    monkeypatch.setattr(pipeline, "plan_outfit_pose", planned)
+    monkeypatch.setattr(pipeline, "local_pose_analysis", measured)
+    monkeypatch.setenv("TRYON_QUALITY_RETRIES", str(retries))
+    engine.side_effect = rendered
+    def try_on():
+        return pipeline.process_virtual_tryon_pipeline(
+            photo((120, 80, 50)), [garment("Blue blazer")], pose_reference_bytes=photo((25, 50, 110)),
+        )
+
+    if retries:
+        try_on()
+        assert "Step the camera back" in engine.call_args.kwargs["prompt"]
+    else:
+        with pytest.raises(RuntimeError, match="full-body framing with feet and footwear"):
+            try_on()
+
+    first = engine.call_args_list[0]
+    assert "including a lifted or crossed foot" in first.kwargs["prompt"]
+    assert "Use a plain chair only where the pose requires it" in first.kwargs["prompt"]
+    assert "Add this one coordinating pair" in first.kwargs["prompt"]
+    assert [call.args[1] for call in pipeline.review_tryon_outfit.call_args_list] == [cropped, complete][:1 + retries]
+    assert len(list(tmp_path.glob("*.png"))) == retries
+
+
+def test_pose_retry_uses_measured_joint_guide(engine, monkeypatch):
+    joints = POSE_REFERENCES["open_stance"]["geometry"]
+
+    def planned(*args, pose_diagnostics, **kwargs):
+        pose_diagnostics["reference_cues"] = "Hands at different heights, elbows relaxed."
+        return {"direction": "Hands at different heights.", "source": "ai_outfit_pose"}
+
+    monkeypatch.setenv("TRYON_QUALITY_RETRIES", "1")
+    monkeypatch.setattr(pipeline, "plan_outfit_pose", planned)
+    monkeypatch.setattr(pipeline, "local_pose_analysis", lambda image: {
+        "landmarks": joints, "measurements": {}, "status": "measured",
+    })
+    pipeline.review_tryon_outfit.side_effect = [
+        {"status": "pose_mismatch", "issues": ["Hands mirrored"]}, {"status": "accepted"},
+    ]
+    pipeline.process_virtual_tryon_pipeline(
+        photo((120, 80, 50)), [garment("Blue blazer")], pose_reference_bytes=photo((25, 50, 110)),
+    )
+    first, second = engine.call_args_list
+    assert second.kwargs["reference_image"][:-1] == first.kwargs["reference_image"]
+    assert "Hands mirrored" in second.kwargs["prompt"]
+    assert "joint-placement guide" in second.kwargs["prompt"]
+    assert pipeline.review_tryon_outfit.call_args.kwargs["pose_experiment"]
+
+
 def test_review_checks_visual_references_and_rejects_contradictory_acceptance(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "test")
     vision = Mock(return_value={
@@ -273,10 +389,54 @@ def test_review_checks_visual_references_and_rejects_contradictory_acceptance(mo
     assert tryon_quality.review_tryon_outfit(image, image, [image], outfit)["unexpected"] == ["Unselected footwear"]
     vision.return_value.update(footwear_visible=False, pose_adherence="fail")
     assert tryon_quality.review_tryon_outfit(image, image, [image], outfit, pose="Hands down")["status"] == "outfit_mismatch"
+    pose_photo = Image.new("RGB", (50, 90))
+    assert tryon_quality.review_tryon_outfit(
+        image, image, [image], outfit, pose_reference=pose_photo,
+    )["status"] == "pose_mismatch"
+    assert len([entry for entry in vision.call_args.args[1] if entry["type"] == "image_url"]) == 4
+    assert "Compare the first photo directly to it" in vision.call_args.args[0]
+    vision.return_value["pose_adherence"] = "uncertain"
+    assert tryon_quality.review_tryon_outfit(
+        image, image, [image], outfit, pose_reference=pose_photo,
+    )["status"] == "pose_review_unavailable"
     vision.return_value.pop("pose_adherence")
     assert tryon_quality.review_tryon_outfit(image, image, [image], outfit, pose="Hands down")["status"] == "review_unavailable"
     trousers = {"role": "bottom", "title": "Trousers", "garment_index": 0}
     full_length = tryon_quality.plan_outfit({"garments": [trousers]}, [trousers], [])
+    full_pose = tryon_quality.frame_uploaded_pose(full_length, head_to_floor=True, reference_shoes=True, floor_margin=.123)
+    assert "12% of the image height below the lowest shoe" in full_pose.framing
+    vision.return_value.update(pose_adherence="pass", footwear_accuracy="pass", footwear_visible=True,
+                               full_body_framing="fail")
+    assert tryon_quality.review_tryon_outfit(
+        image, image, [image], full_pose, pose_reference=pose_photo, reference_head_to_floor=True,
+    )["status"] == "pose_framing_mismatch"
+    vision.side_effect = [
+        {**vision.return_value, "garment_coverage": "fail"},
+        {"full_body_framing": "pass", "garment_coverage": "pass"},
+    ]
+    assert tryon_quality.review_tryon_outfit(
+        image, image, [image], full_pose, pose_reference=pose_photo, reference_head_to_floor=True,
+        measured_pose={"body": {"margin_below_lowest_visible_foot": .05}},
+    )["status"] == "accepted"
+    assert "Uncropped candidate" in vision.call_args.args[1][0]["text"]
+    vision.side_effect = None
+    vision.side_effect = [
+        {**vision.return_value, "full_body_framing": "pass", "footwear_visible": False,
+         "footwear_accuracy": "uncertain", "pose_adherence": "fail", "missing": ["Planned footwear"]},
+        {"full_body_framing": "pass", "garment_coverage": "pass",
+         "footwear_visible": True, "footwear_accuracy": "pass"},
+        {"pose_adherence": "fail", "issues": ["Bag is held on the opposite side."]},
+    ]
+    reviewed = tryon_quality.review_tryon_outfit(image, image, [image], full_pose, pose_reference=pose_photo)
+    assert reviewed["status"] == "pose_mismatch"
+    assert reviewed["missing"] == []
+    assert reviewed["issues"] == ["Bag is held on the opposite side."]
+    vision.side_effect = None
+    vision.return_value["full_body_framing"] = "pass"
+    assert tryon_quality.review_tryon_outfit(
+        image, image, [image], full_pose, pose_reference=pose_photo, reference_head_to_floor=True,
+    )["status"] == "accepted"
+    vision.return_value.update(footwear_visible=False, footwear_accuracy="not_applicable")
     vision.side_effect = [{**vision.return_value, "pose_adherence": "pass"}, {"footwear_visible": True}]
     assert tryon_quality.review_tryon_outfit(
         image, image, [image], full_length, pose="Hands down",
@@ -342,7 +502,11 @@ def test_flask_dashboard_uses_private_job_output_and_live_progress(engine, monke
     pytest.importorskip("flask")
     from scripts.tryon_dashboard import create_app
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    pose_planner = Mock(return_value={"direction": "A balanced quarter turn.", "source": "ai_outfit_pose"})
+    def planned(*args, pose_diagnostics, **kwargs):
+        pose_diagnostics["reference_cues"] = "A balanced quarter turn."
+        return {"direction": "A balanced quarter turn.", "source": "ai_outfit_pose"}
+
+    pose_planner = Mock(side_effect=planned)
     monkeypatch.setattr(pipeline, "plan_outfit_pose", pose_planner)
 
     def mock_render(**kwargs):
@@ -373,7 +537,7 @@ def test_flask_dashboard_uses_private_job_output_and_live_progress(engine, monke
     assert status["stage"] == "Complete"
     assert status["metrics"]["provider_credits"] == 3
     assert pose_planner.call_args.kwargs["pose_reference"].size == (75, 120)
-    assert all(image.size != (75, 120) for image in engine.call_args.kwargs["reference_image"])
+    assert any(image.size == (75, 120) for image in engine.call_args.kwargs["reference_image"])
     assert any(event["stage"] == "Image reviewed" for event in status["events"])
     assert client.get(url + "/image", headers=headers).data.startswith(b"\x89PNG")
     native = client.get(url + "/image?version=native", headers=headers)

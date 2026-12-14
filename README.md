@@ -75,7 +75,7 @@ python -m scripts.tryon_dashboard
 
 Open the access URL printed in the terminal. Flask listens on loopback port 5051 and defaults to the production Try-On pipeline. The dashboard shows the face angle, chosen pose study, footwear, photography, provider-transmitted prompt, expected and observed pose, quality checks, elapsed time, model calls and provider credits. Use **Try another pose** with the current uploads to test variation. The dashboard retains the latest candidate in memory, including rejected candidates.
 
-Upload an optional **Pose reference** to guide posture, weight distribution, camera composition, and lighting. Only the pose planner receives that photo. The renderer uses the original portrait and garment images with the selected pose direction.
+Upload an optional **Pose reference** to set the visible stance, gestures, and framing. The renderer receives that photo alongside the original portrait and selected products. The pose can include essential support, such as a chair or a block. Try-On checks the pose and footwear before accepting the result. A head-to-floor reference requires a complete figure with room below both feet. Cropped frames and pose mismatches can use the configured correction budget. When local landmarks and a reference slot are available, a pose correction can include a joint-placement guide.
 
 For local body landmark diagnostics, configure `TRYON_POSE_LANDMARKER_MODEL` with a local MediaPipe Pose Landmarker task file in an environment that has MediaPipe installed. Choose **Model benchmark** to test one explicit model or compare multiple models with a shared outfit plan. [Model contracts, setup and live benchmark results](docs/tryon_model_testing.md)
 

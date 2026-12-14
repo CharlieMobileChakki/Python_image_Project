@@ -17,6 +17,14 @@ logger = logging.getLogger(__name__)
 _ROOT = Path(__file__).resolve().parents[3]
 _MODEL = _ROOT / "models" / "tryon-pose" / "pose_landmarker_full.task"
 _RUNTIME = _ROOT / ".cache" / "tryon-pose" / "runtime"
+POSE_PROPS = {
+    "chair": "plain chair",
+    "stool": "plain stool",
+    "bench": "plain bench",
+    "block": "plain support block",
+    "wall": "plain wall",
+    "bag": "plain handheld bag",
+}
 
 # Original diagrams expressed as normalized image-plane points. No stock photos or identities.
 # Left and right are the subject's anatomical sides.
@@ -135,6 +143,7 @@ POSE_LINKS = (
     ("left_shoulder", "right_shoulder"), ("left_hip", "right_hip"),
     *((f"{side}_{a}", f"{side}_{b}") for side in ("left", "right") for a, b in (
         ("shoulder", "elbow"), ("elbow", "wrist"), ("shoulder", "hip"), ("hip", "knee"), ("knee", "ankle"),
+        ("ankle", "heel"), ("heel", "foot"),
     )),
 )
 
@@ -226,6 +235,17 @@ def local_pose_analysis(image: Image.Image) -> dict:
 
 def local_pose_geometry(image: Image.Image) -> dict:
     return local_pose_analysis(image)["landmarks"]
+
+
+def legs_crossed(joints: dict) -> bool | None:
+    """Compare the horizontal order of hips and ankles when both pairs are distinct."""
+    if not {"left_hip", "right_hip", "left_ankle", "right_ankle"} <= joints.keys():
+        return None
+    hips = joints["left_hip"][0] - joints["right_hip"][0]
+    ankles = joints["left_ankle"][0] - joints["right_ankle"][0]
+    if min(abs(hips), abs(ankles)) < .035:
+        return None
+    return hips * ankles < 0
 
 
 def _measure_pose(joints: dict, size: tuple[int, int], depth) -> dict:
