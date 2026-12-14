@@ -542,15 +542,22 @@ def process_virtual_tryon_pipeline(
             condition_images.append(portrait_context)
             face_ref = len(condition_images)
         initial_pose_guide = bool(
-            pose_reference is not None and not benchmark_models and uploaded_hands == "hands_together_at_waist"
+            pose_reference is not None and not benchmark_models
             and len(condition_images) < reference_limit and "nose" in target_geometry and len(target_geometry) >= 8
         )
         if initial_pose_guide:
             condition_images.append(neutral_pose_map(target_geometry, (out_w, out_h), target_size))
-            pose_instructions += (
-                f"Use <image{len(condition_images)}> only to place the elbows and joined hands. "
-                "Take head orientation from the pose photo. Do not draw the guide in the output.\n"
-            )
+            if uploaded_hands == "hands_together_at_waist":
+                pose_instructions += (
+                    f"Use <image{len(condition_images)}> only to place the elbows and joined hands. "
+                    "Take head orientation from the pose photo. Do not draw the guide in the output.\n"
+                )
+            else:
+                pose_instructions += (
+                    f"Use <image{len(condition_images)}> as the exact body and arm-placement skeleton guide "
+                    "(keep left and right sides as shown, do not mirror). "
+                    "Take head orientation from the pose photo. Do not draw the guide in the output.\n"
+                )
         prompt_budget = prompt_limit - (500 if retries and not benchmark_models else 0) - 220 * diagram_reserve
         default_pose = (
             "\nUse a clean, natural, straight-facing standing pose looking directly toward the camera."
