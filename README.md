@@ -44,7 +44,7 @@ Seedream 5.0 Flash charges 3 credits per generated image. Two separate generated
 
 Try-On builds a look from compatible uploaded garments and preserves compatible clothing visible in the original photo. If the source does not show a missing slot, the pipeline favors framing around that area. It uses discreet neutral coverage only when needed. Each try-on request generates at most one image. The existing `max_combinations` field still accepts values from 1 to 4 for compatibility. Clients can send a unique `Idempotency-Key` per generation and reuse it with the same inputs on a retry.
 
-Upload jewelry in the Try-On `accessories` field for any portrait. Try-On checks the supplied design and wearing position, including each component of a set. Necklaces should sit around the neck, earrings should attach at the earlobes, and bangles should encircle visible wrists.
+Upload jewelry in the Try-On `accessories` field for any portrait. Try-On checks the supplied design and wearing position, including each component of a set. Necklaces sit around the neck, earrings attach at the earlobes, bangles encircle visible wrists, and a maang tikka follows the hair part onto the forehead. When uploads compete for the same neck, ear, nose or forehead position, Try-On keeps the stylist's chosen item or complete set.
 
 ## Hosted generation
 

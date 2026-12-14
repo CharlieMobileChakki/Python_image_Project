@@ -253,6 +253,33 @@ def test_single_earring_and_chain_strap_keep_their_distinct_placements():
     assert jewelry_components({"accessory_type": "nose ring"})[0]["kind"] == "nose_ring"
 
 
+def test_maang_tikka_pendant_uses_the_forehead_even_with_a_generic_necklace_label():
+    item = {
+        "accessory_type": "gold pendant",
+        "title": "Maang tikka with gold teardrop pendant",
+        "jewelry_components": [{"kind": "necklace", "count": 1}],
+    }
+    assert jewelry_components(item) == [{"kind": "headpiece", "count": 1}]
+    assert "upper forehead" in accessory_wear(item)
+
+
+def test_stylist_keeps_the_chosen_jewelry_set_without_stacking_competing_pieces():
+    gown = {"garment_index": 0, "title": "White gown", "role": "full_outfit"}
+    jewelry = [
+        {"accessory_index": 0, "title": "Gold necklace", "body_placement": "neck"},
+        {"accessory_index": 1, "title": "Gold necklace and earrings set", "body_placement": "ears and neck",
+         "jewelry_components": [{"kind": "necklace", "count": 1}, {"kind": "earrings", "count": 2}]},
+        {"accessory_index": 2, "title": "Drop earrings", "body_placement": "ears"},
+        {"accessory_index": 3, "title": "Gold kada", "body_placement": "wrist"},
+        {"accessory_index": 4, "title": "Maang tikka", "body_placement": "head"},
+    ]
+    planned = stylist._sanitize_combinations(
+        [{"selected_garment_indices": [0], "selected_accessory_indices": [1, 3]}],
+        [gown], jewelry, 1, "formal",
+    )
+    assert planned[0]["selected_accessory_indices"] == [1, 3, 4]
+
+
 def test_independent_bangle_count_can_override_a_passing_first_review(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "test")
     monkeypatch.setattr(tryon_quality, "detect_tryon_face", lambda image: None)
@@ -300,6 +327,30 @@ def test_directed_footwear_respects_supplied_shoes_and_covered_hem():
     supplied = tryon_quality.plan_outfit({"garments": [gown]}, [gown], [shoe])
     shoes = tryon_quality.apply_footwear_direction(supplied, proposal).footwear
     assert (shoes.source, shoes.visibility, shoes.style) == ("user_provided", "hidden", "Brown boots")
+
+
+def test_narrow_pose_uses_a_wider_canvas_for_a_floor_length_gown(engine, monkeypatch):
+    base_analysis = pipeline.analyze_wardrobe_and_plan_tryon
+
+    def analyze(**kwargs):
+        result = base_analysis(**kwargs)
+        result["garments"][0]["garment_length"] = "floor_length"
+        return result
+
+    def pose(*args, pose_diagnostics, **kwargs):
+        pose_diagnostics.update(reference_cues="Hands low and feet together.", reference_head_to_floor=True)
+        return {"direction": "Hands low and feet together.", "source": "ai_outfit_pose"}
+
+    monkeypatch.setattr(pipeline, "analyze_wardrobe_and_plan_tryon", analyze)
+    monkeypatch.setattr(pipeline, "plan_outfit_pose", pose)
+    pipeline.process_virtual_tryon_pipeline(
+        photo((120, 80, 50)), [garment("Gown")], pose_reference_bytes=photo((25, 50, 110), (210, 440)),
+    )
+    request = engine.call_args.kwargs
+    assert request["width"] / request["height"] == pytest.approx(.75, abs=.02)
+    assert any(image.size == (210, 440) for image in request["reference_image"])
+    assert "Keep the complete drape, pallu or train inside the image" in request["prompt"]
+    engine.assert_called_once()
 
 
 def test_comparison_shares_plan_and_prompt_and_keeps_rejected_renders(tmp_path, engine, monkeypatch):

@@ -138,7 +138,7 @@ Identify carefully:
 - `body_placement`: exact natural wearing position (e.g., "left wrist", "worn on both feet", "on face/eyes", "around neck against collarbone", "both earlobes", "around wrist", "around waist", "on ring finger", "draped gracefully over the shoulder and cascading down over the arm and side").
 - `title`: Specific concise title.
 - `design_details`: Visible design, finish, colors, count, and distinctive details. Do not infer gold purity.
-- `jewelry_components`: list every visible jewelry type supplied in the photo, including sets. List each kind once, with kind from necklace, earrings, bangles (including chudi, bracelet and kada), ring, anklet, nose_ring and count equal to the number of visible pieces of that kind or null if unclear. A pair of earrings has count 2; a single earring has count 1. Do not count reflections, watch straps or bag chains as separate pieces. For bangles, set wrists to 2 only if the reference clearly shows a separate matching group for each wrist; otherwise set wrists to 1. For other kinds set wrists to null.
+- `jewelry_components`: list every visible jewelry type supplied in the photo, including sets. List each kind once, with kind from necklace, earrings, bangles (including chudi, bracelet and kada), ring, anklet, nose_ring, headpiece and count equal to the number of visible pieces of that kind or null if unclear. A maang tikka with a single chain and forehead pendant is a headpiece. A pair of earrings has count 2; a single earring has count 1. Do not count reflections, watch straps or bag chains as separate pieces. For bangles, set wrists to 2 only if the reference clearly shows a separate matching group for each wrist; otherwise set wrists to 1. For other kinds set wrists to null.
 - `product_box_2d`: tight [ymin, xmin, ymax, xmax] normalized 0..1000 around all parts of the supplied product or set, excluding empty background, stand or unrelated objects where possible. Use null if the full product cannot be localized.
 
 Return STRICTLY valid JSON:
@@ -913,10 +913,21 @@ def is_footwear_accessory(item: dict[str, Any]) -> bool:
 
 
 def _fit_accessories(indices: list[int], catalog: dict[int, dict], limit: int) -> list[int]:
+    if limit <= 0:
+        return []
     shoes = [idx for idx in indices if is_footwear_accessory(catalog[idx])]
-    if not shoes:
-        return indices[:limit]
-    selected = (shoes[:1] + [idx for idx in indices if idx not in shoes])[:limit]
+    selected = shoes[:1]
+    occupied = set()
+    for idx in indices:
+        if len(selected) >= limit:
+            break
+        if idx in shoes:
+            continue
+        slots = {part["kind"] for part in jewelry_components(catalog[idx])} & {"headpiece", "necklace", "earrings", "nose_ring"}
+        if slots & occupied:
+            continue
+        selected.append(idx)
+        occupied.update(slots)
     return [idx for idx in indices if idx in selected]
 
 

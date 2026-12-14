@@ -31,6 +31,7 @@ from app.core.ai_generation.tryon_pose_references import (
     waist_hand_pose, waist_pose_detail,
 )
 from app.core.ai_generation.tryon_stylist import (
+    _has_floor_length_garment,
     analyze_wardrobe_and_plan_tryon,
     detect_tryon_face,
     plan_outfit_pose,
@@ -361,8 +362,6 @@ def process_virtual_tryon_pipeline(
 
     avatar_rgb = load_image_bytes(avatar_bytes, normalize_color=True)
     pose_reference = load_image_bytes(pose_reference_bytes, normalize_color=False) if pose_reference_bytes else None
-    if pose_reference is not None:
-        out_w, out_h = _match_pose_reference_dimensions(pose_reference.size, out_w, out_h)
     source_analysis = local_pose_analysis(avatar_rgb)
     source_geometry = source_analysis["landmarks"]
     uploaded_analysis = local_pose_analysis(pose_reference) if pose_reference is not None else None
@@ -387,6 +386,14 @@ def process_virtual_tryon_pipeline(
     garment_by_idx = {g["garment_index"]: g for g in plan["garments"]}
     acc_by_idx = {a["accessory_index"]: a for a in plan["accessories"]}
     combos = plan["combinations"][:max_combinations]
+    if pose_reference is not None:
+        ref_size = pose_reference.size
+        if combos and ref_size[0] * 4 < ref_size[1] * 3 and _has_floor_length_garment(
+            [garment_by_idx[index] for index in combos[0]["selected_garment_indices"]]
+        ):
+            # Keep the studio canvas wide enough for a pallu or train beside the same standing pose.
+            ref_size = (3, 4)
+        out_w, out_h = _match_pose_reference_dimensions(ref_size, out_w, out_h)
     face_box = plan.get("avatar_face_box_2d")
     if face_box:
         ymin, xmin, ymax, xmax = face_box

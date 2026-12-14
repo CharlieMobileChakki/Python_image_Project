@@ -202,11 +202,15 @@ def frame_uploaded_pose(
                        "Keep all selected garments complete and widen the shot as needed.")
 
     footwear = outfit.footwear
-    framing = "Pull the camera back for a head-to-floor shot, with clear space above the head and ground below the figure. "
+    framing = (
+        "Pull the camera back for a head-to-floor shot. Leave clear space above the head, "
+        "ground below the complete hem, and clear background beyond both sides of the garment. "
+    )
     if outfit.covers_footwear:
         framing += (
             "Keep the exact stance or seated leg arrangement underneath the fabric. "
-            "Let the original floor-length hem cover footwear naturally and show ground below the hem."
+            "Let the original floor-length hem cover footwear naturally. "
+            "Keep the complete drape, pallu or train inside the image when present."
         )
         footwear = replace(footwear, visibility="hidden")
     else:
@@ -232,7 +236,7 @@ def build_tryon_prompt(outfit: OutfitPlan, wardrobe: dict, pose: str, occasion: 
     )
     lines = [
         "Create a believable photograph of the same person in <image1> wearing the specified products. "
-        "Preserve facial structure, age, skin tone, hairline, hairstyle, facial hair and recognizable expression. "
+        "Preserve facial structure, age, skin tone, hairline, hairstyle, facial hair, visible facial marks and recognizable expression. "
         + head_direction + "Keep neck, shoulders, skin texture, focus and lighting continuous. "
         "Preserve visible build. Where unseen, use plausible anatomy. Remove avatar borders and decorations.",
         outfit.framing,
@@ -276,6 +280,8 @@ def build_tryon_prompt(outfit: OutfitPlan, wardrobe: dict, pose: str, occasion: 
             "design. Keep its contact area in frame. Keep the garment cut unchanged. Use opposite wrists for "
             "a watch and bangles if they would overlap. Do not replace the supplied jewelry with another design."
         )
+        if any(part["kind"] == "necklace" for item in outfit.accessories for part in jewelry_components(item)):
+            lines.append("Keep the necklace at its supplied length and profile. Show it at the neckline without shifting a saree pallu or reshaping a gown bodice.")
         if any(part["kind"] in {"bangles", "ring"}
                for item in outfit.accessories for part in jewelry_components(item)):
             lines.append("Keep the wrists and visible hands clear of the image border. If the hands are in pockets, "
@@ -482,7 +488,7 @@ def _accessory_wearing_issues(required: dict[int, dict], rows: list[dict]) -> li
             if row.get("bangle_wrists") != component["wrists"]:
                 issue = issue or f"Expected the supplied bangles on {component['wrists']} wrist(s)."
             elif component["count"] is not None and row.get("bangle_count") != component["count"]:
-                issue = issue or f"Expected {component['count']} bangles total across both wrists."
+                issue = issue or f"Expected {component['count']} bangles total."
         if issue:
             issues.append(f"{item['title']}: {str(issue)[:120]} Required wear: {accessory_wear(item)}.")
     return issues
@@ -562,15 +568,15 @@ def review_tryon_outfit(
             "HEAD AND NECK DETAIL of the first photo. Inspect the jaw, neck, hair boundary, shoulders, shadows "
             "and local focus at this scale. Judge proportions and posture using the full first photo.", head_detail, 900,
         )
-    if face_box and jewelry_kinds.intersection({"necklace", "earrings", "nose_ring"}):
+    if face_box and jewelry_kinds.intersection({"necklace", "earrings", "nose_ring", "headpiece"}):
         left, top, right, bottom = face_box
         width, height = right - left, bottom - top
         head_and_chest = output.crop((
-            max(0, left - width), max(0, top - height // 3),
+            max(0, left - width), max(0, top - (height if "headpiece" in jewelry_kinds else height // 3)),
             min(output.width, right + width), min(output.height, bottom + round(height * 1.5)),
         ))
         images += _vision_message_for_image(
-            "DETAIL OF CANDIDATE: both ears, neck and upper chest. Inspect attachment and necklace shape.",
+            "DETAIL OF CANDIDATE: hair part, forehead, both ears, neck and upper chest. Inspect jewelry attachment and shape.",
             head_and_chest, 1000,
         )
     if jewelry_kinds.intersection({"bangles", "ring"}):
@@ -711,7 +717,7 @@ def review_tryon_outfit(
             'Return JSON with arrays "missing" and "unexpected" of product names and three string fields '
             '"garment_fidelity", "anatomy", and "photographic_quality", each "pass", "fail", or "uncertain". '
             'Also return "garment_coverage" and "source_continuity" using the same states. Garment coverage fails '
-            'if any required hem or cuff is cut by the frame, even if the item is recognizable. Source continuity fails '
+            'if any required hem, cuff, drape, pallu or train is cut by any frame edge. Source continuity fails '
             'if a compatible listed source garment disappears, is replaced or exposes formerly covered skin. It passes '
             'if no compatible source garment is specified. Explicitly planned shoes and the designated pose prop are allowed. '
             'Return "layering" and "professional_pose" as "pass", "fail", or "uncertain". '
