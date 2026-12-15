@@ -1,9 +1,12 @@
 """Fail-closed semantic upload validation before image generation."""
 import base64
+from collections import OrderedDict
+import hashlib
 import io
 import json
 import logging
 import os
+import threading
 
 import httpx
 from fastapi import HTTPException
@@ -13,6 +16,10 @@ from .validation_prompts import build_validation_prompt
 from app.integrations.prompt_store import post_openai
 
 logger = logging.getLogger(__name__)
+
+_VALIDATION_CACHE_LOCK = threading.Lock()
+_VALIDATION_CACHE: OrderedDict[tuple[str, str, str, str], dict] = OrderedDict()
+_VALIDATION_CACHE_MAX = 512
 
 
 class _RecognitionResponseError(ValueError):
@@ -45,6 +52,15 @@ def validate_image_subject(
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
     if not api_key:
         raise HTTPException(503, "Image recognition is unavailable. Please retry later; no image was generated.")
+    resolved_model = model or os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini")
+    use_cache = not os.getenv("PYTEST_CURRENT_TEST")
+    cache_key = (hashlib.sha256(buffer.getvalue()).hexdigest(), expected, prompt_instruction, resolved_model)
+    if use_cache:
+        with _VALIDATION_CACHE_LOCK:
+            cached = _VALIDATION_CACHE.get(cache_key)
+            if cached is not None:
+                _VALIDATION_CACHE.move_to_end(cache_key)
+                return dict(cached)
     instruction = build_validation_prompt(expected, prompt_instruction)
     result = None
     try:
@@ -171,4 +187,10 @@ def validate_image_subject(
         message = "No supported clothing, jewelry or fashion accessory detected. Please upload a clear product photo."
     if not accepted:
         raise HTTPException(422, message)
+    if use_cache:
+        with _VALIDATION_CACHE_LOCK:
+            _VALIDATION_CACHE[cache_key] = dict(result)
+            _VALIDATION_CACHE.move_to_end(cache_key)
+            if len(_VALIDATION_CACHE) > _VALIDATION_CACHE_MAX:
+                _VALIDATION_CACHE.popitem(last=False)
     return result
