@@ -19,13 +19,13 @@ from pathlib import Path
 import re
 from textwrap import shorten
 from threading import Lock
-from time import monotonic
+from time import monotonic, perf_counter
 from typing import Any
 
 import httpx
 from PIL import Image, ImageOps
 
-from app.integrations.prompt_store import bind_prompt, post_openai
+from app.integrations.prompt_store import bind_prompt, post_openai, record_garment_cache_hit
 from app.core.studio.prompts import _encode_image_for_vision
 from app.core.tryon.accessories import JEWELRY_WEAR, accessory_wear, jewelry_components
 from app.core.tryon.metrics import count_tryon_event, submit_tryon_work
@@ -839,12 +839,16 @@ _garment_cache_lock = Lock()
 
 
 def _cached_garment_analysis(key, garment, total, api_key, model_name, base_url):
+    started = perf_counter()
     with _garment_cache_lock:
         cached = _garment_cache.get(key)
-        if cached and cached[0] > monotonic():
+        hit = cached and cached[0] > monotonic()
+        if hit:
             _garment_cache.move_to_end(key)
-            count_tryon_event("garment_cache_hits")
-            return cached[1]
+    if hit:
+        count_tryon_event("garment_cache_hits")
+        record_garment_cache_hit(garment, model_name, "memory", (perf_counter() - started) * 1000)
+        return cached[1]
     result = _analyze_garment_single(garment, total, api_key, model_name, base_url)
     if "_style_context" in result:
         with _garment_cache_lock:
@@ -894,6 +898,7 @@ def analyze_wardrobe_and_plan_tryon(
         garment_futs = {}
         garment_work = []
         for garment in garments:
+            started = perf_counter()
             image = garment["image"]
             key = (base_url, model_name, sha256(api_key.encode()).digest(), image.size, image.mode,
                    sha256(image.tobytes()).digest(), garment.get("role_hint", "auto"))
@@ -903,6 +908,7 @@ def analyze_wardrobe_and_plan_tryon(
                 )
             else:
                 count_tryon_event("garment_cache_hits")
+                record_garment_cache_hit(garment, model_name, "request", (perf_counter() - started) * 1000)
             garment_work.append((garment, garment_futs[key]))
         accessory_futs = [
             submit_tryon_work(pool, _analyze_accessory_single, acc, api_key, model_name, base_url)

@@ -28,6 +28,7 @@ generation endpoint.
 
 - `kind: "template"` holds reusable instructions seeded from the source files.
 - `kind: "call"` holds a provider submission attempt. Capture starts immediately before sending, so a failed submission can have a row. Retries can have separate rows. A row does not prove billing or success.
+- `kind: "cache"` records a Try-On garment lookup that reused a memory entry or shared work within one request. Each hit has zero additional tokens and cost.
 - `kind: "generated"` holds the existing per-item result prompt or a local cutout plan. This row can repeat prompt text from a call. Filter by `kind` before counting submissions.
 
 ## Identifiers
@@ -65,7 +66,29 @@ Use `request_id` to join earlier validations to later processing. Item IDs are
 local to a request or job. They are not persistent product IDs. Category can
 start as `all` or `auto` before the product has been identified.
 
-Example query in mongosh for one avatar request
+## OpenAI usage
+
+Filter by `{kind: "call", provider: "openai"}` across the four collections.
+The initial insert records `status: "pending"` and `cache_status`. The same
+document receives the remaining fields after the HTTP attempt finishes.
+An interrupted write can leave a pending row. Older rows have no usage data.
+
+| Field | Meaning |
+| --- | --- |
+| `status` | `success` for a 2xx response with choices and no error, `failed` for HTTP errors, transport failures or invalid responses. This describes the provider call only. |
+| `latency_ms` | Elapsed HTTP request time in milliseconds, including failures. For cache events this measures lookup time only. |
+| `input_tokens`, `output_tokens`, `total_tokens` | Provider prompt, completion and total counts. A missing total is derived when both counts are available. |
+| `cached_tokens` | OpenAI cached input tokens, already included in input tokens. |
+| `estimated_cost_usd` | Standard USD estimate from uncached input, cached input and output rates. Missing counts or unknown pricing yield null. Missing cache details assume full input rates. |
+| `cache_status` | Application cache `hit`, `miss` or `not_applicable`. Compute hit rate as hits divided by hits plus misses, including both cache and call records. |
+
+Pricing in `app/integrations/openai_usage.py` uses `response_model` when
+available and falls back to the requested model. Review the standard rates for
+[GPT-4o mini](https://developers.openai.com/api/docs/models/gpt-4o-mini) and
+[GPT-4o](https://developers.openai.com/api/docs/models/gpt-4o) when prices change.
+Report missing estimates separately when summing costs.
+
+## Example query in mongosh for one avatar request
 
 ```javascript
 db.avatar_prompts.find(

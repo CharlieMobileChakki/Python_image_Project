@@ -1,10 +1,12 @@
 """Store provider inputs and generated results in the four feature collections."""
 import asyncio
+from concurrent.futures import Future
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from datetime import datetime, timezone
 from itertools import count
 import logging
+from time import perf_counter
 
 from bson import ObjectId
 from fastapi import Request
@@ -13,6 +15,7 @@ from pymongo.errors import PyMongoError
 from starlette.concurrency import run_in_threadpool
 
 from app.integrations.mongodb import database_connection, mongodb_environment
+from app.integrations.openai_usage import response_metrics
 
 logger = logging.getLogger(__name__)
 
@@ -136,44 +139,77 @@ def _mongo_document(**fields):
     return row
 
 
-async def _insert_call(collection, row):
+async def _insert_call(collection, row, completion):
     try:
         with timeout(3):
             await collection.insert_one(row)
+        if completion is not None:
+            # Wait outside the database timeout. A response can arrive before the insert.
+            metrics = await asyncio.wrap_future(completion)
+            with timeout(3):
+                await collection.update_one({"_id": row["_id"]}, {"$set": metrics})
     except PyMongoError as exc:
         logger.warning("Prompt save failed for %s (%s)", row["stage"], type(exc).__name__)
 
 
-def record_call(provider, model, stage, prompt, **details):
+def record_call(provider, model, stage, prompt, *, kind="call", completion=None, **details):
     session = _session.get()
     if session is None:
         return
     loop, collection, writes, sequence = session
     row = _mongo_document(
-        kind="call", provider=provider, model=model, stage=stage, sequence=next(sequence),
+        kind=kind, provider=provider, model=model, stage=stage, sequence=next(sequence),
         prompt=prompt, created_at=datetime.now(timezone.utc), **details,
     )
     if not loop.is_closed():
-        writes.append(asyncio.run_coroutine_threadsafe(_insert_call(collection, row), loop))
+        writes.append(asyncio.run_coroutine_threadsafe(_insert_call(collection, row, completion), loop))
+
+
+def record_garment_cache_hit(garment, model, source, latency_ms):
+    if _session.get() is None:
+        return
+    record_call(
+        "application", model, "garment_analysis", None, kind="cache",
+        item_id=f"garment_{garment['index']}", category=garment.get("role_hint") or "garment",
+        cache_status="hit", cache_source=source, latency_ms=round(latency_ms, 3),
+        status="success", input_tokens=0, output_tokens=0, total_tokens=0,
+        cached_tokens=0, estimated_cost_usd=0.0,
+    )
 
 
 def post_openai(client, stage, url, *, headers, json, **details):
     """Capture the exact text and ordered reference slots, never the request headers or image URLs."""
-    if _session.get() is not None:
-        system, user = json["messages"]
-        content = user["content"]
-        if isinstance(content, list):
-            content = [
-                {"type": "text", "text": part["text"]} if part["type"] == "text"
-                else {"type": "image", "detail": part.get("image_url", {}).get("detail", "auto")}
-                for part in content
-            ]
-        record_call(
-            "openai", json["model"], stage, system["content"], user_content=content,
-            response_format=json["response_format"], temperature=json.get("temperature"),
-            max_tokens=json.get("max_tokens"), **details,
-        )
-    return client.post(url, headers=headers, json=json)
+    if _session.get() is None:
+        return client.post(url, headers=headers, json=json)
+    system, user = json["messages"]
+    content = user["content"]
+    if isinstance(content, list):
+        content = [
+            {"type": "text", "text": part["text"]} if part["type"] == "text"
+            else {"type": "image", "detail": part.get("image_url", {}).get("detail", "auto")}
+            for part in content
+        ]
+    completion = Future()
+    completion.set_running_or_notify_cancel()
+    record_call(
+        "openai", json["model"], stage, system["content"], user_content=content,
+        response_format=json["response_format"], temperature=json.get("temperature"),
+        max_tokens=json.get("max_tokens"), completion=completion, status="pending",
+        cache_status="miss" if stage == "garment_analysis" else "not_applicable", **details,
+    )
+    response = None
+    started = perf_counter()
+    try:
+        response = client.post(url, headers=headers, json=json)
+        return response
+    finally:
+        elapsed = round((perf_counter() - started) * 1000, 3)
+        try:
+            metrics = response_metrics(response, json["model"])
+        except Exception as exc:
+            logger.warning("OpenAI usage unavailable (%s)", type(exc).__name__)
+            metrics = response_metrics(None, json["model"])
+        completion.set_result({**metrics, "latency_ms": elapsed})
 
 
 def record_prompt(feature, category, job_id, item_id, prompt, *, provider=None, **details):

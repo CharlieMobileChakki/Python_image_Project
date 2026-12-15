@@ -14,7 +14,7 @@ from PIL import Image
 from pymongo.errors import ServerSelectionTimeoutError
 
 from app.integrations.prompt_store import (
-    COLLECTIONS, bind_prompt, prompt_session, record_call, record_prompt, run_with_prompts,
+    COLLECTIONS, bind_prompt, post_openai, prompt_session, record_call, record_prompt, run_with_prompts,
 )
 from scripts.seed_prompt_templates import templates
 
@@ -109,6 +109,10 @@ def test_provider_calls_are_saved_even_when_upload_validation_fails(monkeypatch)
                 row = db[COLLECTIONS[feature]].insert_one.await_args.args[0]
                 assert row["endpoint"] == "/api/" + path
                 assert row["stage"].startswith("upload_validation")
+                query, update = db[COLLECTIONS[feature]].update_one.await_args.args
+                assert query == {"_id": row["_id"]}
+                assert update["$set"]["status"] == "failed"
+                assert update["$set"]["estimated_cost_usd"] is None
                 assert row["user_content"] == [{"type": "image", "detail": "high"}]
                 assert "test-secret" not in str(row) and "base64" not in str(row)
 
@@ -159,12 +163,65 @@ def test_avatar_tracks_exact_inputs_in_order(monkeypatch, tmp_path):
     assert [row["prompt"] for row in rows] == sent
     assert rows[1]["user_content"][0]["type"] == "text"
     assert rows[-1]["provider"] == "openai" and rows[2]["provider"] == "flux1"
-    result = collection.update_one.await_args.args[1]["$setOnInsert"]
+    writes = collection.update_one.await_args_list
+    updates = {c.args[0]["_id"]: c.args[1]["$set"] for c in writes if "$set" in c.args[1]}
+    assert set(updates) == {r["_id"] for r in rows if r["provider"] == "openai"}
+    for metrics in updates.values():
+        assert metrics["status"] == "success" and metrics["latency_ms"] >= 0
+        assert metrics["input_tokens"] is None and metrics["estimated_cost_usd"] is None
+    assert rows[0]["cache_status"] == "not_applicable"
+    result = next(c.args[1]["$setOnInsert"] for c in writes if "$setOnInsert" in c.args[1])
     assert {row["request_id"] for row in rows} == {result["request_id"]}
     assert {row["job_id"] for row in rows[1:]} == {result["job_id"]}
     assert {row["item_id"] for row in rows} == {result["item_id"]}
     for row in [*rows, result]:
         assert all(isinstance(v, ObjectId) for k, v in row.items() if k.endswith("_id"))
+
+
+@pytest.mark.parametrize("model,cost", [
+    ("gpt-4o-mini-2024-07-18", 0.000525), ("gpt-4o", 0.00875), ("unknown", None),
+])
+def test_openai_usage_and_cache(model, cost, monkeypatch):
+    from collections import OrderedDict
+    from time import monotonic
+    from app.core.tryon import stylist
+
+    collection = AsyncMock()
+    client = Mock()
+    client.post.return_value = httpx.Response(200, json={
+        "model": model, "choices": [{"message": {"content": "ok"}}],
+        "usage": {"prompt_tokens": 2000, "completion_tokens": 500,
+                  "prompt_tokens_details": {"cached_tokens": 1000}},
+    })
+    payload = {"model": "gpt-4o-mini", "messages": [{"content": "system"}, {"content": "user"}],
+               "response_format": {"type": "json_object"}}
+    result = {"_style_context": "cached"}
+    monkeypatch.setattr(stylist, "_garment_cache", OrderedDict(key=(monotonic() + 60, result)))
+
+    async def run():
+        async with prompt_session({"tryon_prompts": collection}, "tryon", "/tryon"):
+            assert await asyncio.to_thread(post_openai, client, "garment_analysis", "url",
+                                          headers={}, json=payload) is client.post.return_value
+            assert stylist._cached_garment_analysis("key", {"index": 2}, 2, "", model, "") is result
+            client.post.side_effect = httpx.ReadTimeout("timeout")
+            with pytest.raises(httpx.ReadTimeout):
+                post_openai(client, "review", "url", headers={}, json=payload)
+
+    asyncio.run(run())
+    call, hit, failure = sorted((c.args[0] for c in collection.insert_one.await_args_list),
+                                key=lambda row: row["sequence"])
+    updates = {c.args[0]["_id"]: c.args[1]["$set"] for c in collection.update_one.await_args_list}
+    assert call["status"] == "pending" and call["cache_status"] == "miss"
+    metrics = updates[call["_id"]]
+    assert metrics["status"] == "success" and metrics["response_model"] == model
+    assert metrics["input_tokens"] == 2000 and metrics["output_tokens"] == 500
+    assert metrics["total_tokens"] == 2500 and metrics["cached_tokens"] == 1000
+    assert metrics["estimated_cost_usd"] == cost
+    assert hit["kind"] == "cache" and hit["cache_status"] == "hit"
+    assert hit["total_tokens"] == hit["estimated_cost_usd"] == 0
+    assert hit["_id"] not in updates
+    assert updates[failure["_id"]]["status"] == "failed"
+    assert updates[failure["_id"]]["latency_ms"] >= 0
 
 
 def test_templates_have_stable_unique_category_keys():
