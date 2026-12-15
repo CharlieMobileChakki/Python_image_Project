@@ -4,7 +4,7 @@
 
 `https://bg.arangtik.com`
 
-> **Note:** `_resolve_base_url` in `app/api/studio_routes.py` uses `PUBLIC_BASE_URL` / `X-Forwarded-Host`, and automatically resolves `localhost` / `127.0.0.1` to `https://bg.arangtik.com` so internal URLs never leak.
+> **Note:** `_resolve_base_url` in `app/core/http.py` uses `PUBLIC_BASE_URL` / `X-Forwarded-Host`, and automatically resolves `localhost` / `127.0.0.1` to `https://bg.arangtik.com` so internal URLs never leak.
 
 ---
 

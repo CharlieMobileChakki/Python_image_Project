@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 from app.core.avatar import process_avatar_pipeline
-from app.core.pipeline import process_garment_pipeline, OUTPUT_DIR
+from app.config import OUTPUT_DIR
+from app.core.studio.pipeline import process_garment_pipeline
 
 __all__ = [
     "OUTPUT_DIR",

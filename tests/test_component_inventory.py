@@ -4,12 +4,12 @@ from unittest.mock import MagicMock, patch
 import pytest
 from PIL import Image
 
-from app.core.ai_generation.prompt_generator import (
+from app.core.studio.prompts import (
     _consolidate_single_outfit_with_dupatta,
     analyze_garment_and_build_prompts,
     review_cloth_fidelity,
 )
-from app.core.pipeline import studio_pipeline
+from app.core.studio import pipeline as studio_pipeline
 
 
 @pytest.mark.parametrize("components", [
@@ -31,7 +31,7 @@ def test_vision_inventory_preserves_all_independent_components(monkeypatch, comp
     response = MagicMock()
     inventory = {"garments": [*garments, garments[0]], "tie_visible": any(category == "tie" for category, _ in components)}
     response.json.return_value = {"choices": [{"message": {"content": json.dumps(inventory)}}]}
-    with patch("app.core.ai_generation.prompt_generator.httpx.Client") as client:
+    with patch("app.core.studio.prompts.httpx.Client") as client:
         client.return_value.__enter__.return_value.post.return_value = response
         plans = analyze_garment_and_build_prompts(
             Image.new("RGB", (64, 64)), custom_prompt="Use soft catalog lighting.",
@@ -71,7 +71,7 @@ def test_cloth_generates_one_image_for_each_confirmed_formal_piece(
     response.json.return_value = {"choices": [{"message": {"content": json.dumps(inventory)}}]}
     rendered = Image.new("RGB", (2048, 2048), "white")
     with (
-        patch("app.core.ai_generation.prompt_generator.httpx.Client") as client,
+        patch("app.core.studio.prompts.httpx.Client") as client,
         patch.object(studio_pipeline, "generate_image_via_flux1", return_value=(rendered, {})) as generate,
         patch.object(studio_pipeline, "validate_product_output", return_value={"verified": True}),
     ):
@@ -123,7 +123,7 @@ def test_waistcoat_chain_stays_with_its_garment_in_seedream_request(monkeypatch,
     response.json.return_value = {"choices": [{"message": {"content": json.dumps({"garments": garments})}}]}
     rendered = Image.new("RGB", (2048, 2048), "white")
     with (
-        patch("app.core.ai_generation.prompt_generator.httpx.Client") as client,
+        patch("app.core.studio.prompts.httpx.Client") as client,
         patch.object(studio_pipeline, "generate_image_via_flux1", return_value=(rendered, {})) as generate,
         patch.object(studio_pipeline, "validate_product_output", return_value={"verified": True}),
     ):
@@ -185,7 +185,7 @@ def test_cloth_review_uses_target_crop_without_assuming_inventory_description():
         "garment_description": "Fully buttoned coat",
     }
     with patch(
-        "app.core.ai_generation.prompt_generator._compare_product_images",
+        "app.core.studio.prompts._compare_product_images",
         return_value={"target_mismatches": []},
     ) as compare:
         assert review_cloth_fidelity(source, output, plan) == []
@@ -260,7 +260,7 @@ def test_inventory_audit_adds_missing_layers_to_generation_queue(monkeypatch, tm
         responses.append(response)
 
     with (
-        patch("app.core.ai_generation.prompt_generator.httpx.Client") as client,
+        patch("app.core.studio.prompts.httpx.Client") as client,
         patch.object(studio_pipeline, "generate_image_via_flux1",
                      return_value=(Image.new("RGB", (2048, 2048), "white"), {})) as generate,
         patch.object(studio_pipeline, "review_cloth_fidelity", return_value=[]),

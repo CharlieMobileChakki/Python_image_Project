@@ -15,7 +15,7 @@ from uuid import uuid4
 import httpx
 from PIL import Image, ImageOps, UnidentifiedImageError
 
-from app.core.ai_generation.flux1_models import DEFAULT_TRYON_MODEL, FLUX_IMAGE_MODELS
+from app.integrations.flux1.models import DEFAULT_TRYON_MODEL, FLUX_IMAGE_MODELS
 
 _GENERATIONS_URL = "https://flux1.ai/api/v1/generations"
 _MODEL_ID = DEFAULT_TRYON_MODEL

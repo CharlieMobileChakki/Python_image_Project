@@ -12,8 +12,8 @@ from fastapi import APIRouter, File, Form, Header, HTTPException, Request, Uploa
 from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 
-from app.api.studio_routes import _resolve_base_url, get_semaphore, validate_and_read_image
-from app.core.pipeline import process_virtual_tryon_pipeline
+from app.core.http import _resolve_base_url, get_semaphore, validate_and_read_image
+from app.core.tryon.pipeline import process_virtual_tryon_pipeline
 from app.schemas import VirtualTryOnResponse
 
 logger = logging.getLogger(__name__)

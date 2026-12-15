@@ -11,7 +11,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 import pytest
 
-from app.core.ai_generation.prompt_generator import _build_final_prompt
+from app.core.studio.prompts import _build_final_prompt
 from app.core.image_processing.smart_router import (
     ProcessingRoute,
     classify_image_processing_route,
@@ -277,9 +277,9 @@ class TestProductionWebUIApiIntegration:
     """Verifies FastAPI route formatting, schema serialization, and /ui without stale stubs."""
 
     def test_cloth_generates_one_complete_outfit_for_kurta_pants_and_dupatta(self):
-        from app.api.studio_routes import _format_garment_items
-        from app.core.pipeline.pipeline_config import OUTPUT_DIR
-        from app.core.pipeline.studio_pipeline import process_garment_pipeline
+        from app.core.studio.routes import _format_garment_items
+        from app.config import OUTPUT_DIR
+        from app.core.studio.pipeline import process_garment_pipeline
         from app.main import STATIC_DIR, app
         from app.schemas import ProcessGarmentResponse
 
@@ -347,8 +347,8 @@ class TestProductionWebUIApiIntegration:
             }
 
         with (
-            patch("app.core.pipeline.studio_pipeline.analyze_garment_and_build_prompts", return_value=mock_plans),
-            patch("app.core.pipeline.studio_pipeline.generate_image_via_flux1", side_effect=fake_gpu) as gpu,
+            patch("app.core.studio.pipeline.analyze_garment_and_build_prompts", return_value=mock_plans),
+            patch("app.core.studio.pipeline.generate_image_via_flux1", side_effect=fake_gpu) as gpu,
         ):
             raw_res = process_garment_pipeline(image_bytes=img_bytes, target_garment="all")
 
@@ -427,7 +427,7 @@ class TestProductionWebUIApiIntegration:
 
 
 def test_outfit_reference_keeps_full_source_when_a_piece_has_no_usable_box():
-    from app.core.pipeline.studio_pipeline import _prepare_outfit_reference
+    from app.core.studio.pipeline import _prepare_outfit_reference
 
     source = Image.new("RGB", (300, 600), "navy")
     boxes = [[0.2, 0.1, 0.7, 0.9], None]
@@ -438,7 +438,7 @@ def test_outfit_reference_keeps_full_source_when_a_piece_has_no_usable_box():
 
 @pytest.mark.parametrize("has_wearer", [False, True])
 def test_outfit_submits_once_even_if_a_wearer_remains(tmp_path, has_wearer):
-    from app.core.pipeline import studio_pipeline as pipeline
+    from app.core.studio import pipeline
 
     source = Image.new("RGB", (300, 600), "navy")
     catalog = Image.new("RGB", (2048, 2048), "white")
@@ -468,14 +468,14 @@ def test_outfit_submits_once_even_if_a_wearer_remains(tmp_path, has_wearer):
 
 
 def test_cloth_rejects_worker_output_with_unexpected_resolution():
-    from app.core.pipeline.studio_pipeline import prepare_cloth_canvas
+    from app.core.studio.pipeline import prepare_cloth_canvas
 
     with pytest.raises(RuntimeError, match="requested 2048x2048 cloth image"):
         prepare_cloth_canvas(Image.new("RGB", (1024, 1024), "white"))
 
 
 def test_two_separate_clothing_outputs_submit_exactly_two_generations(tmp_path):
-    from app.core.pipeline import studio_pipeline as pipeline
+    from app.core.studio import pipeline
 
     source = Image.new("RGB", (256, 320), "navy")
     rendered = Image.new("RGB", (2048, 2048), "white")
@@ -500,7 +500,7 @@ def test_two_separate_clothing_outputs_submit_exactly_two_generations(tmp_path):
 
 @pytest.mark.parametrize("top_label", ["Red dress shirt", "Red suit jacket"])
 def test_matching_top_and_trousers_generate_separate_catalogue_images(tmp_path, top_label):
-    from app.core.pipeline import studio_pipeline as pipeline
+    from app.core.studio import pipeline
 
     source = Image.new("RGB", (600, 600), "white")
     source.paste("red", (48, 55, 287, 405))
@@ -544,7 +544,7 @@ def test_matching_top_and_trousers_generate_separate_catalogue_images(tmp_path, 
 def test_single_outfit_anarkali_with_dupatta_consolidates_without_collapse():
     """Single-piece dress/Anarkali + dupatta (with no separate bottom wear) consolidates into 1 image
     rendering BOTH the full gown and draped dupatta together, while 3-piece suits stay separate."""
-    from app.core.ai_generation.prompt_generator import _build_final_prompt, _consolidate_single_outfit_with_dupatta
+    from app.core.studio.prompts import _build_final_prompt, _consolidate_single_outfit_with_dupatta
 
     # 1. Single-piece Black Anarkali Gown + Dupatta -> must consolidate into ONE unified 'dress' entry
     raw_single = [

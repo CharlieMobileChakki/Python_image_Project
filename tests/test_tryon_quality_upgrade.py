@@ -10,11 +10,11 @@ from PIL import Image, ImageDraw
 import httpx
 import pytest
 
-from app.core.ai_generation import tryon_stylist as stylist
-from app.core.ai_generation.flux1_client import fit_full_body_frame
-from app.core.ai_generation.tryon_accessories import accessory_wear, jewelry_components
-from app.core.ai_generation.tryon_pose_references import POSE_REFERENCES, neutral_pose_map
-from app.core.pipeline import tryon_identity, tryon_quality, virtual_tryon as pipeline
+from app.core.tryon import stylist
+from app.integrations.flux1.client import fit_full_body_frame
+from app.core.tryon.accessories import accessory_wear, jewelry_components
+from app.core.tryon.pose_references import POSE_REFERENCES, neutral_pose_map
+from app.core.tryon import identity as tryon_identity, quality as tryon_quality, pipeline
 
 
 def photo(color, size=(256, 384)):
@@ -158,7 +158,7 @@ def test_footwear_respects_garment_framing_and_selected_shoes(titles, accessorie
 
 @pytest.mark.parametrize(("avatar_gender", "jewelry_gender"), [("male", "women"), ("female", "men")])
 def test_uploaded_jewelry_is_worn_on_both_avatar_genders(avatar_gender, jewelry_gender, engine, monkeypatch):
-    from app.api import virtual_tryon as route
+    from app.core.tryon import routes as route
     from app.main import app
 
     base_analysis = pipeline.analyze_wardrobe_and_plan_tryon
@@ -732,7 +732,7 @@ def test_analysis_reuses_identical_products_but_not_avatar(monkeypatch):
 
 
 def test_production_multipart_contract_and_headers(engine, monkeypatch):
-    from app.api import virtual_tryon as route
+    from app.core.tryon import routes as route
     from app.main import app
 
     async def read(upload, expected="product"):
@@ -769,7 +769,7 @@ def test_production_multipart_contract_and_headers(engine, monkeypatch):
 
 
 def test_duplicate_tryon_requests_share_one_provider_job(engine, monkeypatch):
-    from app.api import virtual_tryon as route
+    from app.core.tryon import routes as route
     from app.main import app
 
     async def read(upload, expected="product"):

@@ -10,7 +10,7 @@ from fastapi import APIRouter, Body, File, Form, HTTPException, Query, UploadFil
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
-from app.core.test_lab.lab_manager import EXPORTS_DIR, get_test_lab_manager
+from app.core.test_lab.manager import EXPORTS_DIR, get_test_lab_manager
 
 test_lab_router = APIRouter(prefix="/test-lab", tags=["Developer Test Lab"])
 

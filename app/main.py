@@ -28,13 +28,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api.avatar import avatar_router
-from app.api.direct_cloth import reconstruction_router
-from app.api.studio_routes import router as api_router
-from app.api.test_lab import test_lab_router
-from app.api.virtual_tryon import virtual_tryon_router
-from app.core.ai_generation.flux1_client import FLUX1_MODEL_LABEL, FLUX1_PARALLEL_JOBS, is_flux1_configured
-from app.core.pipeline.pipeline_config import OUTPUT_DIR
+from app.core.avatar.routes import avatar_router
+from app.core.studio.direct_cloth import reconstruction_router
+from app.core.studio.routes import router as api_router
+from app.core.test_lab.routes import test_lab_router
+from app.core.tryon.routes import virtual_tryon_router
+from app.integrations.flux1.client import FLUX1_MODEL_LABEL, FLUX1_PARALLEL_JOBS, is_flux1_configured
+from app.config import OUTPUT_DIR
 from app.schemas import HealthResponse
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"

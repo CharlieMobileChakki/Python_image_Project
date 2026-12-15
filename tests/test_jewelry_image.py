@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 import pytest
 from PIL import Image
 
-from app.core.pipeline import studio_pipeline
+from app.core.studio import pipeline as studio_pipeline
 
 
 def png(image: Image.Image) -> bytes:
@@ -25,7 +25,7 @@ def png(image: Image.Image) -> bytes:
 
 @pytest.mark.parametrize("require_native_size", [False, True])
 def test_flux1_retry_keeps_generation_key_and_download_omits_auth(monkeypatch, require_native_size):
-    from app.core.ai_generation import flux1_client
+    from app.integrations.flux1 import client as flux1_client
 
     reference = Image.new("RGB", (64, 96), (110, 100, 90))
     body = png(reference)
@@ -84,7 +84,7 @@ def test_flux1_retry_keeps_generation_key_and_download_omits_auth(monkeypatch, r
 
 @pytest.mark.parametrize("reject_size", [False, True])
 def test_flux1_bounds_combined_tryon_upload_before_submitting(monkeypatch, reject_size):
-    from app.core.ai_generation import flux1_client
+    from app.integrations.flux1 import client as flux1_client
 
     random = Random(42)
     sizes = [(1536, 1536), (1024, 1536)]
@@ -276,7 +276,7 @@ def test_jewelry_rejects_unusable_multi_piece_request_before_generation(monkeypa
 
 
 def test_bridal_portrait_recovers_missing_product_groups_and_allows_an_obscured_count(monkeypatch, tmp_path):
-    from app.core.ai_generation import prompt_generator
+    from app.core.studio import prompts as prompt_generator
     from app.core.image_processing import content_validation
     from app.main import app
 
@@ -316,7 +316,7 @@ def test_bridal_portrait_recovers_missing_product_groups_and_allows_an_obscured_
 
 @pytest.mark.parametrize("recovered_count", [3, 5])
 def test_bridal_tray_recovers_missing_inventory_rows(monkeypatch, recovered_count):
-    from app.core.ai_generation import prompt_generator
+    from app.core.studio import prompts as prompt_generator
     from app.core.image_processing import content_validation
 
     products = [
@@ -354,7 +354,7 @@ def test_bridal_tray_recovers_missing_inventory_rows(monkeypatch, recovered_coun
 
 @pytest.mark.parametrize("independent", [False, True])
 def test_necklace_inventory_rechecks_unconfirmed_pendant(monkeypatch, independent):
-    from app.core.ai_generation import prompt_generator
+    from app.core.studio import prompts as prompt_generator
     from app.core.image_processing import content_validation
 
     necklace = {"category": "necklace", "recognized_label": "Necklace", "item_count": 1, "box_2d": [75, 100, 900, 900]}
@@ -415,7 +415,7 @@ def test_nested_pendant_and_necklace_use_separate_seedream_references(
     monkeypatch, tmp_path, vision_category, label, expected_category,
 ):
     from PIL import ImageDraw
-    from app.core.ai_generation import prompt_generator
+    from app.core.studio import prompts as prompt_generator
 
     source = Image.new("RGB", (600, 600), (25, 25, 25))
     draw = ImageDraw.Draw(source)
@@ -450,8 +450,8 @@ def test_nested_pendant_and_necklace_use_separate_seedream_references(
 
 
 def test_jewelry_submits_each_distinct_product_and_keeps_earring_pairs_together(monkeypatch, tmp_path):
-    from app.api import studio_routes
-    from app.core.ai_generation import prompt_generator
+    from app.core.studio import routes as studio_routes
+    from app.core.studio import prompts as prompt_generator
     from app.core.image_processing import content_validation
     from app.main import app
 
@@ -506,7 +506,7 @@ def test_jewelry_submits_each_distinct_product_and_keeps_earring_pairs_together(
 
 @pytest.mark.parametrize("recovered", ["still_mixed", "missing_earrings"])
 def test_jewelry_api_rejects_incomplete_separation_before_generation(monkeypatch, recovered):
-    from app.core.ai_generation import prompt_generator
+    from app.core.studio import prompts as prompt_generator
     from app.core.image_processing import content_validation
     from app.main import app
 
@@ -570,7 +570,7 @@ def test_source_angles_keep_each_upload_separate_and_preserve_its_view(monkeypat
 
 
 def test_jewelry_inventory_describes_white_background_regardless_of_styling():
-    from app.core.ai_generation.prompt_generator import _build_final_jewelry_prompt
+    from app.core.studio.prompts import _build_final_jewelry_prompt
 
     prompt = _build_final_jewelry_prompt({"category": "necklace"}, "Add a velvet bust.")
     assert "pure white background" in prompt
@@ -579,7 +579,7 @@ def test_jewelry_inventory_describes_white_background_regardless_of_styling():
 
 
 def test_same_product_views_generate_one_hero_and_keep_all_original_angles(monkeypatch, tmp_path):
-    from app.core.ai_generation import prompt_generator
+    from app.core.studio import prompts as prompt_generator
     from app.main import app
 
     colors = [(160 + index, 125, 80) for index in range(5)]
@@ -599,7 +599,7 @@ def test_same_product_views_generate_one_hero_and_keep_all_original_angles(monke
     monkeypatch.setattr(prompt_generator, "_jewelry_vision", vision)
     monkeypatch.setattr(studio_pipeline, "render_jewelry_cutout", generate)
     monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
-    monkeypatch.setattr("app.api.studio_routes.OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr("app.core.studio.routes.OUTPUT_DIR", tmp_path)
     client = TestClient(app)
     response = client.post(
         "/api/generate-jewelry",
@@ -641,7 +641,7 @@ def test_same_product_views_generate_one_hero_and_keep_all_original_angles(monke
 
 @pytest.mark.parametrize(("same_product", "second_is_jewelry"), [(False, True), (None, True), (True, False)])
 def test_same_product_mode_rejects_unconfirmed_groups_before_generation(monkeypatch, same_product, second_is_jewelry):
-    from app.core.ai_generation import prompt_generator
+    from app.core.studio import prompts as prompt_generator
     from app.main import app
 
     monkeypatch.setattr(prompt_generator, "_jewelry_vision", Mock(return_value={
@@ -660,7 +660,7 @@ def test_same_product_mode_rejects_unconfirmed_groups_before_generation(monkeypa
 
 
 def test_jewelry_upload_refines_missing_inventory(monkeypatch):
-    from app.core.ai_generation import prompt_generator
+    from app.core.studio import prompts as prompt_generator
     from app.core.image_processing import content_validation
 
     monkeypatch.setattr(content_validation, "validate_image_subject", Mock(return_value={
@@ -682,7 +682,7 @@ def test_jewelry_upload_refines_missing_inventory(monkeypatch):
 
 
 def test_engagement_ring_inventory_preserves_split_band(monkeypatch):
-    from app.core.ai_generation import prompt_generator
+    from app.core.studio import prompts as prompt_generator
 
     construction = (
         "Two split arms create open gaps on either side of the four-prong head. "
@@ -708,7 +708,7 @@ def test_engagement_ring_inventory_preserves_split_band(monkeypatch):
 
 @pytest.mark.parametrize("category", ["kada", "wide_gold_kada", "bracelet"])
 def test_rigid_bangle_inventory_keeps_visible_inner_pattern(monkeypatch, category):
-    from app.core.ai_generation import prompt_generator
+    from app.core.studio import prompts as prompt_generator
 
     construction = "Wide closed band with pierced inner engraving and red stones on the raised outer floral motifs."
     vision = Mock(return_value={
@@ -730,7 +730,7 @@ def test_rigid_bangle_inventory_keeps_visible_inner_pattern(monkeypatch, categor
 
 
 def test_bangle_identified_from_validation_evidence_when_inventory_is_missing(monkeypatch):
-    from app.core.ai_generation import prompt_generator
+    from app.core.studio import prompts as prompt_generator
     from app.core.image_processing import content_validation
 
     monkeypatch.setattr(content_validation, "validate_image_subject", Mock(return_value={
@@ -847,7 +847,7 @@ def test_jewelry_batch_returns_verified_product_when_another_cannot_be_cut_out(m
 
 @pytest.mark.parametrize("review_status", ["mismatch", "uncertain", "invalid"])
 def test_jewelry_fidelity_failure_does_not_publish_png(monkeypatch, tmp_path, review_status):
-    from app.core.ai_generation import prompt_generator
+    from app.core.studio import prompts as prompt_generator
 
     source = Image.new("RGB", (720, 1280))
     candidate = Image.new("RGB", (2048, 2048))
@@ -898,7 +898,7 @@ def test_transparent_jewelry_uses_original_pixels_without_generation(monkeypatch
 
 @pytest.mark.parametrize("local_mask_available", [True, False])
 def test_jewelry_seedream_mode_posts_one_job_per_product(monkeypatch, tmp_path, local_mask_available):
-    from app.core.ai_generation import flux1_client
+    from app.integrations.flux1 import client as flux1_client
     from app.core.image_processing import content_validation
     from app.core.image_processing.jewelry_display import JewelryCutoutError
     from app.main import app
@@ -947,7 +947,7 @@ def test_jewelry_seedream_mode_posts_one_job_per_product(monkeypatch, tmp_path, 
     review = Mock()
     monkeypatch.setattr(studio_pipeline, "review_jewelry_fidelity", review)
     monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
-    monkeypatch.setattr("app.api.studio_routes.OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr("app.core.studio.routes.OUTPUT_DIR", tmp_path)
 
     with TestClient(app) as client:
         files = {"file": ("jewelry.png", png(photo), "image/png")}
@@ -1033,7 +1033,7 @@ def test_jewelry_seedream_mode_posts_one_job_per_product(monkeypatch, tmp_path, 
     ("nath", "nose_jewelry_pedestal"),
 ])
 def test_seedream_assigns_a_stand_from_the_detected_category(category, expected_stand):
-    from app.core.ai_generation.prompt_generator import jewelry_stand_for_product
+    from app.core.studio.prompts import jewelry_stand_for_product
 
     assert jewelry_stand_for_product({"category": category})[0] == expected_stand
 
@@ -1085,7 +1085,7 @@ def test_seedream_uses_original_photo_when_jewelry_cutout_review_fails(monkeypat
 
 @pytest.mark.parametrize("recovery", [False, True])
 def test_jewelry_cutout_reports_the_observed_failure(monkeypatch, recovery):
-    from app.core.ai_generation import prompt_generator
+    from app.core.studio import prompts as prompt_generator
     from app.core.image_processing.jewelry_display import JewelryCutoutError
 
     photo = Image.new("RGB", (64, 64), "white")
@@ -1100,7 +1100,7 @@ def test_jewelry_cutout_reports_the_observed_failure(monkeypatch, recovery):
 
 
 def test_wrist_occlusion_stays_white_in_explicit_cutout_mode(monkeypatch, tmp_path):
-    from app.core.ai_generation import prompt_generator
+    from app.core.studio import prompts as prompt_generator
     from app.core.image_processing import jewelry_display
     import numpy as np
 
@@ -1142,7 +1142,7 @@ def test_wrist_occlusion_stays_white_in_explicit_cutout_mode(monkeypatch, tmp_pa
 
 @pytest.mark.parametrize("isolate_product", [False, True])
 def test_cutout_recovers_visible_pieces_outside_inventory_bounds(monkeypatch, tmp_path, isolate_product):
-    from app.api import studio_routes
+    from app.core.studio import routes as studio_routes
     from app.core.image_processing.jewelry_display import JewelryCutoutError
     from app.main import app
 
@@ -1227,7 +1227,7 @@ def test_texture_recovers_a_single_product_on_a_mixed_background():
     ("json", "separate_products"),
 ])
 def test_seedream_returns_provider_pixels_without_a_cutout(monkeypatch, tmp_path, response_format, upload_mode):
-    from app.api import studio_routes
+    from app.core.studio import routes as studio_routes
     from app.main import app
 
     photo = Image.new("RGB", (300, 260), (143, 100, 70))
@@ -1275,7 +1275,7 @@ def test_seedream_returns_provider_pixels_without_a_cutout(monkeypatch, tmp_path
 
 @pytest.mark.parametrize("response_format", ["json", "image_direct"])
 def test_seedream_returns_generated_image_without_final_review(monkeypatch, tmp_path, response_format):
-    from app.api import studio_routes
+    from app.core.studio import routes as studio_routes
     from app.main import app
 
     photo = Image.new("RGB", (100, 100), "gray")
@@ -1367,8 +1367,8 @@ def test_jewelry_seedream_requires_provider_key_before_analyzing_upload(monkeypa
 
 
 def test_jewelry_stream_yields_ready_earrings_before_necklace_finishes():
-    from app.api.studio_routes import _stream_jewelry_products
-    from app.core.pipeline.studio_pipeline import JewelrySeedreamError
+    from app.core.studio.routes import _stream_jewelry_products
+    from app.core.studio.pipeline import JewelrySeedreamError
 
     async def check_progress():
         release_necklace = asyncio.Event()
@@ -1397,7 +1397,7 @@ def test_jewelry_stream_yields_ready_earrings_before_necklace_finishes():
 
 
 def test_jewelry_seedream_upload_can_negotiate_progress_stream(monkeypatch):
-    from app.api import studio_routes
+    from app.core.studio import routes as studio_routes
     from app.main import app
 
     monkeypatch.setenv("FLUX1_API_KEY", "test-key")
@@ -1423,7 +1423,7 @@ def test_jewelry_seedream_upload_can_negotiate_progress_stream(monkeypatch):
 
 
 def test_jewelry_job_recovers_only_published_products_for_that_id(monkeypatch, tmp_path):
-    from app.api import studio_routes
+    from app.core.studio import routes as studio_routes
     from app.main import app
 
     monkeypatch.setattr(studio_routes, "OUTPUT_DIR", tmp_path)

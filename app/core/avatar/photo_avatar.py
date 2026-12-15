@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageOps
 
-from app.core.avatar.avatar_cropper import portrait_level_angle
+from app.core.avatar.cropper import portrait_level_angle
 
 _MASK_MODEL = Path(__file__).resolve().parent.parent / "assets" / "u2netp.onnx"
 _mask_network = None

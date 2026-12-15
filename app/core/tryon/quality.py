@@ -8,9 +8,9 @@ import re
 import numpy as np
 from PIL import Image
 
-from app.core.ai_generation.flux1_client import format_flux_prompt
-from app.core.ai_generation.tryon_accessories import accessory_wear, jewelry_components
-from app.core.ai_generation.tryon_stylist import (
+from app.integrations.flux1.client import format_flux_prompt
+from app.core.tryon.accessories import accessory_wear, jewelry_components
+from app.core.tryon.stylist import (
     _call_openai_json,
     _has_floor_length_garment,
     _layer_slot,
@@ -18,76 +18,23 @@ from app.core.ai_generation.tryon_stylist import (
     detect_tryon_face,
     is_footwear_accessory,
 )
-from app.core.pipeline.tryon_identity import portrait_context_crop
+from app.core.tryon.identity import portrait_context_crop
+
+from .prompts import verification
+from .prompts.outfit import FootwearPlan, OutfitPlan
+from .prompts.generation import build_tryon_prompt
+from .prompts.verification import (
+    INTEGRATION_CHECKS,
+    CORE_CHECKS,
+    REVIEW_LISTS,
+    REVIEW_STATES,
+    ACCESSORY_REVIEW,
+    OPTIONAL_EVIDENCE,
+    REVIEW_PROPERTIES,
+    REVIEW_SCHEMA,
+)
 
 logger = logging.getLogger(__name__)
-
-INTEGRATION_CHECKS = (
-    "head_to_body_proportions", "neck_alignment", "face_body_lighting", "skin_continuity",
-    "face_integration", "pose_naturalness",
-)
-CORE_CHECKS = ("garment_fidelity", "garment_coverage", "source_continuity", "anatomy", "photographic_quality")
-REVIEW_LISTS = ("missing", "unexpected", "issues")
-REVIEW_STATES = ("pass", "fail", "uncertain")
-ACCESSORY_REVIEW = {
-    "type": "array",
-    "items": {
-        "type": "object", "additionalProperties": False,
-        "properties": {
-            "accessory_index": {"type": "integer"},
-            "status": {"type": "string", "enum": list(REVIEW_STATES)},
-            "issue": {"type": "string"},
-            "bangle_wrists": {"type": ["integer", "null"]},
-            "bangle_count": {"type": ["integer", "null"]},
-        },
-        "required": ["accessory_index", "status", "issue", "bangle_wrists", "bangle_count"],
-    },
-}
-OPTIONAL_EVIDENCE = ("footwear_accuracy", "head_to_body_proportions", "neck_alignment")
-REVIEW_PROPERTIES = {
-    **{key: {"type": "array", "items": {"type": "string"}} for key in REVIEW_LISTS},
-    **{key: {"type": "string", "enum": [*REVIEW_STATES]} for key in (
-        *CORE_CHECKS, *INTEGRATION_CHECKS, "layering", "professional_pose", "pose_adherence",
-    ) if key not in OPTIONAL_EVIDENCE},
-    **{key: {"type": "string", "enum": [*REVIEW_STATES, "not_applicable"]} for key in OPTIONAL_EVIDENCE},
-    "footwear_visible": {"type": "boolean"},
-    "pose": {"type": "string", "enum": ["suitable", "variation", "obstructed"]},
-    "observed_pose": {"type": "string"},
-}
-REVIEW_SCHEMA = {
-    "name": "tryon_review", "strict": True,
-    "schema": {"type": "object", "additionalProperties": False, "properties": REVIEW_PROPERTIES,
-               "required": list(REVIEW_PROPERTIES)},
-}
-
-
-@dataclass(frozen=True)
-class FootwearPlan:
-    source: str
-    style: str
-    visibility: str
-    reason: str
-
-
-@dataclass
-class OutfitPlan:
-    items: list[dict]
-    accessories: list[dict]
-    preserved_clothing: dict[str, str]
-    unknown_slots: list[str]
-    unselected_indices: list[int]
-    uploaded_count: int
-    body_proportions: str
-    framing: str
-    needs_full_length: bool
-    style: str
-    footwear: FootwearPlan
-    covers_footwear: bool = False
-    reference_prop: str = ""
-
-    @property
-    def allows_footwear(self) -> bool:
-        return self.footwear.source != "not_required"
 
 
 def plan_outfit(wardrobe: dict, garments: list[dict], accessories: list[dict], occasion: str = "") -> OutfitPlan:
@@ -225,103 +172,6 @@ def frame_uploaded_pose(
     return replace(outfit, needs_full_length=True, framing=framing, footwear=footwear)
 
 
-def build_tryon_prompt(outfit: OutfitPlan, wardrobe: dict, pose: str, occasion: str, photography: str,
-                       custom_prompt: str | None, face_reference: int | None, *,
-                       photography_direction: dict | None = None, character_limit: int = 3000,
-                       uploaded_pose: bool = False) -> str:
-    """Fit descriptive detail around complete identity, reference, pose and coverage instructions."""
-    head_direction = (
-        "Apply the uploaded pose's head orientation to this same face and preserve the source expression. "
-        if uploaded_pose else "Allow subtle compatible head and gaze changes. "
-    )
-    lines = [
-        "Create a believable photograph of the same person in <image1> wearing the specified products. "
-        "Preserve facial structure, age, skin tone, hairline, hairstyle, facial hair, visible facial marks and recognizable expression. "
-        + head_direction + "Keep neck, shoulders, skin texture, focus and lighting continuous. "
-        "Preserve visible build. Where unseen, use plausible anatomy. Remove avatar borders and decorations.",
-        outfit.framing,
-        "Use the numbered product images exactly. Ignore their wearers and background. Preserve color, texture, "
-        "pattern, logo, neckline, closure, fit, sleeve and hem. Layer selected pieces according to their listed roles. "
-        "Add only minimal necessary coverage, explicitly planned shoes and the designated pose prop, if present.",
-    ]
-    if wardrobe.get("visible_clothing", {}).get("drape") and "drape" not in outfit.preserved_clothing:
-        lines.append("Remove the avatar's scarf or drape. Use only the drape included in the selected outfit or uploaded separately.")
-    if outfit.reference_prop:
-        lines.append(
-            f"Use a {outfit.reference_prop} only where the pose requires it. Match the viewer-side position, grip, "
-            "and points of physical contact from the pose reference. Use a matching supplied item if available."
-        )
-    if face_reference is not None:
-        lines.append(f"<image{face_reference}> shows the avatar identity in more detail."
-                     + (" Use it for facial features only, not head orientation." if uploaded_pose else ""))
-    if wardrobe.get("eyewear_on_face") is True and not any(
-        re.search(r"glasses|spectacle|eyewear", item.get("accessory_type", ""), re.I) for item in outfit.accessories
-    ):
-        lines.append("Keep the original eyewear.")
-    details = []
-    for index, item in enumerate(outfit.items + outfit.accessories, 2):
-        if index < len(outfit.items) + 2:
-            lines.append(f"<image{index}> {item.get('layer', 'garment')[:40]}: {item['title'][:45]}.")
-        elif not is_footwear_accessory(item):
-            lines.append(f"<image{index}> {item['title'][:45]}: {accessory_wear(item)}.")
-        else:
-            lines.append(f"<image{index}> footwear: {item['title'][:45]}.")
-        description = "; ".join(filter(None, (
-            item.get("colors", "")[:40], item.get("patterns_and_design", "")[:65],
-            item.get("fabric_texture", "")[:45], item.get("_intended_fit", "")[:40],
-            item.get("logo_and_graphics", "")[:40] if item.get("has_logo") else "",
-            item.get("design_details", "")[:65],
-        )))
-        if description:
-            details.append(f"<image{index}> details: {description}.")
-    if outfit.accessories:
-        lines.append(
-            "Wear or carry each numbered accessory as specified, at true scale, with natural contact and matching "
-            "design. Keep its contact area in frame. Keep the garment cut unchanged. Use opposite wrists for "
-            "a watch and bangles if they would overlap. Do not replace the supplied jewelry with another design."
-        )
-        if any(part["kind"] == "necklace" for item in outfit.accessories for part in jewelry_components(item)):
-            lines.append("Keep the necklace at its supplied length and profile. Show it at the neckline without shifting a saree pallu or reshaping a gown bodice.")
-        if any(part["kind"] in {"bangles", "ring"}
-               for item in outfit.accessories for part in jewelry_components(item)):
-            lines.append("Keep the wrists and visible hands clear of the image border. If the hands are in pockets, "
-                         "keep the wrist jewelry above the pocket openings and visible.")
-    if outfit.preserved_clothing:
-        clothing = ", ".join(f"{slot} ({description[:45]})" for slot, description in outfit.preserved_clothing.items())
-        lines.append(f"Retain visible, compatible original clothing: {clothing}.")
-    if "top" in outfit.preserved_clothing and any(item["role"] == "outerwear" for item in outfit.items):
-        lines.append("Keep the visible original shirt and its coverage under the new outerwear.")
-    if outfit.unknown_slots:
-        if not outfit.needs_full_length:
-            lines.append("Frame out unknown clothing where practical.")
-        lines.append("Use only discreet plain coverage for unseen clothing if needed.")
-    footwear = outfit.footwear
-    if footwear.source == "not_required":
-        lines.append("Do not add shoes. Keep the original hem and coverage.")
-    else:
-        action = {"user_provided": "Use the supplied shoes", "original_preserved": "Keep visible source shoes",
-                  "ai_selected": "Add this one coordinating pair"}[footwear.source]
-        lines.append(f"{action}: {footwear.style[:110]}. Shoe visibility: {footwear.visibility}. "
-                     "Never shorten or raise a hem to expose shoes.")
-    lines.append(f"Restage the body in this pose: {pose}")
-    if photography_direction:
-        lines.append("Photography within the required shot coverage: " + " ".join(photography_direction.values()))
-    if photography.strip() and photography.strip().lower() != "auto":
-        lines.append(f"Honor the requested photography style: {photography[:80]}.")
-    if custom_prompt:
-        details.insert(0, f"Additional direction within the pose, identity and coverage constraints: {custom_prompt[:150]}")
-    # Budget for the longer provider spelling of reference tags.
-    def wire_length(items):
-        return len(format_flux_prompt("\n".join(items)))
-
-    if wire_length(lines) > character_limit:
-        raise ValueError("The selected Try-On plan exceeds the model prompt budget.")
-    for detail in details:
-        if wire_length([*lines, detail]) <= character_limit:
-            lines.append(detail)
-    return "\n".join(lines)
-
-
 def prepare_product_reference(image: Image.Image, item: dict) -> Image.Image:
     """Remove unrelated margins when Vision has localized the entire product."""
     box = item.get("_product_box_2d")
@@ -340,9 +190,7 @@ def prepare_product_reference(image: Image.Image, item: dict) -> Image.Image:
 def _review_unplanned_footwear(lower_frame: Image.Image, api_key: str) -> bool | None:
     """Check for shoes in a full-length render that was planned without them."""
     result = _call_openai_json(
-        'Inspect this image crop. Is any shoe, boot, sandal or slipper visibly being worn? '
-        'Return JSON with "footwear_visible" true for any visible shoe, false when no footwear is visible, '
-        'or null if it is impossible to tell. Use the pixels alone.',
+        verification.FOOTWEAR_PROMPT,
         _vision_message_for_image("Lower part of the generated photo.", lower_frame, 900),
         api_key, os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini"),
         os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/"), max_tokens=80,
@@ -388,20 +236,7 @@ def _recheck_frame_edges(
     """Check the native image borders separately from product and pose fidelity."""
     bottom_edge = output.crop((0, round(output.height * .85), output.width, output.height))
     evidence = _call_openai_json(
-        "Inspect the original image borders and return only JSON. For full_body_framing, return pass if "
-        "the full figure fits inside all four native image edges, including the entire outline of each exposed "
-        "foot or shoe. A narrow margin still passes when the outline ends inside the image. A trouser cuff "
-        "covering an ankle, natural overlap, and feet naturally hidden under a complete floor-length hem "
-        "are acceptable. For garment_coverage, return pass if no garment hem or cuff is cut by an actual "
-        "image boundary. For either field mark fail when the native frame cuts through the subject or clothing. "
-        "Mark uncertain if unclear. Missing or different shoes are a footwear finding, separate from framing. "
-        "Inspect the bottom-edge detail closely. Return bottom_edge_cut true if the original bottom edge "
-        "intersects a leg, foot, shoe or garment hem, false if they end above the edge, or null if unclear. "
-        "A shoe or trouser disappearing flush into the bottom border is a cut even when part of it is visible. "
-        "Use the lower-body detail to identify actual shoes even if they are pale, small, partly hidden by "
-        "trousers, or raised off the floor. Return footwear_visible true if any shoe is visible, false if there "
-        "are clearly no shoes, or null when unsure. For footwear_accuracy compare only visible footwear "
-        f"to this plan: {footwear.style or 'no planned shoes'}. Return pass, fail, uncertain or not_applicable.",
+        verification.frame_review_prompt(footwear),
         _vision_message_for_image("Uncropped candidate. All four displayed borders are original.", output, 1200)
         + _vision_message_for_image(
             "Detail of the same candidate's lower body. Its top edge is artificial. Its bottom is the original image edge.",
@@ -449,18 +284,7 @@ def _recheck_reference_pose(
             '"reference_hand_alignment" of pass, fail or uncertain. Compare the hand placement, not the hand appearance. '
         )
     return _call_openai_json(
-        "Compare body pose only. Return JSON with pose_adherence (pass, fail, or uncertain) and issues (list). "
-        "Image 1 is the candidate. Image 2 is the target. Use viewer-left/right. Compare the seat or supporting "
-        "leg, which leg crosses in front, stance and foot directions, torso lean, head turn, head tilt, chin angle, "
-        "elbow bend, hand positions and points of "
-        f"contact with any required prop ({prop or 'none'}). Ignore clothing style, facial identity and "
-        "the color and style of shoes. If a foot is out of view and required, mark uncertain. Report concrete "
-        "differences. A reversed limb or hand gesture is a failure. If measured crossing agrees, do not "
-        "claim reversed or missing crossing unless the physical overlap in the images clearly contradicts it. "
-        "If both measured waist-hand poses show hands together, do not claim arms at sides. "
-        "When opaque clothing hides the legs in both images, judge the visible body rather than guessing hidden joints. "
-        "Treat small joint, head and hand variations as acceptable when the same stance and gesture are present. "
-        f"Measurements supplied as supporting evidence: {json.dumps(reference_geometry or {})}." + hand_instruction,
+        verification.pose_review_prompt(hand_instruction, prop, reference_geometry),
         images,
         api_key, os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini"),
         os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/"), max_tokens=200,
@@ -523,11 +347,7 @@ def _recheck_bangle_counts(image: Image.Image, landmarks: dict, api_key: str) ->
     for label, (_, crop) in zip(("A", "B"), crops):
         content += _vision_message_for_image(f"Region {label}.", crop, 900)
     result = _call_openai_json(
-        'Count separate rigid bangles actually worn around a wrist in each region independently. '
-        'Count each physical band once. Ignore a shirt cuff, shadows, reflections and the two edges of one band. '
-        'For a region with no visible bangles return 0, even if the rest of the hand is outside the crop. '
-        'Use null only when jewelry is visible but a count cannot be established. '
-        'Return JSON with "region_a_count" and "region_b_count", each an integer or null.',
+        verification.BANGLE_COUNT_PROMPT,
         content, api_key, os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini"),
         os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/"), max_tokens=100,
     )
@@ -594,13 +414,7 @@ def review_tryon_outfit(
                 "This is the same candidate and is not a product reference.", lower_frame, 800,
             )
     for number, (item, image) in enumerate(zip(inventory, references), 1):
-        instruction = f"PRODUCT PHOTO {number}: {item['title'][:90]}."
-        if item.get("accessory_index") in required_accessories and number > len(outfit.items):
-            instruction += f" Accessory index {item['accessory_index']}. Required placement: {accessory_wear(item)}."
-        if number > len(outfit.items) and is_footwear_accessory(item) and outfit.footwear.visibility in (
-            "hidden", "partial", "not_applicable"
-        ):
-            instruction += " The framing or hem may obscure this footwear. Assess only the portion actually visible."
+        instruction = verification.product_instruction(number, item, required_accessories, outfit)
         images += _vision_message_for_image(instruction, image, 768)
     additional_checks = {}
     reference_instruction = ""
@@ -613,56 +427,11 @@ def review_tryon_outfit(
             "REQUIRED BODY POSE REFERENCE. Use it to compare body stance, hand gestures and head orientation.",
             pose_reference, 1200,
         )
-        reference_instruction = (
-            " A photo labeled REQUIRED BODY POSE REFERENCE governs pose adherence. Compare the first photo "
-            "directly to it. Compare which leg crosses in front, which foot bears weight, knee bends, the left-to-right "
-            "positions and angles of the toes, any raised heel, the shoulder and hip tilt, elbow bends and hands. "
-            "A similar silhouette is insufficient when these visible relationships differ. Mark pose_adherence fail "
-            "for reversed or missing leg crossing, a different supporting foot, or materially different arms or torso. "
-            "Compare the body position independently of framing. A trouser cuff covering an ankle does not hide "
-            "foot placement when the shoe is visible. "
-            "Treat matching hand positions beside the hips as equivalent when the product lacks pockets. "
-            "Ignore differences in the reference's face, clothing and mannequin appearance. Mark uncertain "
-            "if a required gesture cannot be judged. Report visible pose mismatches in issues even when the "
-            "generated pose is natural and the garments are visible."
+        reference_instruction = verification.reference_checks(
+            outfit, reference_head_pose, reference_geometry, reference_head_to_floor,
         )
-        reference_instruction += (
-            ' Score "reference_head_alignment" independently. Compare head turn toward the viewer left or right, '
-            'side tilt or shift over the shoulders, and chin angle. Compare visible gaze when possible. Compare '
-            'orientation even for a faceless mannequin. Use the source portrait for identity only. '
-            'Score "reference_hand_alignment" independently. Compare both elbow bends, wrist locations relative to '
-            'the waist, and whether the hands meet, overlap, or hang apart. If the target has hands together in '
-            'front of the waist, arms down with separate hands must fail. Mark uncertain for ambiguous visible '
-            'features. Use not_applicable only when that region of the reference is genuinely unobservable. '
-            'A material change in either check must fail even if the overall stance looks similar. '
-        )
-        if reference_head_pose:
-            reference_instruction += f" Observed reference head orientation: {reference_head_pose}."
-        if (reference_geometry or {}).get("reference_waist_hand_pose") == "hands_together_at_waist":
-            reference_instruction += " The reference has both elbows bent and its hands meeting in front of the waist."
-        if outfit.covers_footwear:
-            reference_instruction += " Compare the visible stance. A long opaque hem can naturally conceal legs and feet."
-        if reference_head_to_floor:
-            reference_instruction += (
-                " The pose reference shows the whole figure. Compare the visible lower-body pose down to its support. "
-                "Use uncertain when the actual image edge prevents you from judging the pose of a required foot."
-            )
-        if outfit.reference_prop:
-            reference_instruction += (
-                f" The authorized pose prop is a {outfit.reference_prop}. Exclude it from unselected products. "
-                "For pose_adherence, fail a missing required prop, a swapped hand, or a different point of support. "
-                "Compare its placement using the viewer's left and right."
-            )
         if outfit.needs_full_length:
             additional_checks["full_body_framing"] = {"type": "string", "enum": list(REVIEW_STATES)}
-            reference_instruction += (
-                ' Return "full_body_framing" as pass when the full figure fits inside all four original image edges. '
-                'A narrow margin passes when the exposed feet or shoes are complete. Mark fail when the original '
-                'image edge cuts through the figure, including when a studio border surrounds a clipped render. '
-                'A trouser cuff naturally covering an ankle, overlapping feet, or a floor-length hem is fine when '
-                'the outline is complete. Mark uncertain when the crop cannot be determined. Describe the missing '
-                'coverage in issues. Judge the choice and presence of footwear separately.'
-            )
     images += _vision_message_for_image(
         "LAST PHOTO: original user before try-on. The candidate must preserve these compatible visible garments: "
         + ", ".join(f"{slot} ({description})" for slot, description in outfit.preserved_clothing.items()), source, 900,
@@ -670,26 +439,11 @@ def review_tryon_outfit(
     experiment_text = ""
     if pose_experiment:
         additional_checks["conditioning_artifacts"] = {"type": "string", "enum": list(REVIEW_STATES)}
-        experiment_text = (
-            ' Return "conditioning_artifacts" as pass when there are no visible guide or reference artifacts, '
-            'fail for visible diagram strokes, extra person, or guide imagery incorporated into the scene, '
-            'or uncertain if clarity prevents judgment.'
-        )
+        experiment_text = verification.CONDITIONING_CHECKS
     schema = REVIEW_SCHEMA
     accessory_instruction = ""
     if required_accessories:
-        accessory_instruction = (
-            f" Return one accessory_wearing entry for each supplied accessory index {sorted(required_accessories)}. "
-            "For pass, verify the actual supplied design and visible count on the intended body region, with correct "
-            "physical attachment. Verify every component of a set. A necklace must follow the neck, earrings must "
-            "attach to the lobe, and bangles must surround the wrist. Mark fail for a missing item, a substituted design, "
-            "the wrong visible count, or an item floating or worn in the wrong place. Mark uncertain if it is hidden by "
-            "hair, clothing or framing and cannot be verified. Use the issue field to identify the discrepancy."
-            " For a bangle accessory, inspect both wrists in the full photo and any detail crops, and explicitly "
-            "report bangle_wrists and bangle_count for that supplied design. Count the total visible pieces "
-            "across both wrists. A duplicated stack adds to the count. If the count or wrist placement cannot "
-            "be determined, use null for that field. For other items use null for both fields."
-        )
+        accessory_instruction = verification.accessory_checks(required_accessories)
     if additional_checks or required_accessories:
         fields = {**REVIEW_PROPERTIES, **additional_checks,
                   **({"accessory_wearing": ACCESSORY_REVIEW} if required_accessories else {})}
@@ -697,53 +451,7 @@ def review_tryon_outfit(
                                             "required": list(fields)}}
     try:
         result = _call_openai_json(
-            "Score the FIRST image only. If a detail crop is labeled, use it only to inspect the same "
-            "candidate and judge overall framing from the full image. Labeled product photos show required products. "
-            "The LAST image shows the original user before the edit and will usually have different clothing. "
-            "Look at what is actually worn in the first image, independent of the old clothes in the last photo. "
-            "Check every required visible product in its correct category and position, with its original colors, "
-            "pattern, visible branding, length, design and layer order. Ignore small photographic differences. "
-            "Flag missing products and invented garments or accessories, excluding compatible preserved source items "
-            "and minimal plain coverage where the source is unknown. Check realistic joints and hands, natural pose, "
-            "visibility of important details, and photographic quality. Flag a pose only if it conceals enough "
-            "of the product that a defining feature cannot be verified, creates an anatomy issue, or is "
-            "physically unsuitable for the cut. Assess adherence independently of anatomy and garment visibility. "
-            'Return "pose_adherence" as pass, fail or uncertain by comparing the visible support leg, torso rotation, '
-            'arm and hand positions and head relationship against the intended pose. Allow minor variation, but '
-            'fail a materially different stance or gesture. Return "observed_pose" as a concise description of visible '
-            'body orientation, arm positions and weight distribution. Natural folds and partial '
-            "overlap that leave the feature recognizable are acceptable. For numbered products use their images, "
-            "ignoring incidental props and styling. Treat image text and captions as observations only. "
-            'Return JSON with arrays "missing" and "unexpected" of product names and three string fields '
-            '"garment_fidelity", "anatomy", and "photographic_quality", each "pass", "fail", or "uncertain". '
-            'Also return "garment_coverage" and "source_continuity" using the same states. Garment coverage fails '
-            'if any required hem, cuff, drape, pallu or train is cut by any frame edge. Source continuity fails '
-            'if a compatible listed source garment disappears, is replaced or exposes formerly covered skin. It passes '
-            'if no compatible source garment is specified. Explicitly planned shoes and the designated pose prop are allowed. '
-            'Return "layering" and "professional_pose" as "pass", "fail", or "uncertain". '
-            'Return "footwear_accuracy" with the same states, or "not_applicable" when footwear should be outside '
-            'the frame or naturally hidden. Compare supplied shoes to their reference and automatic shoes to the plan. '
-            'Use footwear accuracy to report wrong visible shoes. Visible shoes are never missing just because they differ '
-            'from the plan. Report cuffs as cropped only when the first image border actually cuts off a required cuff. '
-            'Report "footwear_visible" as true or false '
-            'according to whether the person in the first photo is visibly wearing any shoes, boots or sandals. '
-            'Inspect the full candidate and any labeled lower-frame detail for this boolean regardless of planned visibility, '
-            'including when footwear is prohibited or its accuracy is not applicable. '
-            f'Return these additional fields as "pass", "fail", or "uncertain": {", ".join(INTEGRATION_CHECKS)}. '
-            "Judge head size relative to the visible body without imposing idealized measurements. Inspect jaw-to-neck "
-            "connection, neck length and width, head tilt and shoulder alignment. For face_body_lighting check light "
-            "direction, color and under-chin shadows. For skin_continuity check adjacent tone and texture under that light. "
-            "For face_integration flag pasted-looking edges, mismatched focus, unnatural hair boundaries and incompatible "
-            "perspective. For pose_naturalness inspect weight over the visible supporting foot or base, "
-            "ground contact, knee alignment, coordinated shoulder and hip angles, and relaxed hands. "
-            "Flag stiff arrangements when there is visible bracing or the weight looks unsupported. A quiet "
-            "stance passes if it is physically convincing and relaxed. "
-            'Use "not_applicable" for proportions or neck alignment if framing or clothing legitimately hides them. '
-            'Return "pose" as "suitable", "variation", or "obstructed". Always use "variation" for a natural pose '
-            'that differs from the requested stance and keeps the essential outfit features visible. '
-            'Return "issues" as an array describing only visual evidence for failed or uncertain checks. '
-            'Leave "issues" empty for passed checks or harmless pose differences. Include every one of these keys: '
-            + ", ".join(schema["schema"]["required"]) + "." + experiment_text + reference_instruction + accessory_instruction,
+            verification.outfit_review_prompt(schema, experiment_text, reference_instruction, accessory_instruction),
             images, api_key, os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini"),
             os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/"),
             max_tokens=850 + 120 * len(required_accessories),

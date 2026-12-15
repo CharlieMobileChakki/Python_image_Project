@@ -14,11 +14,11 @@ from PIL import Image
 if __name__ == "__main__":
     load_dotenv()
 
-from app.core.ai_generation.tryon_metrics import TryOnMetrics, tryon_metrics
-from app.core.ai_generation.flux1_models import DEFAULT_TRYON_MODEL, FLUX_IMAGE_MODELS
-from app.api.studio_routes import MAX_UPLOAD_BYTES
+from app.core.tryon.metrics import TryOnMetrics, tryon_metrics
+from app.integrations.flux1.models import DEFAULT_TRYON_MODEL, FLUX_IMAGE_MODELS
+from app.core.http import MAX_UPLOAD_BYTES
 from app.core.image_processing.content_validation import validate_image_subject
-from app.core.pipeline.virtual_tryon import process_virtual_tryon_pipeline
+from app.core.tryon.pipeline import process_virtual_tryon_pipeline
 
 
 def create_app() -> Flask:

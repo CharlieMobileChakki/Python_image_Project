@@ -2,10 +2,10 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from app.core.ai_generation.tryon_stylist import _determine_dynamic_pose
-from app.core.ai_generation.tryon_stylist import build_qwen_tryon_prompt
-from app.core.ai_generation.tryon_stylist import review_tryon_face
-from app.core.pipeline.virtual_tryon import prepare_face_identity_ref
+from app.core.tryon.stylist import _determine_dynamic_pose
+from app.core.tryon.stylist import build_qwen_tryon_prompt
+from app.core.tryon.stylist import review_tryon_face
+from app.core.tryon.pipeline import prepare_face_identity_ref
 
 
 def test_auto_pose_varies_without_inventing_garments_or_props():
@@ -66,7 +66,7 @@ def test_floor_length_gown_bag_and_shoes_have_explicit_reference_inventory():
 
 
 def test_knee_length_dress_does_not_hide_shoes_or_assume_floor_length():
-    from app.core.ai_generation.tryon_stylist import _has_floor_length_garment
+    from app.core.tryon.stylist import _has_floor_length_garment
 
     garment = {"role": "full_outfit", "title": "Anarkali dress", "garment_length": "knee_length",
                "colors": "blue", "patterns_and_design": "knee-length flared dress", "has_logo": False}
@@ -103,8 +103,8 @@ def test_tryon_face_review_checks_the_full_look_and_its_face_detail(monkeypatch)
     source = Image.new("RGB", (250, 250), "navy")
     generated = Image.new("RGB", (600, 800), "blue")
     with (
-        patch("app.core.avatar.avatar_cropper.detect_face_bbox_yunet", return_value=(240, 60, 360, 240)),
-        patch("app.core.ai_generation.tryon_stylist._call_openai_json",
+        patch("app.core.avatar.cropper.detect_face_bbox_yunet", return_value=(240, 60, 360, 240)),
+        patch("app.core.tryon.stylist._call_openai_json",
               return_value={"decision": "face_not_clear"}) as review,
     ):
         assert review_tryon_face(source, generated) == "face_not_clear"
@@ -119,8 +119,8 @@ def test_tryon_rejects_face_cut_off_at_the_frame_edge_before_vision(monkeypatch)
     source = Image.new("RGB", (250, 250), "navy")
     generated = Image.new("RGB", (600, 800), "blue")
     with (
-        patch("app.core.avatar.avatar_cropper.detect_face_bbox_yunet", return_value=(240, 0, 360, 140)),
-        patch("app.core.ai_generation.tryon_stylist._call_openai_json") as review,
+        patch("app.core.avatar.cropper.detect_face_bbox_yunet", return_value=(240, 0, 360, 140)),
+        patch("app.core.tryon.stylist._call_openai_json") as review,
     ):
         assert review_tryon_face(source, generated) == "face_not_clear"
     review.assert_not_called()
@@ -136,14 +136,14 @@ def test_unknown_length_does_not_request_default_black_shoes():
 
 def test_missing_length_rechecks_image_and_preserves_components():
     from unittest.mock import patch
-    from app.core.ai_generation.tryon_stylist import _analyze_garment_single
+    from app.core.tryon.stylist import _analyze_garment_single
 
     initial = {"role": "full_outfit", "title": "Embroidered dress with dupatta",
                "patterns_and_design": "flared skirt", "garment_length": "unknown"}
     recheck = {"garment_length": "floor_length", "length_evidence": "Long skirt extends to ground",
                "included_components": ["dress", "dupatta"], "drape_details": "Long gold-bordered drape"}
     entry = {"index": 0, "image": Image.new("RGB", (64, 64)), "filename": "dress.png", "role_hint": "auto"}
-    with patch("app.core.ai_generation.tryon_stylist._call_openai_json", side_effect=[initial, recheck]) as ai:
+    with patch("app.core.tryon.stylist._call_openai_json", side_effect=[initial, recheck]) as ai:
         result = _analyze_garment_single(entry, 1, "test", "vision", "https://example.invalid")
     assert ai.call_count == 2
     assert result["garment_length"] == "floor_length"

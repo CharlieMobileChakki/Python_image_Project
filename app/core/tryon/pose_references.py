@@ -11,7 +11,7 @@ from threading import Lock
 import numpy as np
 from PIL import Image, ImageDraw
 
-from app.core.avatar.avatar_cropper import _detect_primary_face
+from app.core.avatar.cropper import _detect_primary_face
 
 logger = logging.getLogger(__name__)
 _ROOT = Path(__file__).resolve().parents[3]

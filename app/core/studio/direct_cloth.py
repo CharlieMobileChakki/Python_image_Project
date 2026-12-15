@@ -10,17 +10,17 @@ from fastapi.responses import Response
 from PIL import Image, ImageOps
 from starlette.concurrency import run_in_threadpool
 
-from app.core.ai_generation import (
+from app.core.studio.prompts import (
     analyze_garment_and_build_prompts,
     is_jewelry_domain,
 )
-from app.core.ai_generation.flux1_client import FLUX1_MODEL_LABEL, generate_image_via_flux1, is_flux1_configured
+from app.integrations.flux1.client import FLUX1_MODEL_LABEL, generate_image_via_flux1, is_flux1_configured
 from app.core.image_processing.smart_router import (
     ProcessingRoute,
     classify_image_processing_route,
     process_isolated_catalogue_route,
 )
-from app.core.pipeline.pipeline_config import CLOTH_CANVAS_SIZE, CLOTH_RESOLUTION
+from app.config import CLOTH_CANVAS_SIZE, CLOTH_RESOLUTION
 
 logger = logging.getLogger(__name__)
 reconstruction_router = APIRouter(tags=["Studio Generation"])
@@ -89,7 +89,7 @@ def _run_qwen_pipeline_sync(
         return buf.getvalue(), meta
 
     from app.core.image_processing import validate_product_output
-    from app.core.pipeline.studio_pipeline import (
+    from app.core.studio.pipeline import (
         build_seedream_cloth_inputs, prepare_cloth_canvas, prepare_cloth_reference,
     )
 

@@ -8,6 +8,51 @@ FastAPI and web UI that use **ChatGPT Vision** for photo analysis and **Seedream
 - **Prompt Generation:** OpenAI Vision (`gpt-4o-mini` by default)
 - **Image Synthesis:** Seedream 5.0 Flash (`seedream-5-0-flash`) via the hosted Flux1.ai API
 
+## Project layout
+
+Start at `app/main.py` for FastAPI startup, router registration, health checks and static files. Follow a request from the feature's `routes.py` into its pipeline or manager.
+
+| Path | Responsibility |
+| --- | --- |
+| `app/core/studio/` | Cloth and jewelry routes, direct cloth endpoint, prompts and catalogue pipeline |
+| `app/core/tryon/` | Outfit planning, pose references, accessories, rendering, identity and quality checks |
+| `app/core/avatar/` | Avatar routes, portrait cropping, styling and generation |
+| `app/core/test_lab/` | Regression runs, diagnosis, snapshots and exports |
+| `app/core/http.py` | Shared upload validation, concurrency limits and public URLs |
+| `app/core/image_processing/` and `app/core/assets/` | Image operations and bundled model files |
+| `app/integrations/flux1/` | Provider client, model selection and reference URLs |
+| `app/config.py` | Output directory and cloth canvas settings |
+| `app/schemas/` | Pydantic API contracts, garment attributes, taxonomy and outfit grouping |
+| `app/static/` | Studio and Test Lab web interfaces |
+| `tests/`, `scripts/`, `docs/` | Automated tests, local tools and integration guides |
+
+Add new endpoints to the owning feature's router. Register new routers in
+`app/main.py` and preserve existing request and response fields as described in
+[RULES.md](RULES.md). For a future shared database, put connection and session
+management in `app/integrations/`, manage the connection pool in the FastAPI
+lifespan, and inject a feature-specific repository into the service that uses it.
+Keep database records separate from the public schemas.
+
+The previous `app/api/`, `app/core/ai_generation/` and `app/core/pipeline/`
+packages expose compatibility imports. Use the feature paths above for new code.
+
+### Where to edit prompts
+
+| Task | Files under `app/core/` |
+| --- | --- |
+| Upload eligibility | `image_processing/validation_prompts.py` |
+| Studio analysis and fidelity checks | `studio/prompts/clothing.py`, `studio/prompts/jewelry.py` |
+| Studio rendering and reference instructions | `studio/prompts/cloth_generation.py`, `studio/prompts/jewelry_generation.py` |
+| Try-on input analysis | `tryon/prompts/avatar_analysis.py`, `garment_analysis.py`, `accessory_analysis.py` |
+| Outfit selection and pose direction | `tryon/prompts/outfit.py`, `tryon/prompts/pose.py` |
+| Try-on rendering and output review | `tryon/prompts/generation.py`, `tryon/prompts/verification.py` |
+| Avatar analysis, review and rendering | `avatar/prompts/analysis.py`, `avatar/prompts/generation.py` |
+
+Existing imports from `app.core.studio.prompts` still work through the package's
+`__init__.py`. Test Lab tracks the Studio prompt files in `_PIPELINE_HASH_FILES`
+in `app/core/test_lab/manager.py`. Add new Studio prompt modules there so cached
+results reflect changes to their instructions.
+
 ## Quick Setup (Windows / Linux)
 
 ```bash

@@ -10,14 +10,14 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from starlette.concurrency import run_in_threadpool
 
-from app.api.studio_routes import (
+from app.core.http import (
     _resolve_base_url,
     get_semaphore,
     validate_and_read_image,
 )
 from app.core.avatar import process_avatar_pipeline
-from app.core.avatar.avatar_stylist import normalize_avatar_style
-from app.core.pipeline import OUTPUT_DIR
+from app.core.avatar.stylist import normalize_avatar_style
+from app.config import OUTPUT_DIR
 from app.schemas import AvatarGenerationResponse
 
 logger = logging.getLogger(__name__)

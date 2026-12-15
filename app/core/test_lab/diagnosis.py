@@ -24,12 +24,12 @@ FAILURE_STAGES = (
 
 _STAGE_CODE_REFS: dict[str, list[str]] = {
     "Vision analysis": [
-        "app/core/ai_generation/prompt_generator.py::analyze_garment_and_build_prompts",
-        "app/core/ai_generation/prompt_generator.py::SYSTEM_VISION_PROMPT",
+        "app/core/studio/prompts/clothing.py::analyze_garment_and_build_prompts",
+        "app/core/studio/prompts/clothing.py::SYSTEM_VISION_PROMPT",
     ],
     "Category mapping": [
         "app/schemas/fashion_taxonomy.py::resolve_fashion_taxonomy",
-        "app/core/ai_generation/prompt_generator.py::_build_final_prompt",
+        "app/core/studio/prompts/clothing.py::_build_final_prompt",
     ],
     "Preprocessing": [
         "app/core/image_processing/smart_router.py::classify_image_processing_route",
@@ -40,11 +40,11 @@ _STAGE_CODE_REFS: dict[str, list[str]] = {
         "app/core/image_processing/studio_composer.py::_extract_source_garment_mask",
     ],
     "Prompt builder": [
-        "app/core/ai_generation/prompt_generator.py::_build_final_prompt",
-        "app/core/pipeline/studio_pipeline.py::execute_studio_generation",
+        "app/core/studio/prompts/clothing.py::_build_final_prompt",
+        "app/core/studio/pipeline.py::execute_studio_generation",
     ],
     "Reference conditioning": [
-        "app/core/pipeline/studio_pipeline.py::get_optimal_item_reference_crop",
+        "app/core/studio/pipeline.py::get_optimal_item_reference_crop",
         "gpu_worker/engine.py::prepare_ref_image",
     ],
     "GPU inference": [
@@ -58,7 +58,7 @@ _STAGE_CODE_REFS: dict[str, list[str]] = {
     ],
     "Pattern preservation": [
         "app/core/image_processing/studio_composer.py::_interior_lap_var",
-        "app/core/ai_generation/prompt_generator.py::_build_final_prompt",
+        "app/core/studio/prompts/clothing.py::_build_final_prompt",
     ],
     "Colour validation": [
         "app/core/image_processing/studio_composer.py::_ciede2000",
@@ -67,7 +67,7 @@ _STAGE_CODE_REFS: dict[str, list[str]] = {
     ],
     "Outfit grouping": [
         "app/schemas/outfit_grouping.py::create_parent_outfit_from_items",
-        "app/core/pipeline/studio_pipeline.py::_build_outfit_generation_plan",
+        "app/core/studio/prompts/cloth_generation.py::_build_outfit_generation_plan",
     ],
 }
 

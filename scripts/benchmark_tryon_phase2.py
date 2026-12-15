@@ -7,9 +7,9 @@ from time import perf_counter
 
 from dotenv import load_dotenv
 
-from app.core.ai_generation.flux1_models import FLUX_IMAGE_MODELS
-from app.core.ai_generation.tryon_metrics import TryOnMetrics, tryon_metrics
-from app.core.pipeline.virtual_tryon import process_virtual_tryon_pipeline
+from app.integrations.flux1.models import FLUX_IMAGE_MODELS
+from app.core.tryon.metrics import TryOnMetrics, tryon_metrics
+from app.core.tryon.pipeline import process_virtual_tryon_pipeline
 
 
 MODELS = ("seedream-5-0-flash", "nano-banana-2-lite", "nano-banana-2", "gpt-image-2-6")

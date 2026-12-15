@@ -2,8 +2,8 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from app.core.ai_generation.tryon_pose_references import POSE_REFERENCES, legs_crossed, pose_distance
-from app.core.ai_generation.tryon_stylist import build_qwen_tryon_prompt, plan_outfit_pose
+from app.core.tryon.pose_references import POSE_REFERENCES, legs_crossed, pose_distance
+from app.core.tryon.stylist import build_qwen_tryon_prompt, plan_outfit_pose
 
 
 def garment():
@@ -28,7 +28,7 @@ def test_ai_pose_is_used_in_generation_prompt(monkeypatch):
     response = candidate()
     rejected = candidate("Extreme head turn", reconstruction=True)
     diagnostics = {}
-    with patch("app.core.ai_generation.tryon_stylist._call_openai_json",
+    with patch("app.core.tryon.stylist._call_openai_json",
                return_value={"candidates": [rejected, response, candidate("Relaxed staggered stance")]}) as ai:
         plan = plan_outfit_pose([garment()], [], pose_preference="traditional_graceful",
                                 portrait_profile={"face_angle": "Slight upward tilt"}, pose_diagnostics=diagnostics)
@@ -47,7 +47,7 @@ def test_ai_pose_is_used_in_generation_prompt(monkeypatch):
 
 def test_bad_ai_plan_uses_fallback(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
-    with patch("app.core.ai_generation.tryon_stylist._call_openai_json", return_value={"stance": "Incomplete"}):
+    with patch("app.core.tryon.stylist._call_openai_json", return_value={"stance": "Incomplete"}):
         result = plan_outfit_pose([garment()], [])
     assert result["source"] == "deterministic_fallback"
     assert result["direction"]
@@ -62,7 +62,7 @@ def test_pose_reference_guides_ranking_without_overriding_identity(monkeypatch):
     alternate = candidate("Relaxed front-facing stance.")
     alternate["scores"]["reference_match"] = 1
     diagnostics = {}
-    with patch("app.core.ai_generation.tryon_stylist._call_openai_json",
+    with patch("app.core.tryon.stylist._call_openai_json",
                side_effect=[{"pose_cues": {"stance": "Weight on the rear leg."}, "pose_prop": "block",
                              "arm_pose_cues": {"hands": "One hand contacts a block."},
                              "head_pose_cues": "Head turned toward the viewer's right, chin lowered."},
@@ -81,7 +81,7 @@ def test_pose_reference_guides_ranking_without_overriding_identity(monkeypatch):
 
 def test_no_key_skips_ai(monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    with patch("app.core.ai_generation.tryon_stylist._call_openai_json") as ai:
+    with patch("app.core.tryon.stylist._call_openai_json") as ai:
         assert plan_outfit_pose([garment()], [])["source"] == "deterministic_fallback"
     ai.assert_not_called()
 
@@ -98,7 +98,7 @@ def test_visual_director_uses_product_pixels_and_prefers_a_fresh_pose_study(monk
     second = {**first, "reference_id": "torso_turn", "stance": "Three-quarter torso turn."}
     conflict = {**second, "footwear": {**second["footwear"], "visibility": "not_applicable"}}
     diagnostics = {}
-    with patch("app.core.ai_generation.tryon_stylist._call_openai_json",
+    with patch("app.core.tryon.stylist._call_openai_json",
                return_value={"candidates": [first, second, conflict]}) as ai:
         plan = plan_outfit_pose(
             [garment()], [], visual_subject=Image.new("RGB", (20, 40)),

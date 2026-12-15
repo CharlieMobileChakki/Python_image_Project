@@ -8,9 +8,9 @@ import time
 from typing import Any
 import uuid
 
-from app.core.ai_generation.flux1_client import FLUX1_MODEL_LABEL, generate_image_via_flux1
-from app.core.avatar.avatar_cropper import crop_bust_up_portrait
-from app.core.avatar.avatar_stylist import (
+from app.integrations.flux1.client import FLUX1_MODEL_LABEL, generate_image_via_flux1
+from app.core.avatar.cropper import crop_bust_up_portrait
+from app.core.avatar.stylist import (
     analyze_avatar_identity,
     build_seedream_avatar_prompt,
     normalize_avatar_style,
@@ -19,7 +19,7 @@ from app.core.avatar.avatar_stylist import (
 )
 from app.core.avatar.photo_avatar import compose_photo_avatar
 from app.core.image_processing import load_image_bytes
-from app.core.pipeline.pipeline_config import OUTPUT_DIR
+from app.config import OUTPUT_DIR
 from app.schemas.avatar_schemas import AvatarIdentityFeatures
 
 logger = logging.getLogger(__name__)

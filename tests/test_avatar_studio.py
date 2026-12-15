@@ -76,7 +76,7 @@ class TestAvatarStudio(unittest.TestCase):
         self.assertEqual(halo_exp["name"], "mint_green")
         self.assertIn("sparkle", doodle_exp)
 
-    @patch("app.core.avatar.avatar_cropper.detect_face_bbox_yunet", return_value=None)
+    @patch("app.core.avatar.cropper.detect_face_bbox_yunet", return_value=None)
     def test_invalid_face_box_keeps_full_source_when_detection_fails(self, detect_face):
         image = _create_synthetic_test_photo(600, 800)
         image.putpixel((599, 799), (255, 0, 0))
@@ -87,7 +87,7 @@ class TestAvatarStudio(unittest.TestCase):
         self.assertEqual(cropped.size, image.size)
         self.assertEqual(cropped.getpixel((599, 799)), (255, 0, 0))
 
-    @patch("app.api.avatar.validate_and_read_image")
+    @patch("app.core.avatar.routes.validate_and_read_image")
     def test_avatar_api_rejects_unknown_style_before_recognition(self, validate_image):
         with TestClient(main_app) as client:
             response = client.post(
@@ -146,12 +146,12 @@ class TestAvatarStudio(unittest.TestCase):
         candidate = Image.new("RGB", (1536, 1536), "navy")
         with (
             TemporaryDirectory() as temp_path,
-            patch("app.api.avatar.validate_and_read_image", return_value=source) as validate,
-            patch("app.core.avatar.avatar_pipeline.OUTPUT_DIR", Path(temp_path)),
-            patch("app.core.avatar.avatar_pipeline.analyze_avatar_identity", return_value={}),
-            patch("app.core.avatar.avatar_pipeline.generate_image_via_flux1",
+            patch("app.core.avatar.routes.validate_and_read_image", return_value=source) as validate,
+            patch("app.core.avatar.pipeline.OUTPUT_DIR", Path(temp_path)),
+            patch("app.core.avatar.pipeline.analyze_avatar_identity", return_value={}),
+            patch("app.core.avatar.pipeline.generate_image_via_flux1",
                   return_value=(candidate, {"model": "Seedream", "job_id": "gen_portrait"})) as generate,
-            patch("app.core.avatar.avatar_pipeline.review_seedream_avatar", return_value="accepted") as review,
+            patch("app.core.avatar.pipeline.review_seedream_avatar", return_value="accepted") as review,
             TestClient(main_app) as client,
         ):
             for endpoint, data in (
@@ -192,12 +192,12 @@ class TestAvatarStudio(unittest.TestCase):
         with (
             TemporaryDirectory() as temp_path,
             patch.dict("os.environ", {"OPENAI_API_KEY": "test-key"}),
-            patch("app.core.avatar.avatar_pipeline.OUTPUT_DIR", Path(temp_path)),
-            patch("app.core.avatar.avatar_pipeline.analyze_avatar_identity", return_value={}),
-            patch("app.core.avatar.avatar_pipeline.generate_image_via_flux1",
+            patch("app.core.avatar.pipeline.OUTPUT_DIR", Path(temp_path)),
+            patch("app.core.avatar.pipeline.analyze_avatar_identity", return_value={}),
+            patch("app.core.avatar.pipeline.generate_image_via_flux1",
                   return_value=(rejected, {"job_id": "gen_rejected"})) as generate,
-            patch("app.core.avatar.avatar_pipeline.compose_photo_avatar", return_value=fallback) as compose,
-            patch("app.core.ai_generation.tryon_stylist._call_openai_json") as review,
+            patch("app.core.avatar.pipeline.compose_photo_avatar", return_value=fallback) as compose,
+            patch("app.core.tryon.stylist._call_openai_json") as review,
         ):
             for reply, reason in (
                 ({"decision": "accepted"}, "accepted"),

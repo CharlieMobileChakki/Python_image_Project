@@ -24,7 +24,7 @@ def _make_image_bytes(color=(120, 140, 200), size=(64, 64), fmt="PNG") -> bytes:
 
 class TestTryonStylistAndPipeline(unittest.TestCase):
     def test_stylist_fallback_pairs_shirts_pants_and_includes_accessories(self):
-        from app.core.ai_generation.tryon_stylist import analyze_wardrobe_and_plan_tryon, build_qwen_tryon_prompt
+        from app.core.tryon.stylist import analyze_wardrobe_and_plan_tryon, build_qwen_tryon_prompt
 
         avatar = Image.new("RGB", (256, 384), (215, 185, 165))
         garments = [
@@ -93,7 +93,7 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
         self.assertIn("same male person", top_only_prompt)
 
     def test_complete_salwar_suit_consumes_both_slots_even_with_an_incorrect_top_label(self):
-        from app.core.ai_generation import tryon_stylist
+        from app.core.tryon import stylist as tryon_stylist
 
         with patch.object(tryon_stylist, "_call_openai_json", return_value={
             "role": "top",
@@ -112,7 +112,7 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
         ), {"top": "plain black kurti"})
 
     def test_dress_uses_only_uploaded_wardrobe_and_ignores_unprovided_bag(self):
-        from app.core.ai_generation import tryon_stylist
+        from app.core.tryon import stylist as tryon_stylist
 
         dress = {
             "garment_index": 0,
@@ -157,7 +157,7 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
         self.assertIn("Carry the exact Tan Crossbody Bag from <image3>", with_bag)
 
     def test_combination_rejects_dress_with_separates_and_uses_uploaded_matching_drape(self):
-        from app.core.ai_generation.tryon_stylist import _sanitize_combinations
+        from app.core.tryon.stylist import _sanitize_combinations
 
         garments = [
             {"garment_index": 0, "role": "full_outfit", "title": "Wrap Dress"},
@@ -179,8 +179,8 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
         self.assertNotIn("complement_top", looks[0])
 
     def test_stylist_isolated_parallel_vision_and_keeps_supplied_accessories(self):
-        from app.core.ai_generation.tryon_stylist import analyze_wardrobe_and_plan_tryon
-        from app.core.pipeline.virtual_tryon import prepare_face_identity_ref
+        from app.core.tryon.stylist import analyze_wardrobe_and_plan_tryon
+        from app.core.tryon.pipeline import prepare_face_identity_ref
 
         seen_sys_prompts = []
 
@@ -243,7 +243,7 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
         ]
 
         with patch.dict(os.environ, {"OPENAI_API_KEY": "sk-test"}, clear=False), patch(
-            "app.core.ai_generation.tryon_stylist.httpx.Client", return_value=mock_client
+            "app.core.tryon.stylist.httpx.Client", return_value=mock_client
         ):
             plan = analyze_wardrobe_and_plan_tryon(avatar, garments, accessories, max_combinations=2)
 
@@ -265,7 +265,7 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
         self.assertGreater(id_ref.getpixel((id_ref.width // 2, id_ref.height // 2))[0], 150)
 
     def test_full_virtual_tryon_pipeline_saves_pngs_and_preserves_routes_and_ui(self):
-        from app.core.pipeline import virtual_tryon
+        from app.core.tryon import pipeline as virtual_tryon
         from app.main import app as main_app
 
         captured_calls = []
@@ -384,8 +384,8 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
                 )
             self.assertEqual(set(Path(tmpdir).glob("*.png")), existing_outputs)
 
-        from app.api.studio_routes import router as api_router
-        from app.api.virtual_tryon import virtual_tryon_router
+        from app.core.studio.routes import router as api_router
+        from app.core.tryon.routes import virtual_tryon_router
 
         openapi_paths = set(main_app.openapi()["paths"].keys())
         self.assertTrue(
@@ -413,7 +413,7 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
         self.assertIn("tryonPosePreference", index_html)
 
     def test_dynamic_poses_biometrics_and_photography_styles(self):
-        from app.core.ai_generation.tryon_stylist import (
+        from app.core.tryon.stylist import (
             _determine_dynamic_pose,
             _determine_photography_style,
             build_qwen_tryon_prompt,
@@ -455,7 +455,7 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
         self.assertNotIn("0-degree direct front-facing studio lookbook photograph", prompt)
 
     def test_exact_fabric_texture_and_logo_preservation(self):
-        from app.core.ai_generation.tryon_stylist import build_qwen_tryon_prompt
+        from app.core.tryon.stylist import build_qwen_tryon_prompt
 
         plain_shirt = {
             "role": "top",
@@ -513,7 +513,7 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
         self.assertIn("without altering, mutating, moving, or redesigning", branded_prompt)
 
     def test_studio_dress_and_garment_fabric_texture_and_logo_preservation(self):
-        from app.core.ai_generation.prompt_generator import (
+        from app.core.studio.prompts import (
             _build_final_prompt,
             _fallback_garment_plan,
             analyze_garment_and_build_prompts,
@@ -583,7 +583,7 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
         mock_client.__enter__.return_value.post.return_value = mock_resp
 
         with patch.dict(os.environ, {"OPENAI_API_KEY": "sk-mock-key"}, clear=False), patch(
-            "app.core.ai_generation.prompt_generator.httpx.Client", return_value=mock_client
+            "app.core.studio.prompts.httpx.Client", return_value=mock_client
         ):
             img = Image.new("RGB", (256, 256), (30, 120, 60))
             plans = analyze_garment_and_build_prompts(img, target_garment="dress")
@@ -598,7 +598,7 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
 
     def test_studio_incidental_jewelry_suppressed_when_apparel_present(self):
         """Verify that incidental jewelry (<85% prominence / small box area) is completely suppressed when apparel is present."""
-        from app.core.ai_generation.prompt_generator import analyze_garment_and_build_prompts
+        from app.core.studio.prompts import analyze_garment_and_build_prompts
 
         mock_vision_data = {
             "garments": [
@@ -644,7 +644,7 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
         mock_client.__enter__.return_value.post.return_value = mock_resp
 
         with patch.dict(os.environ, {"OPENAI_API_KEY": "sk-mock-key"}, clear=False), patch(
-            "app.core.ai_generation.prompt_generator.httpx.Client", return_value=mock_client
+            "app.core.studio.prompts.httpx.Client", return_value=mock_client
         ):
             img = Image.new("RGB", (256, 256), (180, 210, 240))
             # When target_garment is "all", incidental jewelry must be filtered out in favor of the primary dress
@@ -656,7 +656,7 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
 
     def test_dynamic_pose_eliminates_stiff_soldier_mannequin_posture(self):
         """Verify dynamic asymmetric pose generation completely bans stiff soldier mannequin posture and straight glued arms."""
-        from app.core.ai_generation.tryon_stylist import _determine_dynamic_pose, build_qwen_tryon_prompt
+        from app.core.tryon.stylist import _determine_dynamic_pose, build_qwen_tryon_prompt
 
         # 1. Male traditional (Kurta)
         kurta_garments = [
@@ -717,7 +717,7 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
 
     def test_studio_backdrop_cleaning_and_facial_clarity_refinement(self):
         """Verify seamless cyclorama background streak removal and facial micro-clarity anti-tearing."""
-        from app.core.pipeline.virtual_tryon import clean_studio_backdrop, refine_facial_micro_clarity
+        from app.core.tryon.pipeline import clean_studio_backdrop, refine_facial_micro_clarity
         import numpy as np
 
         # 1. Create a 500x500 image with warm alabaster background (244, 241, 236) and a vertical stripe at x=400
@@ -742,7 +742,7 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
 
     def test_outerwear_and_shirt_layering_tryon(self):
         """Verify outerwear blazer + shirt are paired together in Look 1 and Qwen prompt enforces layering."""
-        from app.core.ai_generation.tryon_stylist import analyze_wardrobe_and_plan_tryon, build_qwen_tryon_prompt
+        from app.core.tryon.stylist import analyze_wardrobe_and_plan_tryon, build_qwen_tryon_prompt
 
         avatar = Image.new("RGB", (256, 384), (215, 185, 165))
         garments = [
@@ -779,7 +779,7 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
 
     def test_standalone_outerwear_studio_hollow_aperture(self):
         """Verify outerwear blazer in studio ghost mannequin extractor strictly forbids fused inner shirt."""
-        from app.core.ai_generation.prompt_generator import _build_final_prompt
+        from app.core.studio.prompts import _build_final_prompt
 
         prompt = _build_final_prompt(
             garment_description="tailored black two-button wool blazer with notch lapels and structured shoulders",
@@ -797,7 +797,7 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
 
     def test_standalone_necktie_studio_isolation(self):
         """Verify red tie or necktie category strictly generates standalone tie and forbids shirt/jacket."""
-        from app.core.ai_generation.prompt_generator import _build_final_prompt
+        from app.core.studio.prompts import _build_final_prompt
 
         prompt = _build_final_prompt(
             garment_description="vibrant silk necktie in crimson red with subtle woven micro-texture",
@@ -816,7 +816,7 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
 
     def test_outerwear_with_tie_phrase_retains_coat_and_does_not_become_tie(self):
         """Verify label 'Black Suit Jacket with Red Tie' generates tailored suit jacket with integrated tie."""
-        from app.core.ai_generation.prompt_generator import _build_final_prompt
+        from app.core.studio.prompts import _build_final_prompt
 
         prompt = _build_final_prompt(
             garment_description="tailored black suit jacket worn over collared shirt with red tie, featuring satin shawl lapels and welt breast pocket with pocket square",
@@ -834,7 +834,7 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
 
     def test_outerwear_standalone_jacket_enforces_hollow_aperture(self):
         """Verify label 'Formal Black Suit Jacket' generates standalone jacket with hollow aperture and zero tie/shirt."""
-        from app.core.ai_generation.prompt_generator import _build_final_prompt
+        from app.core.studio.prompts import _build_final_prompt
 
         prompt = _build_final_prompt(
             garment_description="tailored formal black suit jacket featuring satin shawl lapels and welt breast pocket with pocket square",
@@ -852,7 +852,7 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
 
     def test_outerwear_shirt_and_tie_layering_tryon(self):
         """Verify Virtual Try-On prompt seamlessly layers jacket over shirt with necktie fastened at collar."""
-        from app.core.ai_generation.tryon_stylist import build_qwen_tryon_prompt
+        from app.core.tryon.stylist import build_qwen_tryon_prompt
 
         jacket = {
             "garment_index": 0,
@@ -902,7 +902,7 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
 
     def test_female_avatar_preserves_original_proportions(self):
         """Preserve identity without imposing runway body measurements."""
-        from app.core.ai_generation.tryon_stylist import build_qwen_tryon_prompt
+        from app.core.tryon.stylist import build_qwen_tryon_prompt
 
         garment = {
             "garment_index": 0,
@@ -933,7 +933,7 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
 
     def test_indian_ethnic_suit_three_piece_ensemble_with_dupatta(self):
         """Verify Indian ethnic suit: Kurta + Salwar/Palazzo + Dupatta/Odhni 3-piece pairing and prompt lock."""
-        from app.core.ai_generation.tryon_stylist import (
+        from app.core.tryon.stylist import (
             _generate_diverse_garment_pairs,
             _infer_garment_role,
             _normalize_role,
@@ -973,7 +973,7 @@ class TestTryonStylistAndPipeline(unittest.TestCase):
 
     def test_female_ethnic_pose_avoids_awkward_hand_in_waistband(self):
         """Verify traditional ethnic wear uses graceful fabric-guiding arm pose instead of forced pockets/waistband."""
-        from app.core.ai_generation.tryon_stylist import build_qwen_tryon_prompt
+        from app.core.tryon.stylist import build_qwen_tryon_prompt
 
         kurta = {
             "garment_index": 0,

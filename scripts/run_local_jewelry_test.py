@@ -24,7 +24,7 @@ def main() -> int:
         parser.error(f"Photo not found: {photo}")
 
     sys.path.insert(0, str(REPO_ROOT))
-    from app.core.pipeline.pipeline_config import OUTPUT_DIR
+    from app.config import OUTPUT_DIR
     from app.main import app
 
     started = perf_counter()

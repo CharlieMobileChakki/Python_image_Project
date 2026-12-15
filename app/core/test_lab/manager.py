@@ -23,9 +23,9 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
-from app.core.ai_generation.flux1_client import FLUX1_MODEL_LABEL, FLUX1_PARALLEL_JOBS
-from app.core.pipeline.pipeline_config import CLOTH_RESOLUTION, OUTPUT_DIR
-from app.core.pipeline.studio_pipeline import process_garment_pipeline
+from app.integrations.flux1.client import FLUX1_MODEL_LABEL, FLUX1_PARALLEL_JOBS
+from app.config import CLOTH_RESOLUTION, OUTPUT_DIR
+from app.core.studio.pipeline import process_garment_pipeline
 from app.core.test_lab.diagnosis import diagnose_failure
 
 logger = logging.getLogger(__name__)
@@ -48,12 +48,17 @@ LEGACY_CASES_DIR = OUTPUT_DIR / "cases"
 LEGACY_RESULTS_PATH = LEGACY_CASES_DIR / "verification_results.json"
 
 _PIPELINE_HASH_FILES = (
-    "app/core/ai_generation/prompt_generator.py",
-    "app/core/ai_generation/flux1_client.py",
+    "app/core/studio/prompts/common.py",
+    "app/core/studio/prompts/clothing.py",
+    "app/core/studio/prompts/jewelry.py",
+    "app/core/studio/prompts/__init__.py",
+    "app/core/studio/prompts/cloth_generation.py",
+    "app/core/studio/prompts/jewelry_generation.py",
+    "app/integrations/flux1/client.py",
     "app/core/image_processing/smart_router.py",
     "app/core/image_processing/studio_composer.py",
     "app/core/image_processing/geometry_profiler.py",
-    "app/core/pipeline/studio_pipeline.py",
+    "app/core/studio/pipeline.py",
     "app/schemas/outfit_grouping.py",
     "gpu_worker/engine.py",
     "gpu_worker/rp_handler.py",

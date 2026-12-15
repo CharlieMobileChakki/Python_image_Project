@@ -13,13 +13,13 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
-from app.core.ai_generation import (
+from app.core.studio.prompts import (
     analyze_garment_and_build_prompts,
     analyze_jewelry_and_build_prompts,
     is_jewelry_domain,
 )
-from app.core.ai_generation.flux1_client import FLUX1_MODEL_LABEL, FLUX1_PARALLEL_JOBS, generate_image_via_flux1
-from app.core.ai_generation.prompt_generator import (
+from app.integrations.flux1.client import FLUX1_MODEL_LABEL, FLUX1_PARALLEL_JOBS, generate_image_via_flux1
+from app.core.studio.prompts import (
     APPAREL_ONLY_CATEGORIES,
     SOURCE_POSE_JEWELRY_STANDS,
     jewelry_design_evidence,
@@ -33,7 +33,7 @@ from app.core.image_processing import (
     load_image_bytes,
     validate_product_output,
 )
-from app.core.pipeline.pipeline_config import CLOTH_CANVAS_SIZE, CLOTH_RESOLUTION, OUTPUT_DIR
+from app.config import CLOTH_CANVAS_SIZE, CLOTH_RESOLUTION, OUTPUT_DIR
 from app.core.image_processing.image_utils import reference_box_pixels
 from app.core.image_processing.jewelry_display import (
     JewelryCutoutError,
@@ -55,12 +55,14 @@ from app.schemas.fashion_taxonomy import resolve_fashion_taxonomy
 from app.schemas.outfit_grouping import ParentOutfit, create_parent_outfit_from_items
 
 
+from .prompts.cloth_generation import (
+    DUPATTA_REFERENCE, FABRIC_PREVIEW, _TROUSER_SEPARATES, _UPPER_SEPARATES,
+    _build_outfit_generation_plan, build_seedream_cloth_inputs, build_seedream_cloth_prompt,
+)
+from .prompts.jewelry_generation import build_jewelry_inputs, build_visible_jewelry_prompt
+
 logger = logging.getLogger(__name__)
 
-_UPPER_SEPARATES = {
-    "upper_clothes", "shirt", "tshirt", "t-shirt", "top", "blouse", "waistcoat", "vest", "blazer", "jacket", "coat", "hoodie",
-}
-_TROUSER_SEPARATES = {"pants", "trousers", "jeans", "chinos", "shorts"}
 _SEPARATE_CROP_CATEGORIES = _UPPER_SEPARATES | _TROUSER_SEPARATES | {"skirt", "tie", "scarf", "stole", "shawl", "dupatta"}
 
 
@@ -259,83 +261,6 @@ def _save_jewelry_output(
     return hd_output
 
 
-def _build_outfit_generation_plan(
-    outfit: ParentOutfit,
-    garments: list[dict[str, Any]],
-    custom_prompt: str | None,
-) -> dict[str, Any]:
-    """Create one Qwen composition from the details of the visible outfit pieces."""
-    sections = [
-        "Reconstruct the clothing as a single invisible ghost mannequin product photo. Remove the reference "
-        "wearer completely, including head, hair, face, neck, skin, arms, hands, legs and feet. "
-        "Show empty garment openings with the garment interior visible where appropriate. "
-        "Rebuild the sleeves in a relaxed position and let any trouser legs hang naturally. "
-        "Use one centered, upright, front-facing composition, with space around the outfit from the shoulders "
-        "to the lowest hem, on a seamless white studio background.",
-        "Use the references for garment construction, fabric, colors, embroidery, trim and how the pieces layer. "
-        "Arrange the clothing in a neutral catalog pose in one assembled catalog view. Keep every distinct "
-        "garment layer visible. Preserve each piece's own decorative borders at their original positions. "
-        "Where the reference shows embroidered trouser or skirt hems, reproduce those borders on the lower "
-        "garment itself and keep them visible below the top garment.",
-    ]
-    drape = next(
-        (garment for piece, garment in zip(outfit.components, garments) if piece.role.value == "dupatta"),
-        None,
-    )
-    described_drape = next(
-        (garment["dupatta_description"] for garment in garments if garment.get("dupatta_description")),
-        None,
-    )
-    if drape or described_drape:
-        sections.insert(1,
-            "Required visible outfit piece: retain the uploaded dupatta as one separate continuous fabric drape "
-            "on the same mannequin. Hang its full panel down the visible side of the outfit, distinct from "
-            "the sleeve and trouser legs. Reserve room next to the outfit for its full reference length, original border, "
-            "visible end and any tassels beside the outfit. Keep enough of the kurta front, sleeve details and "
-            "embroidered hem exposed, with the bottom garment visible below. Reproduce the dupatta's original "
-            "color, transparency and border from the reference."
-        )
-        if not drape and described_drape:
-            sections.append(f"Visible dupatta in the source: {described_drape}.")
-    for piece, garment in zip(outfit.components, garments):
-        description = garment.get("garment_description") or piece.title
-        sections.append(f"{piece.role.value.replace('_', ' ')}: {piece.title}. {description}")
-        for field in (
-            "colour_palette", "pattern_and_embroidery", "distinctive_details",
-            "trouser_fit", "hem_style", "cuff_design",
-        ):
-            if details := garment.get(field):
-                sections.append(f"{field.replace('_', ' ')}: {details}")
-    if custom_prompt and custom_prompt.strip():
-        sections.append(f"Apply compatible presentation instructions: {custom_prompt.strip()}")
-    if drape or described_drape:
-        sections.append("Before finishing the image, ensure the entire separate dupatta panel, border and end are visible.")
-    sections.append("Final image: one fully visible garment-only outfit, with empty openings and no visible wearer or mannequin parts.")
-    return {
-        "category": outfit.outfit_category,
-        "recognized_label": outfit.display_name,
-        "prompt": "\n".join(sections),
-        "garment_description": " ".join(
-            f"{piece.title}: {item.get('garment_description') or piece.title}."
-            for piece, item in zip(outfit.components, garments)
-        ),
-        "dupatta_description": (drape or {}).get("garment_description") or described_drape,
-        "studio_styling": custom_prompt,
-        "prompt_source": garments[0].get("prompt_source"),
-        "gender_category": outfit.gender_category,
-        "is_part_of_ensemble": True,
-        "outfit_component_count": outfit.component_count,
-        "outfit_component_boxes": [garment.get("box_2d") for garment in garments],
-        "dupatta_box_2d": drape.get("box_2d") if drape else None,
-        "wearer_exclusion_boxes": garments[0].get("wearer_exclusion_boxes"),
-        "has_embroidery": any(garment.get("has_embroidery") for garment in garments),
-        "negative_constraints": (
-            "person, visible mannequin, face, head, hair, exposed skin, hands, feet, shoes, raised arm, "
-            "bent elbows, walking pose, original background, portrait, collage, separate product views, extra garments"
-        ),
-    }
-
-
 def _prepare_outfit_reference(image: Image.Image, boxes: list[Any], wearer_boxes: Any) -> Image.Image:
     """Build a single reference from the visible garments and blank localized wearer features."""
     garment_bounds = [bounds for box in boxes if (bounds := reference_box_pixels(image, box)) is not None]
@@ -401,7 +326,7 @@ def _process_single_planned_garment(
         item_ref_image = prepare_cloth_reference(image_rgb, plan, total_planned)
 
     if source_preview:
-        reference_image, studio_prompt = item_ref_image, "Original photographed fabric detail."
+        reference_image, studio_prompt = item_ref_image, FABRIC_PREVIEW
     elif is_jewelry:
         reference_image, studio_prompt = item_ref_image, plan["prompt"]
     else:
@@ -431,10 +356,7 @@ def _process_single_planned_garment(
             image_rgb, [plan["dupatta_box_2d"]], plan.get("wearer_exclusion_boxes"),
         )
         reference_image = [item_ref_image, drape_reference]
-        studio_prompt += (
-            "\n<image1> is the whole outfit. <image2> is a close reference of the same separate dupatta. "
-            "Include its full drape visibly beside the other confirmed garments in this single image."
-        )
+        studio_prompt += DUPATTA_REFERENCE
     generation_size = (1024, 1024) if is_jewelry else CLOTH_CANVAS_SIZE
     generation_options = dict(
         reference_image=reference_image,
@@ -619,124 +541,6 @@ def prepare_cloth_reference(image: Image.Image, plan: dict[str, Any], total_item
         if bounds := reference_box_pixels(image, box, min_size=8 if category == "tie" else 30):
             return _fit_square_white_canvas(image.crop(bounds), category, target_square=1536)
     return get_optimal_item_reference_crop(image, category, box_2d=box, total_items=total_items)
-
-
-def build_seedream_cloth_prompt(plan: dict[str, Any]) -> str:
-    """Describe the catalog product directly from the garment analysis."""
-    subject = plan.get("garment_description") or plan.get("recognized_label") or plan.get("category") or "garment"
-    category = plan.get("category")
-    partial = plan.get("cropped_by_frame") and not plan.get("outfit_component_count")
-    accessory_instruction = (
-        "Keep the selected tie and remove all other accessories, clothing and jewelry."
-        if category == "tie"
-        else "Remove body-worn jewelry and accessories belonging to other garments. Keep the selected garment's "
-        "sewn embroidery, beadwork, trims and fasteners, and any clearly visible pocket chain, pin or brooch "
-        "mounted to it. Preserve the original placement, scale, attachment points and visible drape."
-    )
-    lines = [
-        "Create one front-facing apparel catalog photograph using the reference clothing as the product.",
-        f"Product: {subject}.",
-        "Use the photographed fabric as the authority for dye darkness, regional wash, weave, and contrast stitching. "
-        "Preserve local fading and the original pattern's color sequence, repeat size, orientation, and placement "
-        "across visible panels. Keep the exact observed neckline height and shape, pocket geometry, seam paths "
-        "and closures. Use close-ups for surface details only and the first image for garment construction. "
-        "Keep open fronts open and preserve the observed lapel outline and fastening positions. "
-        "Retain the fabric's original grain and tonal variation under the new lighting. "
-        "Match the original fabric weight, brushed or smooth surface, button scale, construction and graphics. "
-        "Preserve the relative widths and color order of all bands across a pattern repeat.",
-        (
-            "Match the source crop and isolate only the photographed portion on pure white. Let fabric continue "
-            "past the same frame edges where it is cut off in the photo. Do not reconstruct off-frame hems, "
-            "cuffs, pockets or buttons. Keep hidden design features out of view."
-            if partial else
-            "Show the complete garment by itself in a ghost mannequin presentation, with empty garment openings "
-            "and generous margins on a seamless pure white studio background. Use soft studio lighting and "
-            "keep the entire hem in frame. Extend the observed design conservatively into hidden areas."
-        ),
-        accessory_instruction,
-    ]
-    isolation = None
-    if category in _TROUSER_SEPARATES:
-        isolation = (
-            "Isolate exactly one pair of the reference trousers or shorts, from the waistband to both hems. "
-            "The waistband is the highest edge of the product. Remove every shirt, jacket, vest, sleeve and tie "
-            "around or behind it. Leave clear white space around the waistband and both sides of the legs."
-        )
-    elif category in _UPPER_SEPARATES:
-        isolation = (
-            "Isolate exactly one upper garment named in the product description, from its collar or neckline to its own hem. "
-            "Remove separate trousers, skirts, neckties, and other upper layers. Each visible sleeve and cuff must "
-            "belong to the selected garment. If it is sleeveless, show empty armholes."
-        )
-    elif category == "tie":
-        isolation = "Isolate exactly one standalone necktie or bow tie. Omit the shirt, collar, vest and jacket behind it."
-    elif category == "skirt":
-        isolation = "Isolate exactly one skirt from its waistband to its hem. Omit the top and any other garments."
-    elif category in {"scarf", "stole", "shawl", "dupatta"} and not plan.get("outfit_component_count"):
-        isolation = "Isolate only the selected draped textile. Show its fabric and edges without a torso or adjacent layers."
-    if partial:
-        isolation = "Isolate the visible portion of the selected garment. Remove the wearer and neighboring garments."
-    if isolation:
-        lines.insert(1, isolation)
-    details = plan.get("distinctive_details")
-    if isinstance(details, dict):
-        for field in ("pockets", "stitching", "reinforcement_panels"):
-            if detail := details.get(field):
-                lines.append(f"Preserve observed {field}: {str(detail)[:300]}.")
-    for trim in (plan.get("mounted_trim") or [])[:3]:
-        lines.append(f"Required visible garment-mounted detail: {trim['description'][:400]}. Retain it on this garment.")
-    for field in ("neckline", "collar_style", "sleeve_length", "closure_state", "trouser_fit", "wash_and_finish",
-                  "closure_type", "button_arrangement", "hem_style", "fabric_appearance", "surface_finish", "colour_palette", "logo_and_graphics",
-                  "pattern_and_embroidery", "distinctive_details", "asymmetric_features", "dupatta_description"):
-        if detail := plan.get(field):
-            lines.append(f"{field.replace('_', ' ')}: {str(detail)[:400]}.")
-    if plan.get("outfit_component_count"):
-        lines.append("Keep each original piece visible in one assembled outfit, with all borders in their original places.")
-    if styling := plan.get("studio_styling"):
-        lines.append(f"Additional presentation instructions for the selected product only: {styling}")
-    if isolation and not partial:
-        lines.append("Show one centered product only, with no extra views, duplicates or fabric from neighboring garments.")
-    return "\n".join(lines)
-
-
-def build_seedream_cloth_inputs(
-    source: Image.Image, plan: dict[str, Any], garment_reference: Image.Image,
-) -> tuple[Image.Image | list[Image.Image], str]:
-    """Send the garment in context and close-ups of its visible details."""
-    prompt = build_seedream_cloth_prompt(plan)
-    garment_bounds = reference_box_pixels(source, plan.get("box_2d"))
-    references = [garment_reference]
-    trim_count = 0
-    if garment_bounds:
-        gx1, gy1, gx2, gy2 = garment_bounds
-        for trim in (plan.get("mounted_trim") or [])[:3]:
-            bounds = reference_box_pixels(source, trim.get("box_2d"), min_size=6)
-            if not bounds:
-                continue
-            x1, y1, x2, y2 = bounds
-            if not (gx1 <= x1 < x2 <= gx2 and gy1 <= y1 < y2 <= gy2):
-                continue
-            pad = max(4, round(max(x2 - x1, y2 - y1) * 0.25))
-            references.append(source.crop((
-                max(gx1, x1 - pad), max(gy1, y1 - pad), min(gx2, x2 + pad), min(gy2, y2 + pad),
-            )))
-            trim_count += 1
-        detail_boxes = plan.get("visible_detail_boxes")
-        for box in detail_boxes[:3] if isinstance(detail_boxes, list) else []:
-            if len(references) >= 4:
-                break
-            bounds = reference_box_pixels(source, box, min_size=16)
-            if bounds and gx1 <= bounds[0] < bounds[2] <= gx2 and gy1 <= bounds[1] < bounds[3] <= gy2:
-                references.append(source.crop(bounds))
-    if len(references) == 1:
-        return garment_reference, prompt
-    prompt += "\n<image1> shows the target garment in context."
-    for index in range(2, len(references) + 1):
-        if index <= trim_count + 1:
-            prompt += f" <image{index}> shows original trim on this garment. Preserve its mounting and fine details."
-        else:
-            prompt += f" <image{index}> shows visible fabric on this garment. Match its dye, weave and pattern repeat."
-    return references, prompt
 
 
 def prepare_cloth_canvas(image: Image.Image) -> Image.Image:
@@ -959,22 +763,7 @@ def _review_recovered_jewelry_foreground(
 
 
 def _generate_visible_jewelry(source: Image.Image, plan: dict[str, Any]) -> tuple[Image.Image, dict]:
-    label = plan.get("recognized_label") or plan["category"]
-    prompt = (
-        f"Retouch the original photo as a 2D, source-angle product image of only this jewellery: {label}. "
-        "Keep the exact visible geometry, relative placement, orientation, genuine lettering, and texture. "
-        "Keep every exposed front edge, rear rim fragment, and inner surface at its original relative position, "
-        "even when separate portions of the same piece are visible around an occluder. Replace the wearer, props, "
-        "and background with pure white (#FFFFFF) in the exact locations where they appear. The area covered by the "
-        "wearer or a prop in the source has no product pixels in this edit and must be white. Any source-visible "
-        "partial contour is intentional. Leave the source-visible ends separated and preserve the open white gaps. "
-        "Clean up the visible outline at its existing boundary. Center the whole arrangement with a small white "
-        "margin. Keep the source angle. Show the jewellery alone on a featureless white background."
-    )
-    if position := plan.get("source_position"):
-        prompt += f" The target appears at {position}."
-    if companions := plan.get("companion_products"):
-        prompt += f" Remove the other products: {', '.join(companions)}."
+    prompt = build_visible_jewelry_prompt(plan)
     try:
         return generate_image_via_flux1(reference_image=source, prompt=prompt, require_native_size=True)
     except RuntimeError as exc:
@@ -1084,143 +873,18 @@ def execute_jewelry_studio_pipeline(
             stand_description = "a low, flat matte ivory jewelry tray photographed directly from above"
             stand_type = "jewelry_display_pedestal"
             is_necklace = False
-        count_instruction = f"Keep exactly {expected_count} visible pieces. " if expected_count else ""
-        viewpoint = (
-            "Keep the exact visible source viewpoint and product tilt, including any diagonal orientation. "
-            "Center the composition by moving or scaling the whole product in the frame. Keep the original "
-            "projected opening, near and far rims, and original direction of every visible engraving. "
-            "Place the support behind or below the product at a plain outer contact point. Keep it out of "
-            "the projected opening and away from all visible engraved, inner, and outer surfaces. "
-            if preserve_pose else
-            "Center the complete stand in a square composition. Level the stand and gently straighten the jewelry "
-            "as a whole only if its original visible face and component layout stay intact. "
+        reference_images, prompt, negative_prompt = build_jewelry_inputs(
+            reference_images=reference_images, jewelry_plan=jewelry_plan, source=source,
+            label=label, expected_count=expected_count, preserve_pose=preserve_pose,
+            independent_ornament=independent_ornament, stand_type=stand_type,
+            is_necklace=is_necklace, stand_description=stand_description, companions=companions,
+            reference_mode=reference_mode, bounds=bounds, box=box,
         )
-        staging = ""
-        if independent_ornament:
-            staging = (
-                "Lay the selected ornament flat on the tray. Preserve the visible chain length, its open ends "
-                "and their spacing. Show only this chain and its own drop if present. "
-            )
-        elif stand_type == "earring_t_bar":
-            staging = (
-                "Mount the visible earrings by their original top fittings. For a matching pair, hang one on each "
-                "side of the center post at the same height, facing the camera with clear space between them. "
-                "Let the domes and drops hang freely above the base. Keep the support behind the jewelry and "
-                "clearly visible beneath it. Show the complete T-bar from both ends of the crossbar down to the base. "
-            )
-        elif is_necklace:
-            staging = (
-                "Photograph the necklace and bust straight on, with the camera centered at necklace height. "
-                "Keep the bust vertical, its shoulders level and both attachment points at the same height. "
-                "Center the necklace on the bust by adjusting how the whole piece sits on the shoulders. "
-                "Align a central centerpiece with the vertical centerline of the bust and let any freely hanging drop "
-                "hang straight down. Correct the camera angle or drape of the source photo while keeping the original "
-                "motif, its attachment, and intentional off-center design details. "
-                "Use a compact bust sized to the necklace, with minimal bare velvet below the lowest visible drop. "
-                "Aim for the necklace to span roughly 50 to 55 percent of the image width if the source proportions "
-                "allow. Scale the entire necklace uniformly so the chain, pendant, and fringe keep their original "
-                "relative sizes. Keep any pendant clear of the base. Show the entire bust from the crown through the pedestal. "
-            )
-            viewpoint = "The reference is for the jewelry design. Use the straight-on, level mounting described above for placement. "
-        target = f"Create one catalog image of only this requested jewelry product: {label}. "
-        if position := jewelry_plan.get("source_position"):
-            target += f"Its position in the original photo is {position}. "
-        companion_exclusions = f" Exclude these other products entirely: {', '.join(companions)}." if companions else ""
-        if reference_mode == "cutout":
-            target += "Use the supplied cutout as the design reference. "
-        else:
-            target += "Select only the specified product from the full reference photo. "
-            if bounds:
-                target += (
-                    f"Use approximate original-image bounds {box} in top, left, bottom, right order to locate the target. "
-                    "Follow the complete visible product in the full photo wherever it extends beyond those bounds. "
-                )
-            if bounds and (companions or independent_ornament):
-                left, top, right, bottom = bounds
-                margin = round(0.08 * max(right - left, bottom - top))
-                detail_bounds = (
-                    max(0, left - margin), max(0, top - margin),
-                    min(source.width, right + margin), min(source.height, bottom + margin),
-                )
-                if detail_bounds != (0, 0, *source.size):
-                    reference_images = [source, source.crop(detail_bounds)]
-                    target += (
-                        "Reference image 2 is a close-up of the target area in reference image 1. "
-                        "Use it to read the target's design. Ignore neighboring products that also appear in the crop. "
-                    )
-            if independent_ornament and bounds:
-                target += (
-                    "Trace the selected ornament to its own chain or attachment and preserve only that independent piece, including "
-                    "any visible ends outside the close-up. Keep the original visible chain length, open ends and "
-                    "path on the tray. Exclude the larger necklace and its attached centerpiece even when they "
-                    "surround the selected ornament. Use a flat lay. Never arrange the chain into a closed "
-                    "necklace loop or put it on a neck-shaped bust."
-                )
-            elif stand_type == "ring_display_block" and box:
-                target += (
-                    f"The selected ring is in normalized source bounds {box} in top, left, bottom, right order "
-                    "on a 0–1000 scale. Remove the wearer or props while preserving the ring's visible band "
-                    "opening, setting, color and tilt. "
-                )
-            elif stand_type == "earring_t_bar" and box:
-                target += (
-                    f"The selected earrings are within normalized source bounds {box} in top, left, bottom, right "
-                    "order on a 0-1000 scale. Keep every visible post, setting, link and drop within the selected "
-                    "product and preserve the differences between the visible pieces. "
-                )
-            elif stand_type == "head_jewelry_display" and box:
-                target += (
-                    f"Use approximate normalized source bounds {box} in top, left, bottom, right order on a 0-1000 "
-                    "scale to locate the forehead ornament. Follow its own vertical chain between the earrings down "
-                    "to the dangling forehead pendant, even if the chain or pendant extends past those bounds. "
-                    "Preserve the visible upper attachment, chain and drop together as one ornament. "
-                )
-            if is_necklace:
-                target += (
-                    "Remove the hand, fingers, and source props. Keep the visible chain, pendant and fringe as one "
-                    "necklace. Retain the original stone colors, placement, and visible patterns. "
-                )
-        target += (
-            "Edit the surroundings and support while preserving the reference jewelry itself. Keep each visible "
-            "color at its original position, including isolated colored accents. Retain the arrangement of details "
-            "and original differences between sides. The reference photo takes priority over any inventory text. "
-            "If any part is hidden or off-frame, leave it absent and retain the visible boundaries. "
-            "Never bridge gaps created by occlusion or invent a rear band, clasp, links, or engraving. "
-        )
-        if evidence := jewelry_design_evidence(jewelry_plan):
-            target += f"\nObserved details of this product to preserve:\n{evidence}\n"
         try:
             generated, provider = generate_image_via_flux1(
                 reference_image=reference_images,
-                prompt=(
-                    target
-                    + companion_exclusions
-                    + f" Support the referenced jewelry on {stand_description}. "
-                    + staging
-                    + viewpoint
-                    + "Frame closely around the jewelry and complete stand, with a small white margin on all sides "
-                    "and below the base. Keep every visible chain end, edge, and drop within the frame. "
-                    "Place the jewelry on a solid pure white (#FFFFFF) background. Preserve the original "
-                    "silhouette, engravings, links, materials, stone layout, open spaces, proportions, and asymmetries. "
-                    + count_instruction
-                    + "Keep the stand secondary to the jewelry and clear of the stones, engravings, drops, and openings. "
-                    "Keep the visible relief, repeated motifs, filigree gaps, individual stone settings and bead groups "
-                    "faithful to the reference. Use even diffused studio light and keep the entire visible jewelry in "
-                    "sharp focus, with highlights that retain texture. Preserve the visible shapes where fine detail "
-                    "is unclear. Leave hidden areas out of view. Add a subtle contact shadow immediately below the base."
-                ),
-                negative_prompt=(
-                    "empty stand, missing jewelry, extra jewelry, cropped stand, floating horizontal bar, "
-                    "missing upright post or base, unrelated props, hands, altered design, off-white background, "
-                    "blurred ornament details, blown metal highlights, recolored stones, neutralized colored accents, "
-                    "invented or repeated motifs, merged beads, oversized stand"
-                    + (", forced frontal view, rotated or mirrored engraving, covered inner rim, blocked band opening"
-                       if preserve_pose else "")
-                    + (", off-center necklace centerpiece, uneven shoulder attachment heights, tilted bust, three-quarter view"
-                       if is_necklace else "")
-                    + (", necklace bust, mannequin neck, extended chain, invented chain links" if independent_ornament else "")
-                    + companion_exclusions
-                ),
+                prompt=prompt,
+                negative_prompt=negative_prompt,
                 require_native_size=True,
                 compact_reference=reference_mode == "original_photo",
             )

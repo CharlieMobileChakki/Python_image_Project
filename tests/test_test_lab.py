@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from app.core.test_lab import diagnosis, lab_manager
+from app.core.test_lab import diagnosis, manager as lab_manager
 
 
 class TestFailureDiagnosisEngine:

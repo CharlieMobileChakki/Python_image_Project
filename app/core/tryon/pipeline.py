@@ -19,18 +19,18 @@ from PIL import Image, ImageFilter
 
 logger = logging.getLogger(__name__)
 
-from app.core.ai_generation.flux1_client import (
+from app.integrations.flux1.client import (
     FLUX1_MODEL_LABEL, FluxGenerationError, fit_full_body_frame, format_flux_prompt,
     generate_image_via_flux1, is_flux1_configured,
 )
-from app.core.ai_generation.flux1_models import DEFAULT_TRYON_MODEL, FLUX_IMAGE_MODELS
-from app.core.ai_generation.flux1_reference_urls import stage_flux_reference_urls
-from app.core.ai_generation.tryon_metrics import count_tryon_event
-from app.core.ai_generation.tryon_pose_references import (
+from app.integrations.flux1.models import DEFAULT_TRYON_MODEL, FLUX_IMAGE_MODELS
+from app.integrations.flux1.reference_urls import stage_flux_reference_urls
+from app.core.tryon.metrics import count_tryon_event
+from app.core.tryon.pose_references import (
     POSE_REFERENCES, legs_crossed, local_head_geometry, local_pose_analysis, neutral_pose_map, pose_distance,
     waist_hand_pose, waist_pose_detail,
 )
-from app.core.ai_generation.tryon_stylist import (
+from app.core.tryon.stylist import (
     _has_floor_length_garment,
     analyze_wardrobe_and_plan_tryon,
     detect_tryon_face,
@@ -38,12 +38,14 @@ from app.core.ai_generation.tryon_stylist import (
     review_tryon_face,
 )
 from app.core.image_processing import image_to_base64_data_uri, load_image_bytes
-from app.core.pipeline.pipeline_config import OUTPUT_DIR
-from app.core.pipeline.tryon_identity import portrait_context_crop
-from app.core.pipeline.tryon_quality import (
+from app.config import OUTPUT_DIR
+from app.core.tryon.identity import portrait_context_crop
+from app.core.tryon.quality import (
     apply_footwear_direction, build_tryon_prompt, frame_uploaded_pose, plan_outfit, prepare_product_reference,
     review_tryon_outfit,
 )
+
+from .prompts.pose import diagram_instruction, pose_guide_instructions, reference_pose_instructions
 
 TRYON_OUTPUT_WIDTH = int(os.getenv("TRYON_OUTPUT_WIDTH", "1536"))
 TRYON_OUTPUT_HEIGHT = int(os.getenv("TRYON_OUTPUT_HEIGHT", "2048"))
@@ -522,20 +524,7 @@ def process_virtual_tryon_pipeline(
                 raise ValueError("The selected look has too many image references to include the uploaded pose.")
             condition_images.append(pose_reference)
             pose_tag = f"<image{len(condition_images)}>"
-            pose_instructions = (
-                f"Use {pose_tag} as the required body pose. Match its head turn, side tilt, chin angle and visible gaze "
-                "relative to the camera, including the head's position over the shoulders. "
-                "Use the avatar portrait for the face, hair and expression, and the pose photo for head orientation. "
-                "Match the reference torso turn, weight shift, elbow bends and how both hands meet or rest. "
-                "Reproduce which leg crosses in front, the knee bends, the spacing and direction of both toes, "
-                "and which heel is lifted. Keep the same left-right arrangement as seen by the camera, including "
-                "the side of each hand gesture or prop. Do not mirror the pose. "
-                "Use the same hand placement near the hip if the selected garment has no matching pocket. "
-                f"Use <image1> for identity, build and explicitly retained clothes. Use the product references for garment cut, fit, "
-                f"neckline, sleeves, hem, fabric and details. Ignore the identity and clothes in {pose_tag}.\n"
-            )
-            if reference_head_pose:
-                pose_instructions += f"Reference head orientation: {reference_head_pose}\n"
+            pose_instructions = reference_pose_instructions(pose_tag, reference_head_pose)
         face_ref = None
         if portrait_context is not None and len(condition_images) < reference_limit - diagram_reserve:
             condition_images.append(portrait_context)
@@ -547,17 +536,7 @@ def process_virtual_tryon_pipeline(
         )
         if initial_pose_guide:
             condition_images.append(neutral_pose_map(target_geometry, (out_w, out_h), target_size))
-            if uploaded_hands == "hands_together_at_waist":
-                pose_instructions += (
-                    f"Use <image{len(condition_images)}> only to place the elbows and joined hands. "
-                    "Take head orientation from the pose photo. Do not draw the guide in the output.\n"
-                )
-            else:
-                pose_instructions += (
-                    f"Use <image{len(condition_images)}> as the exact body and arm-placement skeleton guide "
-                    "(keep left and right sides as shown, do not mirror). "
-                    "Take head orientation from the pose photo. Do not draw the guide in the output.\n"
-                )
+            pose_instructions += pose_guide_instructions(uploaded_hands, condition_images)
         prompt_budget = prompt_limit - 220 * diagram_reserve
         prompt_budget -= len(format_flux_prompt(pose_instructions)) + 1
         base_prompt = pose_instructions + build_tryon_prompt(
@@ -664,8 +643,7 @@ def process_virtual_tryon_pipeline(
                 references, prompt = condition_images, base_prompt
                 if mode == "diagram":
                     references = [*condition_images, guidance_image]
-                    prompt += (f"\n<image{len(references)}> is an abstract joint guide only. "
-                               "Match its visible limb arrangement; identity, garment, texture and background come from the other instructions.")
+                    prompt += diagram_instruction(references)
                 model = FLUX_IMAGE_MODELS[model_id]
                 params = model.parameters(out_w, out_h, baseline=True)
                 record = {"model_id": model_id, "comparison_id": trial_id, "conditioning_mode": mode,
