@@ -25,6 +25,7 @@ from typing import Any
 import httpx
 from PIL import Image, ImageOps
 
+from app.integrations.prompt_store import bind_prompt, post_openai
 from app.core.studio.prompts import _encode_image_for_vision
 from app.core.tryon.accessories import JEWELRY_WEAR, accessory_wear, jewelry_components
 from app.core.tryon.metrics import count_tryon_event, submit_tryon_work
@@ -346,6 +347,7 @@ def _call_openai_json(
     timeout: float = 35.0,
     *,
     json_schema: dict | None = None,
+    stage: str = "vision",
 ) -> dict[str, Any]:
     """Execute one OpenAI chat completion expecting strict JSON output."""
     payload = {
@@ -364,7 +366,8 @@ def _call_openai_json(
         payload["response_format"] = {"type": "json_schema", "json_schema": json_schema}
     count_tryon_event("vision_calls")
     with httpx.Client(timeout=timeout) as client:
-        resp = client.post(
+        resp = post_openai(
+            client, stage,
             f"{base_url}/chat/completions",
             headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
             json=payload,
@@ -465,6 +468,7 @@ def review_tryon_face(source: Image.Image, output: Image.Image, *, source_detail
             os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini").strip(),
             os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/"),
             max_tokens=100,
+            stage="face_review",
         )
         decision = result.get("decision")
         if decision in decisions:
@@ -491,6 +495,7 @@ def _analyze_avatar_single(
         "avatar_face_box_2d": None,
     }
     try:
+        bind_prompt(item_id="avatar", category="avatar")
         parsed = _call_openai_json(
             AVATAR_ANALYSIS_SYSTEM_PROMPT,
             _vision_message_for_image(
@@ -502,6 +507,7 @@ def _analyze_avatar_single(
             model_name,
             base_url,
             max_tokens=1500,
+            stage="avatar_analysis",
         )
         summary = str(parsed.get("avatar_summary") or default_avatar["avatar_summary"]).strip()
         forensic = str(parsed.get("forensic_face_details") or "").strip()
@@ -551,6 +557,7 @@ def _analyze_garment_single(
 ) -> dict[str, Any]:
     """Analyze ONE standalone garment image with zero avatar/other-garment contamination."""
     idx = g_entry["index"]
+    bind_prompt(item_id=f"garment_{idx}", category=g_entry.get("role_hint") or "garment")
     fallback = _build_fallback_garment_item(g_entry, idx, total_garments)
     hint = str(g_entry.get("role_hint") or "auto").strip().lower()
     try:
@@ -565,6 +572,7 @@ def _analyze_garment_single(
             model_name,
             base_url,
             max_tokens=1200,
+            stage="garment_analysis",
         )
         title = str(parsed.get("title") or fallback["title"]).strip()
         patterns = str(parsed.get("patterns_and_design") or fallback["patterns_and_design"]).strip()
@@ -594,6 +602,7 @@ def _analyze_garment_single(
                     CONSTRUCTION_REVIEW_PROMPT,
                     _vision_message_for_image("Recheck hem length and included drape; the first analysis did not establish length.", g_entry["image"], max_edge=1024),
                     api_key, model_name, base_url, max_tokens=450,
+                    stage="garment_length_recheck",
                 )
                 measured_length = str(construction.get("garment_length") or "unknown").strip().lower().replace("-", "_").replace(" ", "_")
                 evidence = construction.get("length_evidence")
@@ -671,6 +680,7 @@ def _analyze_accessory_single(
 ) -> dict[str, Any]:
     """Analyze ONE standalone accessory image in isolation."""
     idx = acc_entry["index"]
+    bind_prompt(item_id=f"accessory_{idx}", category="accessory")
     fallback = _build_fallback_accessory_item(acc_entry, idx)
     hint = ""
     if fallback.get("jewelry_components"):
@@ -689,6 +699,7 @@ def _analyze_accessory_single(
             base_url,
             max_tokens=650,
             json_schema=ACCESSORY_ANALYSIS_SCHEMA,
+            stage="accessory_analysis",
         )
         acc_type = str(parsed.get("accessory_type") or fallback["accessory_type"]).strip()
         title = str(parsed.get("title") or fallback["title"]).strip()
@@ -929,6 +940,7 @@ def analyze_wardrobe_and_plan_tryon(
                 base_url,
                 max_tokens=700,
                 timeout=25.0,
+                stage="outfit_curation",
             )
             combinations = _sanitize_combinations(
                 parsed_combos.get("combinations") or [],
@@ -1078,6 +1090,7 @@ def plan_outfit_pose(
                 POSE_OBSERVATION_PROMPT,
                 _vision_message_for_image("Pose and photography reference.", pose_reference),
                 api_key, model, base_url, max_tokens=500,
+                stage="pose_observation",
             )
             if not isinstance(observed, dict) or not observed or any(
                 key in observed for key in ("error", "refusal")
@@ -1176,6 +1189,7 @@ def plan_outfit_pose(
             api_key, model, base_url,
             max_tokens=2500 if visual else 1700,
             json_schema=director_schema,
+            stage="pose_planning",
         )
         candidates = result.get("candidates")
         if not isinstance(candidates, list):

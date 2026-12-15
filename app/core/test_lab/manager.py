@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextvars import copy_context
 from datetime import datetime, timezone
 import hashlib
 import html
@@ -23,6 +24,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
+from app.integrations.prompt_store import bind_prompt
 from app.integrations.flux1.client import FLUX1_MODEL_LABEL, FLUX1_PARALLEL_JOBS
 from app.config import CLOTH_RESOLUTION, OUTPUT_DIR
 from app.core.studio.pipeline import process_garment_pipeline
@@ -583,6 +585,7 @@ class TestLabManager:
         error_text: str | None = None
         pipeline_res: dict[str, Any] = {}
         try:
+            bind_prompt(run_id=run_id, case_id=cid)
             pipeline_res = process_garment_pipeline(
                 image_bytes=img_bytes,
                 target_garment="all",
@@ -902,8 +905,8 @@ class TestLabManager:
             })
 
         self._worker_thread = threading.Thread(
-            target=self._run_loop,
-            args=(target_cases, mode, workers, use_cache, stop_on_gate_failure, run_id),
+            target=copy_context().run,
+            args=(self._run_loop, target_cases, mode, workers, use_cache, stop_on_gate_failure, run_id),
             daemon=True,
         )
         self._worker_thread.start()
@@ -933,7 +936,7 @@ class TestLabManager:
                             self._run_state["queued_ids"].remove(cid)
                         self._run_state["running_ids"].append(cid)
                         self._run_state["message"] = f"{label}: executing {c['title']}..."
-                    fut = pool.submit(self._run_single_case, c, sig, use_cache, run_id)
+                    fut = pool.submit(copy_context().run, self._run_single_case, c, sig, use_cache, run_id)
                     future_map[fut] = c
 
                 for fut in as_completed(future_map):

@@ -5,10 +5,10 @@ import io
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from PIL import Image, ImageOps
-from starlette.concurrency import run_in_threadpool
+from app.integrations.prompt_store import bind_prompt, record_prompt, run_with_prompts
 
 from app.core.studio.prompts import (
     analyze_garment_and_build_prompts,
@@ -99,6 +99,7 @@ def _run_qwen_pipeline_sync(
         custom_prompt=custom_prompt,
     )
     primary = plans[0]
+    bind_prompt(category=primary.get("category") or target_garment, item_id="garment_001")
     ref_crop = prepare_cloth_reference(original_pil, primary, len(plans))
     references, prompt_text = build_seedream_cloth_inputs(original_pil, primary, ref_crop)
 
@@ -110,6 +111,7 @@ def _run_qwen_pipeline_sync(
         require_native_size=True,
     )
 
+    record_prompt("cloth", primary.get("category"), None, "garment_001", prompt_text, provider=gpu_meta)
     direct_img = prepare_cloth_canvas(generated_raw)
 
     val_res = validate_product_output(ref_crop, direct_img, expected_count=1, plan=primary)
@@ -137,6 +139,7 @@ def _run_qwen_pipeline_sync(
     responses={200: {"content": {"image/png": {}}}},
 )
 async def qwen_image_endpoint(
+    request: Request,
     original_image: UploadFile = File(..., description="Original reference photograph."),
     target_garment: str = Form("all", description="Target garment filter: 'all', 'upper_clothes', 'pants', 'dress', 'skirt', 'saree', 'lehenga'."),
     prompt: Optional[str] = Form(None, description="Optional custom prompt override (auto-generated via ChatGPT Vision if omitted)."),
@@ -148,11 +151,13 @@ async def qwen_image_endpoint(
     if not is_flux1_configured():
         raise HTTPException(status_code=503, detail="Image generation requires FLUX1_API_KEY on the app server.")
 
+    bind_prompt(category=target_garment.strip().lower() or "all")
     raw_bytes = await _read_upload(original_image)
     original_pil = _decode_pil_rgb(raw_bytes, original_image.filename or "original_image")
 
     try:
-        png_bytes, meta = await run_in_threadpool(
+        png_bytes, meta = await run_with_prompts(
+            request,
             _run_qwen_pipeline_sync,
             original_pil,
             target_garment,

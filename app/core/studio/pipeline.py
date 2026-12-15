@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 import hashlib
 import logging
 import os
@@ -60,6 +61,7 @@ from .prompts.cloth_generation import (
     _build_outfit_generation_plan, build_seedream_cloth_inputs, build_seedream_cloth_prompt,
 )
 from .prompts.jewelry_generation import build_jewelry_inputs, build_visible_jewelry_prompt
+from app.integrations.prompt_store import bind_prompt, record_prompt
 
 logger = logging.getLogger(__name__)
 
@@ -306,6 +308,7 @@ def _process_single_planned_garment(
     cat_key = plan["category"]
     cat_label = plan["recognized_label"]
     g_id = f"garment_{idx + 1:03d}"
+    bind_prompt(job_id=job_id, item_id=g_id, category=cat_key)
     is_jewelry = is_jewelry_domain(cat_key)
     expected_cnt = item_count_override or plan.get("item_count", 1)
     is_complete_outfit = bool(plan.get("outfit_component_count"))
@@ -370,6 +373,10 @@ def _process_single_planned_garment(
         gpu_meta = {"model": "Original Photo (Fabric Detail)", "job_id": "local_source_preview", "gpu_name": None}
     else:
         generated_raw, gpu_meta = generate_image_via_flux1(prompt=studio_prompt, **generation_options)
+        record_prompt(
+            "jewellery" if is_jewelry else "cloth", cat_key, job_id, g_id,
+            studio_prompt, provider=gpu_meta, plan_prompt=plan.get("prompt"),
+        )
     fidelity_issues = None
     if not source_preview and not is_jewelry and not is_complete_outfit and str(plan.get("prompt_source", "")).startswith("openai:"):
         try:
@@ -600,6 +607,7 @@ def execute_studio_generation(
         with ThreadPoolExecutor(max_workers=max_parallel) as pool:
             futures = [
                 pool.submit(
+                    copy_context().run,
                     _process_single_planned_garment,
                     idx,
                     plan,
@@ -762,8 +770,8 @@ def _review_recovered_jewelry_foreground(
     return None
 
 
-def _generate_visible_jewelry(source: Image.Image, plan: dict[str, Any]) -> tuple[Image.Image, dict]:
-    prompt = build_visible_jewelry_prompt(plan)
+def _generate_visible_jewelry(source: Image.Image, plan: dict[str, Any], *, prompt: str | None = None) -> tuple[Image.Image, dict]:
+    prompt = prompt or build_visible_jewelry_prompt(plan)
     try:
         return generate_image_via_flux1(reference_image=source, prompt=prompt, require_native_size=True)
     except RuntimeError as exc:
@@ -797,6 +805,7 @@ def execute_jewelry_studio_pipeline(
     prompt_time_ms = round((time.perf_counter() - t_prompt_start) * 1000, 2)
 
     cat = jewelry_plan["category"]
+    bind_prompt(job_id=job_id, item_id="jewelry_001", category=cat)
     label = jewelry_plan.get("recognized_label") or "Fine Jewelry"
     seedream_requested = use_seedream
     generate_visible_only = use_seedream and (generate_visible_only or jewelry_plan.get("partially_visible") is True)
@@ -861,7 +870,8 @@ def execute_jewelry_studio_pipeline(
     provider_request_bytes = None
     provider = None
     if generate_visible_only:
-        generated, provider = _generate_visible_jewelry(source, jewelry_plan)
+        prompt = build_visible_jewelry_prompt(jewelry_plan)
+        generated, provider = _generate_visible_jewelry(source, jewelry_plan, prompt=prompt)
     elif use_seedream:
         preserve_pose = stand_type in SOURCE_POSE_JEWELRY_STANDS
         is_necklace = stand_type == "necklace_bust"
@@ -892,12 +902,19 @@ def execute_jewelry_studio_pipeline(
             logger.warning("Jewelry Seedream provider failure | job=%s category=%s reason=%s", job_id, cat, exc)
             raise JewelrySeedreamError(f"Seedream generation failed. {exc}") from exc
     if provider is not None:
+        record_prompt(
+            "jewellery", cat, job_id, "jewelry_001",
+            prompt,
+            provider=provider, plan_prompt=jewelry_plan.get("prompt"),
+        )
         provider_job_id = provider.get("job_id")
         credits = provider.get("credits")
         provider_timings = provider.get("timings_ms", {})
         provider_request_bytes = provider.get("request_bytes")
         engine = provider.get("model") or FLUX1_MODEL_LABEL
-
+    else:
+        record_prompt("jewellery", cat, job_id, "jewelry_001", jewelry_plan.get("prompt"),
+                      source="cutout_plan")
     out_filename = f"{job_id}_jewelry_{cat}.png"
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     output_path = OUTPUT_DIR / out_filename
@@ -997,6 +1014,7 @@ def process_garment_pipeline(
     """Execute the Direct 2048x2048 Studio Generation Pipeline (strictly separated Cloth vs Jewelry)."""
     t_start = time.perf_counter()
     job_id = job_id or uuid.uuid4().hex[:10]
+    bind_prompt(job_id=job_id, category=target_garment)
 
     if isinstance(image_bytes, list):
         images_rgb = [

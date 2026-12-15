@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from PIL import Image, ImageOps
 
 from .validation_prompts import build_validation_prompt
+from app.integrations.prompt_store import post_openai
 
 logger = logging.getLogger(__name__)
 
@@ -48,8 +49,10 @@ def validate_image_subject(
     result = None
     try:
         with httpx.Client(timeout=60.0 if prompt_instruction else 35.0) as client:
-            response = client.post(
+            response = post_openai(
+                client, "upload_validation_inventory" if prompt_instruction else "upload_validation",
                 os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/") + "/chat/completions",
+                subject=expected,
                 headers={"Authorization": f"Bearer {api_key}"},
                 json={
                     "model": model or os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini"),

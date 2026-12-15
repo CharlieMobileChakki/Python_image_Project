@@ -10,7 +10,7 @@ from typing import Any
 
 from fastapi import APIRouter, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import Response
-from starlette.concurrency import run_in_threadpool
+from app.integrations.prompt_store import bind_prompt, run_with_prompts
 
 from app.core.http import _resolve_base_url, get_semaphore, validate_and_read_image
 from app.core.tryon.pipeline import process_virtual_tryon_pipeline
@@ -29,7 +29,8 @@ async def _read_upload_group(
     if not uploads:
         return []
     entries: list[dict[str, Any]] = []
-    for upload in uploads[:max_items]:
+    for index, upload in enumerate(uploads[:max_items]):
+        bind_prompt(category=role_hint, item_id=f"upload_{role_hint}_{index}")
         try:
             raw = await validate_and_read_image(upload)
         finally:
@@ -76,6 +77,7 @@ async def virtual_tryon(
 ):
     """Curate outfit pairings from multiple garments + accessories and render avatar try-on images."""
     try:
+        bind_prompt(category="avatar", item_id="avatar")
         avatar_bytes = await validate_and_read_image(avatar, expected="portrait")
     finally:
         await avatar.close()
@@ -98,14 +100,17 @@ async def virtual_tryon(
     pose_bytes: bytes | None = None
     if pose is not None:
         try:
+            bind_prompt(category="pose", item_id="pose")
             pose_bytes = await validate_and_read_image(pose)
         finally:
             await pose.close()
+    bind_prompt(category=occasion, item_id="wardrobe")
     public_base = _resolve_base_url(request)
 
     async def render(generation_key: str | None = None):
         async with get_semaphore():
-            return await run_in_threadpool(
+            return await run_with_prompts(
+                request,
                 process_virtual_tryon_pipeline,
                 avatar_bytes=avatar_bytes,
                 garment_entries=garment_entries,

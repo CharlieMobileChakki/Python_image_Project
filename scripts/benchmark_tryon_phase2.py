@@ -8,6 +8,7 @@ from time import perf_counter
 from dotenv import load_dotenv
 
 from app.integrations.flux1.models import FLUX_IMAGE_MODELS
+from app.integrations.prompt_store import run_script_with_prompts
 from app.core.tryon.metrics import TryOnMetrics, tryon_metrics
 from app.core.tryon.pipeline import process_virtual_tryon_pipeline
 
@@ -66,7 +67,8 @@ def main():
             print(name, stage, details.get("comparison_id") or "", flush=True)
 
         try:
-            result = process_virtual_tryon_pipeline(
+            result = run_script_with_prompts(
+                "tryon", "benchmark_tryon_phase2", process_virtual_tryon_pipeline,
                 (SAMPLES / portrait).read_bytes(),
                 [{"filename": Path(path).name, "bytes": (SAMPLES / path).read_bytes(), "role_hint": role}
                  for path, role in garments],

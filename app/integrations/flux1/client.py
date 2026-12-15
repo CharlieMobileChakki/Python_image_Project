@@ -15,6 +15,7 @@ from uuid import uuid4
 import httpx
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from app.integrations.prompt_store import record_call
 from app.integrations.flux1.models import DEFAULT_TRYON_MODEL, FLUX_IMAGE_MODELS
 
 _GENERATIONS_URL = "https://flux1.ai/api/v1/generations"
@@ -124,6 +125,8 @@ def generate_image_via_flux1(
                 try:
                     if attempt == 0 and on_submit_prompt is not None:
                         on_submit_prompt(instructions)
+                    record_call("flux1", model_id, "image_generation", instructions,
+                                attempt=attempt + 1, image_count=len(references))
                     response = client.post(_GENERATIONS_URL, headers=submit_headers, content=request_body)
                 except httpx.TransportError:
                     if attempt:
@@ -207,6 +210,7 @@ def generate_image_via_flux1(
         result = (fit_full_body_frame(result, (width, height)) if preserve_frame else
                   ImageOps.fit(result, (width, height), Image.Resampling.LANCZOS))
     return result, {
+        "submitted_prompt": instructions,
         "model": f"{model.label} (Flux1.ai)",
         "job_id": job_id,
         "conditioning_applied": True,

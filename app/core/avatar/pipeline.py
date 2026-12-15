@@ -9,6 +9,7 @@ from typing import Any
 import uuid
 
 from app.integrations.flux1.client import FLUX1_MODEL_LABEL, generate_image_via_flux1
+from app.integrations.prompt_store import bind_prompt, record_prompt
 from app.core.avatar.cropper import crop_bust_up_portrait
 from app.core.avatar.stylist import (
     analyze_avatar_identity,
@@ -39,6 +40,7 @@ def process_avatar_pipeline(
     style = normalize_avatar_style(style)
     t_start = time.perf_counter()
     job_id = job_id or f"avatar_{uuid.uuid4().hex[:12]}"
+    bind_prompt(job_id=job_id, category=style, item_id="avatar")
 
     logger.info(
         "Starting avatar pipeline | job_id=%s style=%s halo=%s doodle=%s bytes=%d",
@@ -71,6 +73,7 @@ def process_avatar_pipeline(
         height=size,
     )
     decision = review_seedream_avatar(cropped_ref, candidate)
+    record_prompt("avatar", style, job_id, "avatar", prompt, provider=provider)
     diagnostics = {
         "seedream_attempted": True,
         "seedream_job_id": provider.get("job_id"),

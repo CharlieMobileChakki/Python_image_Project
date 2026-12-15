@@ -13,6 +13,7 @@ PAGE = Path(__file__).with_suffix(".html")
 
 
 def main() -> None:
+    os.environ["MONGODB_ENVIRONMENT"] = "disabled"
     from app.main import app
 
     # The normal service uses a production URL for loopback requests.

@@ -17,6 +17,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from PIL import Image
 from starlette.concurrency import run_in_threadpool
+from app.integrations.prompt_store import bind_prompt, run_with_prompts
 
 from app.core.studio.prompts import analyze_jewelry_and_build_prompts, analyze_jewelry_views, is_jewelry_domain
 from app.integrations.flux1.client import FLUX1_PARALLEL_JOBS, is_flux1_configured
@@ -166,6 +167,7 @@ async def generate_garment_endpoint(
         raise HTTPException(status_code=400, detail="No clothing image provided. Please upload an apparel image.")
 
     try:
+        bind_prompt(category=target_garment.strip().lower() or "all")
         payload_bytes = await _read_image_upload(file)
         recognition = await run_in_threadpool(content_validation.validate_image_subject, payload_bytes, "garment")
     except Exception:
@@ -186,7 +188,8 @@ async def generate_garment_endpoint(
 
     try:
         async with get_semaphore():
-            result = await run_in_threadpool(
+            result = await run_with_prompts(
+                request,
                 process_garment_pipeline,
                 image_bytes=payload_bytes,
                 target_garment=target_garment,
@@ -310,6 +313,7 @@ async def jewelry_studio_endpoint(
         if grouped and not 2 <= len(uploads) <= MAX_JEWELRY_ANGLES:
             raise HTTPException(status_code=400, detail=f"Upload 2 to {MAX_JEWELRY_ANGLES} angles of the same jewelry product.")
         jewelry_norm = (jewelry_type or "auto").strip().lower()
+        bind_prompt(job_id=job_id, category=jewelry_norm)
         if jewelry_norm not in ALLOWED_JEWELRY_TYPES:
             raise HTTPException(
                 status_code=422,
@@ -336,7 +340,8 @@ async def jewelry_studio_endpoint(
                 ]
                 plan = await run_in_threadpool(analyze_jewelry_views, images, jewelry_norm, custom_prompt)
                 inventory_time_ms = round((time.perf_counter() - inventory_started) * 1000, 2)
-                result = await run_in_threadpool(
+                result = await run_with_prompts(
+                    request,
                     execute_jewelry_studio_pipeline,
                     image_rgb=images[0],
                     angle_images=images,
@@ -355,6 +360,7 @@ async def jewelry_studio_endpoint(
             inventory_started = time.perf_counter()
             async with get_semaphore():
                 for upload_index, upload in enumerate(uploads):
+                    bind_prompt(upload_index=upload_index)
                     image_bytes = await _read_image_upload(upload)
                     image = await run_in_threadpool(
                         load_image_bytes, image_bytes, normalize_color=True, preserve_transparency=use_seedream,
@@ -407,10 +413,12 @@ async def jewelry_studio_endpoint(
             async def run_product(output_index: int, upload_index: int, plan: dict[str, Any]) -> Any:
                 nonlocal legacy_upload_index, legacy_image_bytes
                 product_job_id = f"{job_id}_{output_index:03d}" if output_count > 1 else job_id
+                bind_prompt(upload_index=upload_index, job_id=product_job_id, category=plan.get("category") or jewelry_norm)
                 try:
                     async with get_semaphore():
                         if use_seedream:
-                            return await run_in_threadpool(
+                            return await run_with_prompts(
+                                request,
                                 execute_jewelry_studio_pipeline,
                                 image_rgb=seedream_sources[upload_index],
                                 job_id=product_job_id,
@@ -426,7 +434,8 @@ async def jewelry_studio_endpoint(
                         if legacy_upload_index != upload_index:
                             legacy_image_bytes = await uploads[upload_index].read()
                             legacy_upload_index = upload_index
-                        return await run_in_threadpool(
+                        return await run_with_prompts(
+                            request,
                             process_garment_pipeline,
                             image_bytes=legacy_image_bytes,
                             target_garment=jewelry_norm,

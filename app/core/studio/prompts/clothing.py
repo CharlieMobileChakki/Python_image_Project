@@ -9,6 +9,7 @@ from typing import Any
 import httpx
 from PIL import Image
 
+from app.integrations.prompt_store import post_openai
 from app.core.image_processing.image_utils import reference_box_pixels
 from .common import _encode_image_for_vision
 from .jewelry import _build_final_jewelry_prompt, is_jewelry_domain
@@ -2452,7 +2453,8 @@ def analyze_garment_and_build_prompts(
 
     try:
         with httpx.Client(timeout=35.0) as client:
-            resp = client.post(
+            resp = post_openai(
+                client, "garment_inventory",
                 f"{base_url}/chat/completions",
                 headers={
                     "Authorization": f"Bearer {api_key}",
@@ -2502,7 +2504,8 @@ def analyze_garment_and_build_prompts(
             ]
             try:
                 with httpx.Client(timeout=35.0) as client:
-                    audit_response = client.post(
+                    audit_response = post_openai(
+                        client, "garment_inventory_audit",
                         f"{base_url}/chat/completions",
                         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
                         json={
@@ -2898,6 +2901,7 @@ def review_cloth_fidelity(
         + f"Locate the selected layer: {plan.get('category')}. Its normalized source bounds are {plan.get('box_2d')}. "
         "Determine its design directly from the photos.",
         source, output, *detail,
+        stage="cloth_fidelity",
     )
     issues = result.get("target_mismatches")
     if not isinstance(issues, list) or any(not isinstance(issue, str) or not issue.strip() for issue in issues):

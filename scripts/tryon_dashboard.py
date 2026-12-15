@@ -16,6 +16,7 @@ if __name__ == "__main__":
 
 from app.core.tryon.metrics import TryOnMetrics, tryon_metrics
 from app.integrations.flux1.models import DEFAULT_TRYON_MODEL, FLUX_IMAGE_MODELS
+from app.integrations.prompt_store import run_script_with_prompts
 from app.core.http import MAX_UPLOAD_BYTES
 from app.core.image_processing.content_validation import validate_image_subject
 from app.core.tryon.pipeline import process_virtual_tryon_pipeline
@@ -206,7 +207,8 @@ def create_app() -> Flask:
                    "input_key": input_key, "pose_history": pose_history,
                    "previous_pose_landmarks": previous_pose_landmarks}
             jobs[job_id] = job
-        Thread(target=run_job, args=(job, portrait, garments, accessories, variant, models, pose_reference, pose_modes),
+        Thread(target=run_script_with_prompts,
+               args=("tryon", "/local/run", run_job, job, portrait, garments, accessories, variant, models, pose_reference, pose_modes),
                daemon=True).start()
         return jsonify(job_id=job_id), 202
 

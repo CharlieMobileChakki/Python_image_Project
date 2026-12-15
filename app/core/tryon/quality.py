@@ -199,6 +199,7 @@ def _review_unplanned_footwear(lower_frame: Image.Image, api_key: str) -> bool |
             "schema": {"type": "object", "additionalProperties": False, "required": ["footwear_visible"],
                        "properties": {"footwear_visible": {"type": ["boolean", "null"]}}},
         },
+        stage="footwear_review",
     )
     visible = result.get("footwear_visible")
     return visible if type(visible) is bool else None
@@ -263,6 +264,7 @@ def _recheck_frame_edges(
                              "footwear_visible", "footwear_accuracy"],
             },
         },
+        stage="frame_review",
     )
     if evidence.get("bottom_edge_cut") is True:
         evidence["full_body_framing"] = "fail"
@@ -288,6 +290,7 @@ def _recheck_reference_pose(
         images,
         api_key, os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini"),
         os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/"), max_tokens=200,
+        stage="pose_review",
     )
 
 
@@ -350,6 +353,7 @@ def _recheck_bangle_counts(image: Image.Image, landmarks: dict, api_key: str) ->
         verification.BANGLE_COUNT_PROMPT,
         content, api_key, os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini"),
         os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/"), max_tokens=100,
+        stage="bangle_count_review",
     )
     counts = [result.get(key) for key in ("region_a_count", "region_b_count")]
     if any(type(count) is not int or count < 0 for count in counts):
@@ -456,6 +460,7 @@ def review_tryon_outfit(
             os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/"),
             max_tokens=850 + 120 * len(required_accessories),
             json_schema=schema,
+            stage="outfit_review",
         )
         fields = REVIEW_LISTS
         checks = CORE_CHECKS

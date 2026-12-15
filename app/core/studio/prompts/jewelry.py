@@ -338,11 +338,12 @@ def jewelry_design_evidence(plan: dict[str, Any]) -> str:
 
 def _jewelry_vision(
     instruction: str, request: str, *images: Image.Image, prompt_analysis: bool = True,
+    stage: str = "jewellery_inventory",
 ) -> dict[str, Any]:
     from . import _compare_product_images
 
     return _compare_product_images(
-        instruction, request, *images, model=_jewelry_prompt_model() if prompt_analysis else None,
+        instruction, request, *images, stage=stage, model=_jewelry_prompt_model() if prompt_analysis else None,
     )
 
 
@@ -419,13 +420,14 @@ def review_jewelry_fidelity(
                 result = _compare_product_images(
                     instruction, request, source, output, removed_pixels,
                     model=os.getenv("OPENAI_JEWELRY_RECOVERY_MODEL", "gpt-4o-mini").strip(),
+                    stage="jewellery_removed_pixels_review",
                 )
             except httpx.HTTPStatusError as exc:
                 if exc.response.status_code not in (400, 404):
                     raise
-                result = _jewelry_vision(instruction, request, source, output, removed_pixels, prompt_analysis=False)
+                result = _jewelry_vision(instruction, request, source, output, removed_pixels, prompt_analysis=False, stage="jewellery_recovery_review")
         else:
-            result = _jewelry_vision(instruction, request, source, output, prompt_analysis=False)
+            result = _jewelry_vision(instruction, request, source, output, prompt_analysis=False, stage="jewellery_fidelity")
         status = result.get("status")
         if status not in ("match", "mismatch", "uncertain"):
             raise ValueError("Invalid jewelry review status.")
@@ -469,6 +471,7 @@ def analyze_jewelry_views(
             ),
             f"Analyze these {len(images)} views of one product. Category hint: {jewelry_type}.",
             *images,
+            stage="jewellery_multi_view",
         )
     except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
         raise RuntimeError("Jewelry angle analysis could not be completed. Please retry.") from exc
@@ -562,6 +565,7 @@ def analyze_jewelry_and_build_prompts(
                 instruction,
                 f"Analyze the visible jewelry. Category hint: {jewelry_type}.",
                 image,
+                stage="jewellery_inventory",
             )
         except (httpx.HTTPError, RuntimeError, ValueError, KeyError, IndexError, TypeError) as exc:
             logger.warning("Jewelry prompt inventory unavailable (%s); using the source photo.", type(exc).__name__)
@@ -622,6 +626,7 @@ def analyze_jewelry_and_build_prompts(
                     if missing_products else ""
                 ),
                 image,
+                stage="jewellery_separation",
             )
         except (httpx.HTTPError, RuntimeError, ValueError, KeyError, IndexError, TypeError) as exc:
             raise RuntimeError("Jewelry product separation is temporarily unavailable. Please retry.") from exc
@@ -656,6 +661,7 @@ def analyze_jewelry_and_build_prompts(
                 "Return the populated jewelry_item.products array for this image." if group_products
                     else "Identify the confirmed individual jewelry types and counts.",
                 image,
+                stage="jewellery_inventory_recheck",
             )
             recovered = inspected.get("jewelry_item", inspected)
             if isinstance(recovered, dict) and (
@@ -752,6 +758,7 @@ def analyze_jewelry_and_build_prompts(
                     "of the visible side, angle and orientation. Exclude the hand from the box wherever possible.",
                     "Identify the original jewelry angle and tight crop bounds.",
                     image,
+                    stage="jewellery_localization",
                 )
                 if not reference_box_pixels(image, plan.get("box_2d"), min_size=1) and angle.get("box_2d"):
                     plan["box_2d"] = angle["box_2d"]

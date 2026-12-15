@@ -23,7 +23,7 @@ try:
 except ImportError:
     pass
 
-from fastapi import FastAPI, Request, Response
+from fastapi import Depends, FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -34,6 +34,8 @@ from app.core.studio.routes import router as api_router
 from app.core.test_lab.routes import test_lab_router
 from app.core.tryon.routes import virtual_tryon_router
 from app.integrations.flux1.client import FLUX1_MODEL_LABEL, FLUX1_PARALLEL_JOBS, is_flux1_configured
+from app.integrations.mongodb import database_connection
+from app.integrations.prompt_store import capture_request_prompts, prepare_prompt_collections
 from app.config import OUTPUT_DIR
 from app.schemas import HealthResponse
 
@@ -59,8 +61,14 @@ _configure_app_logging()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Startup banner for lightweight API orchestrator (delegates inference to remote GPU)."""
-    print("Arangtik Garment AI ready (ChatGPT Vision + Seedream via Flux1.ai).")
-    yield
+    async with database_connection() as database:
+        app.state.db = database
+        await prepare_prompt_collections(database)
+        print("Arangtik Garment AI ready (ChatGPT Vision + Seedream via Flux1.ai).")
+        try:
+            yield
+        finally:
+            app.state.db = None
 
 
 app = FastAPI(
@@ -68,6 +76,7 @@ app = FastAPI(
     version="4.1.0",
     description="AI Studio Generator via ChatGPT Vision and Seedream 5.0 Flash.",
     lifespan=lifespan,
+    dependencies=[Depends(capture_request_prompts)],
 )
 
 app.add_middleware(

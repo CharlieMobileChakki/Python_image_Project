@@ -8,7 +8,7 @@ from typing import Any
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
-from starlette.concurrency import run_in_threadpool
+from app.integrations.prompt_store import bind_prompt, run_with_prompts
 
 from app.core.http import (
     _resolve_base_url,
@@ -55,6 +55,7 @@ async def generate_avatar_endpoint(
     """Generate a reviewed photographic avatar on either supported route."""
     try:
         style = normalize_avatar_style(style)
+        bind_prompt(category=style, item_id="avatar")
         image_bytes = await validate_and_read_image(file, expected="photo_portrait")
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -75,7 +76,8 @@ async def generate_avatar_endpoint(
 
     try:
         async with get_semaphore():
-            result = await run_in_threadpool(
+            result = await run_with_prompts(
+                request,
                 process_avatar_pipeline,
                 image_bytes=image_bytes,
                 style=style,

@@ -130,6 +130,7 @@ def analyze_avatar_identity(
             model_name,
             base_url,
             max_tokens=600,
+            stage="identity_analysis",
         )
 
         gender = str(parsed.get("gender") or "unspecified").strip().lower()
@@ -234,6 +235,7 @@ def review_seedream_avatar(source: Image.Image, output: Image.Image) -> str:
             os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini").strip(),
             os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/"),
             max_tokens=100,
+            stage="avatar_review",
         )
         decision = result.get("decision")
         if decision in ("accepted", "non_photographic_face", "face_changed", "expression_changed", "uncertain"):

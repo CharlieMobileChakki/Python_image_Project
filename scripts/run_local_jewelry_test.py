@@ -3,6 +3,7 @@
 import argparse
 import json
 import mimetypes
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -24,6 +25,7 @@ def main() -> int:
         parser.error(f"Photo not found: {photo}")
 
     sys.path.insert(0, str(REPO_ROOT))
+    os.environ["MONGODB_ENVIRONMENT"] = "disabled"
     from app.config import OUTPUT_DIR
     from app.main import app
 

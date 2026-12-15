@@ -24,6 +24,7 @@ from app.integrations.flux1.client import (
     generate_image_via_flux1, is_flux1_configured,
 )
 from app.integrations.flux1.models import DEFAULT_TRYON_MODEL, FLUX_IMAGE_MODELS
+from app.integrations.prompt_store import bind_prompt, record_prompt
 from app.integrations.flux1.reference_urls import stage_flux_reference_urls
 from app.core.tryon.metrics import count_tryon_event
 from app.core.tryon.pose_references import (
@@ -339,6 +340,7 @@ def process_virtual_tryon_pipeline(
 
     t_start = time.perf_counter()
     job_id = uuid.uuid4().hex[:12]
+    bind_prompt(job_id=job_id, category=occasion, item_id="wardrobe")
     save_dir = OUTPUT_DIR if output_dir is None else output_dir
     first_variant = pose_variant or 0
     prompt_limit = min(FLUX_IMAGE_MODELS[model].prompt_limit for model in model_ids)
@@ -436,6 +438,8 @@ def process_virtual_tryon_pipeline(
         selected_g_meta = [garment_by_idx[i] for i in g_indices]
         selected_a_meta = [acc_by_idx[i] for i in a_indices]
         look_occasion = combo.get("occasion") or occasion
+        bind_prompt(item_id=f"look_{combo_idx + 1:03d}", category=look_occasion,
+                    garment_indices=g_indices, accessory_indices=a_indices)
         outfit = plan_outfit(plan, selected_g_meta, selected_a_meta, look_occasion)
         garment_images = [garments[i]["image"] for i in g_indices]
         accessory_images = [accessories[i]["image"] for i in a_indices]
@@ -640,6 +644,7 @@ def process_virtual_tryon_pipeline(
                 raise ValueError("There is no common reference slot for the controlled pose comparison.")
             for mode, model_id in ((mode, model_id) for mode in benchmark_pose_modes for model_id in benchmark_models):
                 trial_id = model_id if benchmark_pose_modes == ("text",) else f"{model_id}__{mode}"
+                bind_prompt(comparison_id=trial_id)
                 references, prompt = condition_images, base_prompt
                 if mode == "diagram":
                     references = [*condition_images, guidance_image]
@@ -742,6 +747,10 @@ def process_virtual_tryon_pipeline(
             }
             for g in selected_g_meta
         ]
+        record_prompt(
+            "tryon", look_occasion, job_id, f"look_{combo_idx + 1:03d}", prompt_text,
+            provider=gpu_meta, garment_roles=[g["role"] for g in selected_g_meta],
+        )
         return {
             "combination_index": combo_idx + 1,
             "title": combo["title"],

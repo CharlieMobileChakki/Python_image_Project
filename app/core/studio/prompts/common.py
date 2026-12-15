@@ -7,6 +7,7 @@ import os
 
 import httpx
 from PIL import Image
+from app.integrations.prompt_store import post_openai
 
 APPAREL_ONLY_CATEGORIES = {
     "upper_clothes", "shirt", "tshirt", "t-shirt", "top", "kurta", "kurti", "blouse", "choli",
@@ -30,6 +31,7 @@ def _encode_image_for_vision(image_rgb: Image.Image, max_edge: int = 1024, *, qu
 
 def _compare_product_images(
     instruction: str, request: str, *images: Image.Image, model: str | None = None,
+    stage: str = "product_comparison",
 ) -> dict[str, Any]:
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
     if not api_key:
@@ -49,7 +51,8 @@ def _compare_product_images(
         }})
 
     with httpx.Client(timeout=60) as client:
-        response = client.post(
+        response = post_openai(
+            client, stage,
             f"{base_url}/chat/completions",
             headers={"Authorization": f"Bearer {api_key}"},
             json={

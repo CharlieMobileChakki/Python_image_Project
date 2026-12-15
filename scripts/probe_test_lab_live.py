@@ -2,13 +2,16 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import time
 
 import httpx
+from dotenv import load_dotenv
 
 
 def main() -> None:
+    load_dotenv()
     base = "http://127.0.0.1:8000"
     with httpx.Client(timeout=180.0) as client:
         # 1. Wait briefly for server readiness & check /health, /ui, /test-lab
@@ -129,7 +132,7 @@ def main() -> None:
 
         # 7. Probe actual Web UI API endpoint /api/generate-cloth on real photo input/bvv.jfif (Black Embroidered Suit)
         bvv_path = Path("input/bvv.jfif")
-        if bvv_path.exists():
+        if bvv_path.exists() and os.getenv("MONGODB_ENVIRONMENT", "development").strip().lower() == "development":
             api_r = client.post(
                 f"{base}/api/generate-cloth",
                 files={"file": ("bvv.jfif", bvv_path.read_bytes(), "image/jpeg")},
