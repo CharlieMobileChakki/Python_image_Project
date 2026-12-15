@@ -378,7 +378,8 @@ def _process_single_planned_garment(
             studio_prompt, provider=gpu_meta, plan_prompt=plan.get("prompt"),
         )
     fidelity_issues = None
-    if not source_preview and not is_jewelry and not is_complete_outfit and str(plan.get("prompt_source", "")).startswith("openai:"):
+    cloth_fidelity_enabled = os.getenv("CLOTH_FIDELITY_REVIEW_ENABLED", "false").strip().lower() in {"1", "true", "yes"}
+    if cloth_fidelity_enabled and not source_preview and not is_jewelry and not is_complete_outfit and str(plan.get("prompt_source", "")).startswith("openai:"):
         try:
             fidelity_issues = review_cloth_fidelity(image_rgb, generated_raw, plan)
         except Exception:

@@ -73,3 +73,35 @@ Implementation responsibility
 Node.js: category masters, saved prompts, pose mapping, user/item IDs, admin APIs and dashboard data. Python: prompt assembly, analysis reuse, duplicate validation control, generation and quality checks.
 Note: All points are proposed. Actual savings depend on existing API usage, cache hits and testing. Saved prompts reduce repeated analysis, not necessarily image rendering or final verification charges.
 
+
+
+///////////////////////////////////////////////////////////////////////////////
+// Cloth Generation — OpenAI Calls & Token Optimization Solution
+//
+// Problem Observed (1 uploaded image -> 2 detected garments: Upper Clothes + Pants):
+// - Total OpenAI calls: 5 (322,533 tokens, ~$0.04161)
+//   1. upload_validation       (~26,073 tokens)
+//   2. garment_inventory       (~89,841 tokens — 3 high-detail images + 41,680-char system prompt)
+//   3. garment_inventory_audit (~87,091 tokens — runs almost always due to >2 content items, resends 3 high-detail images + same 41k system prompt)
+//   4. cloth_fidelity (Upper)  (~59,765 tokens)
+//   5. cloth_fidelity (Pants)  (~59,763 tokens)
+//
+// Solution (Zero impact on core functionality & API contracts):
+// 1. Gate / Disable `garment_inventory_audit` (~87k tokens & 1 call saved):
+//    - In `app/core/studio/prompts/clothing.py`, `len(payload["messages"][1]["content"]) > 2` triggers on almost every request when crops are attached.
+//    - Add `CLOTH_INVENTORY_AUDIT_ENABLED` (default `false` in production, or run only when `len(items) == 0`).
+//    - If enabled, use a short audit prompt instead of resending the 41k-char system prompt, and send only the full image.
+// 2. Gate / Opt-in `cloth_fidelity` (`review_cloth_fidelity`) (~119.5k tokens & 2 calls saved):
+//    - In `app/core/studio/pipeline.py`, `review_cloth_fidelity` runs for every generated garment even though it does not trigger regeneration.
+//    - Add `CLOTH_FIDELITY_REVIEW_ENABLED` (default `false` in production; enable in Test Lab/debug or when local `validate_product_output` flags `needs_review`).
+// 3. Optimize `garment_inventory` tokens:
+//    - Keep full image in `high` detail, send upper/lower crops in `low` detail (or only when needed).
+//    - Trim redundant examples/instructions in the 41,680-char system prompt.
+// 4. Image-Hash (SHA-256) Caching (`Application cache hits: 0` fix):
+//    - Cache `upload_validation` and `garment_inventory` JSON results by uploaded image SHA-256 hash.
+//    - Repeat uploads / retries return instant cached results with 0 OpenAI calls and 0% risk.
+//
+// Expected Impact:
+// - OpenAI calls per 2-garment cloth request: 5 -> 2 (or 0 on cache hit)
+// - Tokens: ~322,533 -> ~115,000 (and lower after prompt trim)
+///////////////////////////////////////////////////////////////////////////////
