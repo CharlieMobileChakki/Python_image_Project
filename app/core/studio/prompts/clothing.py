@@ -347,6 +347,8 @@ CRITICAL RULES:
    - IF THE OUTFIT IS A SAREE WITH VISIBLE BLOUSE OR LEHENGA CHOLI SET:
      * Saree + Blouse: Extract BOTH Entry 1 (`category: "saree"`, `ensemble_role: "saree_body"`, `is_part_of_ensemble: true`, boxing full saree drape & pallu border) AND Entry 2 (`category: "upper_clothes"`, `recognized_label: "... Saree Blouse"`, `ensemble_role: "blouse"`, `is_part_of_ensemble: true`, boxing the upper torso blouse)! Only omit the blouse if completely hidden.
      * Lehenga Choli Set: Extract `lehenga` + `choli` (upper_clothes) + `dupatta` (only if visibly present).
+     * Nauvari / Kashta: trace the same sari continuously from the waist through the between-leg tuck and back over the shoulder. Treat this as one wrapped garment, never stitched trousers. Describe only visible pleats, tuck and borders. Keep the blouse separate only where its edge is visible.
+     * Dhoti, veshti, mundu, lungi, phanek and mekhela: follow the continuous cloth and border before assigning pants, skirt or drape. Keep the regional name in recognized_label and description. A routing category does not prove sewn legs.
 
 6. JEWELRY & PRECIOUS ORNAMENTS (FORENSIC GEMOLOGIST & OBJECT DECONSTRUCTION):
    - If the reference photograph shows JEWELRY (necklaces, earrings, rings, bangles, crystals, diamonds, gemstones):
@@ -2372,6 +2374,12 @@ def analyze_garment_and_build_prompts(
         "Record every visible patch, badge, logo and embroidery with image-left/image-right position, "
         "size and readable text; never guess a brand or unreadable lettering. Plain visible regions stay plain; "
         "an occluded region is unknown, not confirmed plain. Do not transfer another garment's details. "
+        "Keep the existing category keys for routing, but identify each regional garment by its own "
+        "local name in recognized_label and garment_description when supported by visible construction. "
+        "Distinguish a wrapped lower textile from stitched trousers by continuous borders, overlaps, pleats "
+        "and leg openings. Never infer trouser legs from category alone. Distinguish shoulder cloths, scarves, "
+        "veils and headwear by their structure and use. Do not call every drape a dupatta. If ambiguous, "
+        "use a descriptive label and record uncertainty in unknown_attributes instead of guessing origin. "
         "Give every item its own tight box_2d and detailed description. Inventory all visible components "
         "before writing descriptions so later layers are not omitted. For all-mode, reconcile the final garments "
         "array against every distinct visible layer at each opening. Emit each physical item once, even when "
@@ -2490,6 +2498,9 @@ def analyze_garment_and_build_prompts(
                         'directly to the best-supported entry for that physical garment. Different labels, '
                         'sleeve guesses or crop extents can describe the same visible garment. Require separately '
                         'traceable fabric boundaries before counting two garments of similar appearance. '
+                        'Trace wrapped fabric across the waist and between legs. A bifurcated drape can resemble '
+                        'trousers. If its continuous border or motifs lead back to a listed wrap with no separate '
+                        'waistband or independent seams, mark the inferred lower garment as a duplicate of that wrap. '
                         'Return only distinct, visibly identifiable garments omitted from the list in missing_garments. '
                         'Check each layer from outside to inside, including standalone draped textiles. Look along '
                         'necklines, front openings, cuffs and hems. Require visible evidence of a separate item. '

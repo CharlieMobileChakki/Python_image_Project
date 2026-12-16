@@ -369,6 +369,11 @@ def _process_single_planned_garment(
     else:
         item_ref_image = prepare_cloth_reference(image_rgb, plan, total_planned)
 
+    if str(plan.get("prompt_source", "")).startswith("openai:") and plan.get("box_2d"):
+        source_region = reference_box_pixels(image_rgb, plan.get("box_2d"))
+        if source_region:
+            item_ref_image = image_rgb.crop(source_region)
+
     if source_preview:
         reference_image, studio_prompt = item_ref_image, FABRIC_PREVIEW
     elif is_jewelry:
@@ -463,6 +468,15 @@ def _process_single_planned_garment(
                 "source_component_count": plan["outfit_component_count"],
                 "errors": ["Compare the assembled image with the source for every piece, fabric color and embroidered border."],
             }
+        elif str(plan.get("prompt_source", "")).startswith("openai:"):
+            val_res = validate_product_output(
+                image_rgb, final_output, expected_count=expected_cnt, plan=plan
+            )
+            val_res.update(verified=False, quality_tier="needs_review")
+            val_res["errors"] = [
+                *(val_res.get("errors") or []),
+                "Human review required. Per-item source region contains wearer pixels.",
+            ]
         else:
             val_res = validate_product_output(item_ref_image, final_output, expected_count=1, plan=plan)
             if fidelity_issues:
@@ -824,6 +838,15 @@ def _generate_visible_jewelry(source: Image.Image, plan: dict[str, Any], *, prom
         raise JewelrySeedreamError(f"Seedream generation failed. {exc}") from exc
 
 
+def _reject_jewelry_wearer(image: Image.Image) -> None:
+    """Reject a leaked wearer even if the jewelry inventory review passed."""
+    from app.core.image_processing.smart_router import detect_human_presence_detailed
+
+    _, _, evidence = detect_human_presence_detailed(image)
+    if evidence.get("face_detected") and not evidence.get("graphic_face_detected"):
+        raise JewelryCutoutError("A visible face remains in the jewelry image. Supply a closer product photo.")
+
+
 def execute_jewelry_studio_pipeline(
     image_rgb: Image.Image,
     job_id: str,
@@ -961,6 +984,7 @@ def execute_jewelry_studio_pipeline(
     else:
         record_prompt("jewellery", cat, job_id, "jewelry_001", jewelry_plan.get("prompt"),
                       source="cutout_plan")
+    _reject_jewelry_wearer(generated)
     out_filename = f"{job_id}_jewelry_{cat}.png"
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     output_path = OUTPUT_DIR / out_filename

@@ -137,15 +137,28 @@ def build_seedream_cloth_prompt(plan: dict[str, Any]) -> str:
     isolation = None
     if category in _TROUSER_SEPARATES:
         isolation = (
-            "Isolate exactly one pair of the reference trousers or shorts, from the waistband to both hems. "
-            "The waistband is the highest edge of the product. Remove every shirt, jacket, vest, sleeve and tie "
-            "around or behind it. Leave clear white space around the waistband and both sides of the legs."
+            "Isolate exactly one lower garment. Preserve its actual construction. For a wrapped textile, "
+            "keep one continuous cloth, its overlapping folds, tucks and border. Never invent trouser legs, "
+            "a fly, cuffs or a sewn waistband. For stitched trousers or shorts show one pair from the "
+            "waistband to both hems. For these sewn pairs the waistband is the highest edge. Remove upper layers and leave white space around the product."
         )
+        if any(term in str(plan.get("recognized_label", "")).lower()
+               for term in ("nauvari", "kashta", "dhoti", "mundu", "veshti", "lungi", "phanek", "mekhela")):
+            isolation += (
+                " Keep the continuous wrapped cloth, its visible between-leg tuck, overlapping pleats "
+                "and border. Do not straighten the wrap into stitched trouser legs."
+            )
     elif category in _UPPER_SEPARATES:
         isolation = (
             "Isolate exactly one upper garment named in the product description, from its collar or neckline to its own hem. "
             "Remove separate trousers, skirts, neckties, and other upper layers. Each visible sleeve and cuff must "
             "belong to the selected garment. If it is sleeveless, show empty armholes."
+        )
+    elif category in {"saree", "sari", "lehenga"} and not plan.get("outfit_component_count") and not plan.get("includes_dupatta"):
+        isolation = (
+            "Show only the selected textile, retaining its original folds, pleating, draped edges and borders. "
+            "Exclude separate blouses, sleeves, underskirts, veils and neighboring layers. Leave white space "
+            "where the other layers were visible. Never attach a bodice to a standalone wrap or skirt."
         )
     elif category == "tie":
         isolation = "Isolate exactly one standalone necktie or bow tie. Omit the shirt, collar, vest and jacket behind it."

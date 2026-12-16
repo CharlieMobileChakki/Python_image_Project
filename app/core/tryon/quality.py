@@ -529,7 +529,10 @@ def review_tryon_outfit(
             except Exception as exc:
                 logger.warning("Try-on pose recheck unavailable (%s).", type(exc).__name__)
             else:
-                if pose_evidence.get("pose_adherence") in ("pass", "fail"):
+                # Do not let a language-model recheck overwrite contradictory
+                # landmark or head/hand evidence from the supplied pose.
+                geometry_rejected = result.get("pose_adherence") == "fail"
+                if pose_evidence.get("pose_adherence") in ("pass", "fail") and not geometry_rejected:
                     result["pose_adherence"] = pose_evidence["pose_adherence"]
                     pose_issues = pose_evidence.get("issues")
                     if isinstance(pose_issues, list) and all(isinstance(issue, str) for issue in pose_issues):

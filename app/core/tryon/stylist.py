@@ -633,7 +633,14 @@ def _analyze_garment_single(
         component_roles = {
             _infer_garment_role({"filename": component}, 0, 1) for component in included_components
         }
-        if {"top", "bottom"} <= component_roles or _normalize_role(role_raw, fallback["role"]) == "full_outfit" or (
+        # An isolated wrap can look like a shoulder drape even when its product
+        # title identifies a lower garment. Keep multi-piece evidence authoritative.
+        lower_wrap = re.search(r"\b(?:skirt|sarong|dhoti|mundu|veshti|lungi|phanek)\b", primary_title)
+        if hint == "bottom" and lower_wrap and not {"top", "bottom"} <= component_roles:
+            resolved_role = "bottom"
+        elif hint == "auto" and lower_wrap and role_raw == "drape" and not {"top", "bottom"} <= component_roles:
+            resolved_role = "bottom"
+        elif {"top", "bottom"} <= component_roles or _normalize_role(role_raw, fallback["role"]) == "full_outfit" or (
             any(word in primary_title.split() for word in ("dress", "gown", "saree", "sari", "lehenga", "jumpsuit"))
             and "dress shirt" not in primary_title
         ):
@@ -642,6 +649,9 @@ def _analyze_garment_single(
             resolved_role = "drape"
         elif bool(re.search(r'\b(tie|necktie|bowtie|neckwear|cravat|ascot)\b', primary_title)):
             resolved_role = "neckwear"
+        elif (hint in {"auto", "bottom"} and
+              re.search(r"\b(?:nauvari|kashta|saree skirt|wrapped skirt|skirt|sarong|dhoti|mundu|veshti|lungi|phanek|mekhela)\b", primary_title)):
+            resolved_role = "bottom"
         else:
             resolved_role = _normalize_role(role_raw, fallback["role"])
 
