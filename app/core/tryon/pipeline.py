@@ -279,6 +279,7 @@ def _decode_group_entries(
             "image": img_rgb,
             "role_hint": entry.get("role_hint", "auto"),
             "filename": entry.get("filename") or f"item_{idx + 1}.jpg",
+            "source_image_key": entry.get("source_image_key"),
         })
     return decoded
 

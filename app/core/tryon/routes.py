@@ -107,7 +107,7 @@ async def virtual_tryon(
         finally:
             await pose.close()
     bind_prompt(source_image_count=1 + len(garment_entries) + len(accessory_entries) + (1 if pose_bytes is not None else 0))
-    bind_prompt(category=occasion, item_id="wardrobe")
+    bind_prompt(category=occasion, item_id="wardrobe", source_image_key=None)
     public_base = _resolve_base_url(request)
 
     async def render(generation_key: str | None = None):

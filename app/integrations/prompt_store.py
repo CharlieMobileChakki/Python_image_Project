@@ -48,6 +48,7 @@ async def prepare_prompt_collections(db):
         try:
             await db[name].create_index([("category", ASCENDING), ("created_at", DESCENDING)])
             await db[name].create_index([("request_id", ASCENDING), ("sequence", ASCENDING)], sparse=True)
+            await db[name].create_index([("request_id", ASCENDING), ("source_image_key", ASCENDING)], sparse=True)
             await db[name].create_index("template_key", unique=True, sparse=True)
             await db[name].create_index(
                 [("job_key", ASCENDING), ("item_key", ASCENDING)],

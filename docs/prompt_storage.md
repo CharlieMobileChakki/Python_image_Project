@@ -53,7 +53,7 @@ Repeated provider calls remain separate records.
 | Field | Meaning |
 | --- | --- |
 | `_id`, `request_id`, `sequence` | MongoDB document ID, shared request ID and 1-based submission order across the request's workers |
-| `feature`, `endpoint`, `category`, `stage`, `created_at`, `source_image_count` | Owning feature, route, operation, UTC time and number of uploaded source images in the request |
+| `feature`, `endpoint`, `category`, `stage`, `created_at`, `source_image_count`, `source_image_key` | Owning feature, route, operation, UTC time, number of uploaded source images in the request and Python-assigned upload key shared by calls for one original image |
 | `provider`, `model` | Provider and requested model |
 | `prompt` | Exact OpenAI system text or final formatted Flux1 instructions, including any appended exclusions |
 | `user_content` | OpenAI user text or ordered text and image slots. Image slots retain detail level only |
@@ -67,7 +67,7 @@ Repeated provider calls remain separate records.
 | `job_id`, `item_id`, `upload_index`, `subject` | Local identifiers or validation target, where available. Validation may precede job creation |
 | `garment_indices`, `accessory_indices`, `run_id`, `case_id`, `comparison_id` | Selected look inputs, Test Lab or benchmark references, where applicable |
 
-Use `request_id` to join earlier validations to later processing. Item IDs are
+Use `request_id` to join earlier validations to later processing. Use `source_image_key` to group every recorded OpenAI call attributed to one uploaded image within that request. Item IDs are
 local to a request or job. They are not persistent product IDs. Category can
 start as `all` or `auto` before the product has been identified.
 
