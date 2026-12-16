@@ -167,7 +167,7 @@ async def generate_garment_endpoint(
         raise HTTPException(status_code=400, detail="No clothing image provided. Please upload an apparel image.")
 
     try:
-        bind_prompt(category=target_garment.strip().lower() or "all")
+        bind_prompt(category=target_garment.strip().lower() or "all", source_image_key="upload_001")
         payload_bytes = await _read_image_upload(file)
         recognition = await run_in_threadpool(content_validation.validate_image_subject, payload_bytes, "garment")
     except Exception:
@@ -313,7 +313,7 @@ async def jewelry_studio_endpoint(
         if grouped and not 2 <= len(uploads) <= MAX_JEWELRY_ANGLES:
             raise HTTPException(status_code=400, detail=f"Upload 2 to {MAX_JEWELRY_ANGLES} angles of the same jewelry product.")
         jewelry_norm = (jewelry_type or "auto").strip().lower()
-        bind_prompt(job_id=job_id, category=jewelry_norm)
+        bind_prompt(job_id=job_id, category=jewelry_norm, source_image_count=len(uploads))
         if jewelry_norm not in ALLOWED_JEWELRY_TYPES:
             raise HTTPException(
                 status_code=422,
@@ -329,6 +329,7 @@ async def jewelry_studio_endpoint(
             raise HTTPException(status_code=503, detail="Seedream requires FLUX1_API_KEY on the server.")
 
         if grouped:
+            bind_prompt(source_image_key="upload_001")
             inventory_started = time.perf_counter()
             async with get_semaphore():
                 images = [
@@ -360,7 +361,7 @@ async def jewelry_studio_endpoint(
             inventory_started = time.perf_counter()
             async with get_semaphore():
                 for upload_index, upload in enumerate(uploads):
-                    bind_prompt(upload_index=upload_index)
+                    bind_prompt(upload_index=upload_index, source_image_key=f"upload_{upload_index + 1:03d}")
                     image_bytes = await _read_image_upload(upload)
                     image = await run_in_threadpool(
                         load_image_bytes, image_bytes, normalize_color=True, preserve_transparency=use_seedream,
@@ -413,7 +414,7 @@ async def jewelry_studio_endpoint(
             async def run_product(output_index: int, upload_index: int, plan: dict[str, Any]) -> Any:
                 nonlocal legacy_upload_index, legacy_image_bytes
                 product_job_id = f"{job_id}_{output_index:03d}" if output_count > 1 else job_id
-                bind_prompt(upload_index=upload_index, job_id=product_job_id, category=plan.get("category") or jewelry_norm)
+                bind_prompt(upload_index=upload_index, job_id=product_job_id, category=plan.get("category") or jewelry_norm, source_image_key=f"upload_{upload_index + 1:03d}")
                 try:
                     async with get_semaphore():
                         if use_seedream:

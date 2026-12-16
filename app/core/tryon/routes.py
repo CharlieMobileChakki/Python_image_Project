@@ -30,7 +30,8 @@ async def _read_upload_group(
         return []
     entries: list[dict[str, Any]] = []
     for index, upload in enumerate(uploads[:max_items]):
-        bind_prompt(category=role_hint, item_id=f"upload_{role_hint}_{index}")
+        source_image_key = f"{role_hint}_{index + 1:03d}"
+        bind_prompt(category=role_hint, item_id=f"upload_{role_hint}_{index}", source_image_key=source_image_key)
         try:
             raw = await validate_and_read_image(upload)
         finally:
@@ -38,6 +39,7 @@ async def _read_upload_group(
         entries.append({
             "bytes": raw,
             "role_hint": role_hint,
+            "source_image_key": source_image_key,
             "filename": upload.filename or f"{role_hint}.jpg",
         })
     return entries
@@ -77,7 +79,7 @@ async def virtual_tryon(
 ):
     """Curate outfit pairings from multiple garments + accessories and render avatar try-on images."""
     try:
-        bind_prompt(category="avatar", item_id="avatar")
+        bind_prompt(category="avatar", item_id="avatar", source_image_key="avatar_001")
         avatar_bytes = await validate_and_read_image(avatar, expected="portrait")
     finally:
         await avatar.close()
@@ -100,10 +102,11 @@ async def virtual_tryon(
     pose_bytes: bytes | None = None
     if pose is not None:
         try:
-            bind_prompt(category="pose", item_id="pose")
+            bind_prompt(category="pose", item_id="pose", source_image_key="pose_001")
             pose_bytes = await validate_and_read_image(pose)
         finally:
             await pose.close()
+    bind_prompt(source_image_count=1 + len(garment_entries) + len(accessory_entries) + (1 if pose_bytes is not None else 0))
     bind_prompt(category=occasion, item_id="wardrobe")
     public_base = _resolve_base_url(request)
 

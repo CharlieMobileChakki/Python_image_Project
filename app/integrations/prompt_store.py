@@ -68,6 +68,7 @@ async def prompt_session(db, feature, endpoint):
     references = _references.set({})
     fields = _fields.set({
         "request_id": ObjectId(), "feature": feature, "endpoint": endpoint, "category": "all",
+        "source_image_count": 1,
     })
     try:
         yield
@@ -189,10 +190,21 @@ def post_openai(client, stage, url, *, headers, json, **details):
             else {"type": "image", "detail": part.get("image_url", {}).get("detail", "auto")}
             for part in content
         ]
+    user_prompt_characters = (
+        sum(len(part.get("text", "")) for part in content if part.get("type") == "text")
+        if isinstance(content, list)
+        else len(content) if isinstance(content, str) else 0
+    )
+    system_prompt_characters = len(system.get("content", "")) if isinstance(system.get("content"), str) else 0
+    image_input_count = sum(1 for part in content if part.get("type") == "image") if isinstance(content, list) else 0
     completion = Future()
     completion.set_running_or_notify_cancel()
     record_call(
         "openai", json["model"], stage, system["content"], user_content=content,
+        system_prompt_characters=system_prompt_characters,
+        user_prompt_characters=user_prompt_characters,
+        prompt_characters=system_prompt_characters + user_prompt_characters,
+        image_input_count=image_input_count,
         response_format=json["response_format"], temperature=json.get("temperature"),
         max_tokens=json.get("max_tokens"), completion=completion, status="pending",
         cache_status="miss" if stage == "garment_analysis" else "not_applicable", **details,

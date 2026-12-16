@@ -495,7 +495,7 @@ def _analyze_avatar_single(
         "avatar_face_box_2d": None,
     }
     try:
-        bind_prompt(item_id="avatar", category="avatar")
+        bind_prompt(item_id="avatar", category="avatar", source_image_key="avatar_001")
         parsed = _call_openai_json(
             AVATAR_ANALYSIS_SYSTEM_PROMPT,
             _vision_message_for_image(
@@ -557,7 +557,7 @@ def _analyze_garment_single(
 ) -> dict[str, Any]:
     """Analyze ONE standalone garment image with zero avatar/other-garment contamination."""
     idx = g_entry["index"]
-    bind_prompt(item_id=f"garment_{idx}", category=g_entry.get("role_hint") or "garment")
+    bind_prompt(item_id=f"garment_{idx}", category=g_entry.get("role_hint") or "garment", source_image_key=g_entry.get("source_image_key"))
     fallback = _build_fallback_garment_item(g_entry, idx, total_garments)
     hint = str(g_entry.get("role_hint") or "auto").strip().lower()
     try:
@@ -690,7 +690,7 @@ def _analyze_accessory_single(
 ) -> dict[str, Any]:
     """Analyze ONE standalone accessory image in isolation."""
     idx = acc_entry["index"]
-    bind_prompt(item_id=f"accessory_{idx}", category="accessory")
+    bind_prompt(item_id=f"accessory_{idx}", category="accessory", source_image_key=acc_entry.get("source_image_key"))
     fallback = _build_fallback_accessory_item(acc_entry, idx)
     hint = ""
     if fallback.get("jewelry_components"):

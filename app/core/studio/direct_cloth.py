@@ -150,7 +150,7 @@ async def qwen_image_endpoint(
     if not is_flux1_configured():
         raise HTTPException(status_code=503, detail="Image generation requires FLUX1_API_KEY on the app server.")
 
-    bind_prompt(category=target_garment.strip().lower() or "all")
+    bind_prompt(category=target_garment.strip().lower() or "all", source_image_key="upload_001")
     raw_bytes = await _read_upload(original_image)
     original_pil = _decode_pil_rgb(raw_bytes, original_image.filename or "original_image")
 

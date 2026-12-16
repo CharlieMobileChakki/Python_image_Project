@@ -53,11 +53,12 @@ Repeated provider calls remain separate records.
 | Field | Meaning |
 | --- | --- |
 | `_id`, `request_id`, `sequence` | MongoDB document ID, shared request ID and 1-based submission order across the request's workers |
-| `feature`, `endpoint`, `category`, `stage`, `created_at` | Owning feature, route or script, category known at that step, operation and UTC time |
+| `feature`, `endpoint`, `category`, `stage`, `created_at`, `source_image_count` | Owning feature, route, operation, UTC time and number of uploaded source images in the request |
 | `provider`, `model` | Provider and requested model |
 | `prompt` | Exact OpenAI system text or final formatted Flux1 instructions, including any appended exclusions |
 | `user_content` | OpenAI user text or ordered text and image slots. Image slots retain detail level only |
 | `response_format`, `temperature`, `max_tokens` | OpenAI output contract and generation settings |
+| `system_prompt_characters`, `user_prompt_characters`, `prompt_characters`, `image_input_count` | OpenAI text size by message part, total text size for the call, and image slots sent in that API call |
 | `attempts`, `image_count`, `reference_image_count`, `output_image_count` | Flux1 submission attempts, references submitted and output images returned |
 | `requested_width`, `requested_height`, `native_width`, `native_height`, `generation_parameters` | Requested canvas and provider output dimensions, plus resolution/aspect-ratio settings |
 | `prompt_characters`, `prompt_tokens` | Final submitted prompt length; Flux1 does not expose prompt token usage, so `prompt_tokens` is null |
