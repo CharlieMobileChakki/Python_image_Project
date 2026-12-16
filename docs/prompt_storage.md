@@ -27,7 +27,7 @@ generation endpoint.
 ## Record types
 
 - `kind: "template"` holds reusable instructions seeded from the source files.
-- `kind: "call"` holds a provider submission attempt. Capture starts immediately before sending, so a failed submission can have a row. Retries can have separate rows. A row does not prove billing or success.
+- `kind: "call"` holds a provider call. Capture starts immediately before sending, so a failed submission can have a row. Flux retries share one row and update `attempts`; a row does not prove billing or success.
 - `kind: "cache"` records a Try-On garment lookup that reused a memory entry or shared work within one request. Each hit has zero additional tokens and cost.
 - `kind: "generated"` holds the existing per-item result prompt or a local cutout plan. This row can repeat prompt text from a call. Filter by `kind` before counting submissions.
 
@@ -58,7 +58,11 @@ Repeated provider calls remain separate records.
 | `prompt` | Exact OpenAI system text or final formatted Flux1 instructions, including any appended exclusions |
 | `user_content` | OpenAI user text or ordered text and image slots. Image slots retain detail level only |
 | `response_format`, `temperature`, `max_tokens` | OpenAI output contract and generation settings |
-| `attempt`, `image_count` | Flux1 submission attempt and number of image references |
+| `attempts`, `image_count`, `reference_image_count`, `output_image_count` | Flux1 submission attempts, references submitted and output images returned |
+| `requested_width`, `requested_height`, `native_width`, `native_height`, `generation_parameters` | Requested canvas and provider output dimensions, plus resolution/aspect-ratio settings |
+| `prompt_characters`, `prompt_tokens` | Final submitted prompt length; Flux1 does not expose prompt token usage, so `prompt_tokens` is null |
+| `estimated_credits`, `credits`, `charged_credits`, `credits_refunded`, `cost_unit` | Model price estimate and provider-reported Flux credits. `cost_unit` is `flux_credits`; USD remains null unless `FLUX1_CREDIT_USD` is configured |
+| `provider_status`, `job_id`, `latency_ms`, `status` | Final provider job state, provider job identifier, end-to-end generation time and application result |
 | `job_id`, `item_id`, `upload_index`, `subject` | Local identifiers or validation target, where available. Validation may precede job creation |
 | `garment_indices`, `accessory_indices`, `run_id`, `case_id`, `comparison_id` | Selected look inputs, Test Lab or benchmark references, where applicable |
 
@@ -87,6 +91,22 @@ available and falls back to the requested model. Review the standard rates for
 [GPT-4o mini](https://developers.openai.com/api/docs/models/gpt-4o-mini) and
 [GPT-4o](https://developers.openai.com/api/docs/models/gpt-4o) when prices change.
 Report missing estimates separately when summing costs.
+
+## Flux1 usage and generated items
+
+Filter provider submissions by `{kind: "call", provider: "flux1", stage: "image_generation"}`.
+Each generation is captured by one request record, with retry count and final status,
+provider job ID, prompt length, reference/output image counts, latency, estimated credits,
+and provider-reported credits/refunds. Flux1 credits are not USD; the service stores
+`estimated_cost_usd: null` unless `FLUX1_CREDIT_USD` is configured. When configured,
+the USD field is an estimate and `cost_source` identifies whether it used provider
+credits or the model's credit estimate.
+
+Each per-item `{kind: "generated"}` record also carries the final prompt text,
+`prompt_characters`, a null `prompt_tokens` value, one output image, provider/model,
+dimensions and settings, provider job ID, and available credit metadata. `request_id`, `job_key`, and `item_key`
+can join each result to its OpenAI analysis calls and sibling items. Local cutout results
+retain their generated record and image count without being mislabeled as Flux jobs.
 
 ## Example query in mongosh for one avatar request
 

@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import base64
+from concurrent.futures import Future
 import io
 import json
 import logging
+import math
 import os
 import re
 from statistics import median
@@ -27,6 +29,18 @@ _TERMINAL = {"succeeded", "failed", "rejected"}
 # Keep the complete JSON below a conservative proxy budget, including base64 overhead.
 _MAX_SUBMIT_BYTES = 4_000_000
 logger = logging.getLogger(__name__)
+
+
+def _estimate_cost_usd(credits):
+    """Convert Flux credits only when the operator has configured their USD rate."""
+    try:
+        rate = float(os.getenv("FLUX1_CREDIT_USD", ""))
+        amount = float(credits)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(rate) or rate <= 0 or not math.isfinite(amount) or amount < 0:
+        return None
+    return round(rate * amount, 8)
 
 
 class FluxGenerationError(RuntimeError):
@@ -118,6 +132,33 @@ def generate_image_via_flux1(
     submit_headers = {**auth, "Content-Type": "application/json", "Idempotency-Key": idempotency_key or uuid4().hex}
     deadline = time.monotonic() + model.timeout
     job = {}
+    usage_completion = Future()
+    usage_completion.set_running_or_notify_cancel()
+    usage_started = time.perf_counter()
+    usage_metrics = {
+        "status": "pending",
+        "provider_status": None,
+        "provider_job_id": None,
+        "reference_image_count": len(references),
+        "image_count": len(references),
+        "output_image_count": 0,
+        "requested_width": width,
+        "requested_height": height,
+        "generation_parameters": params,
+        "prompt_characters": len(instructions),
+        "prompt_tokens": None,
+        "estimated_credits": model.estimate(params, len(references)),
+        "credits": None,
+        "charged_credits": None,
+        "credits_refunded": None,
+        "cost_unit": "flux_credits",
+        "estimated_cost_usd": None,
+        "cost_source": "unavailable",
+    }
+    record_call(
+        "flux1", model_id, "image_generation", instructions,
+        completion=usage_completion, **usage_metrics,
+    )
     try:
         with httpx.Client(timeout=15.0) as client:
             # The same key and request body make a network retry safe for credits.
@@ -125,8 +166,7 @@ def generate_image_via_flux1(
                 try:
                     if attempt == 0 and on_submit_prompt is not None:
                         on_submit_prompt(instructions)
-                    record_call("flux1", model_id, "image_generation", instructions,
-                                attempt=attempt + 1, image_count=len(references))
+                    usage_metrics["attempts"] = attempt + 1
                     response = client.post(_GENERATIONS_URL, headers=submit_headers, content=request_body)
                 except httpx.TransportError:
                     if attempt:
@@ -157,6 +197,25 @@ def generate_image_via_flux1(
                 job = response.json()
 
             status = job.get("status")
+            usage_metrics.update(
+                provider_job_id=job.get("id"),
+                provider_status=status,
+                credits=job.get("credits"),
+                credits_refunded=job.get("credits_refunded"),
+                charged_credits=(
+                    0 if job.get("credits_refunded") is True
+                    else job.get("credits")
+                ),
+            )
+            cost_credits = usage_metrics["charged_credits"]
+            if cost_credits is None:
+                cost_credits = usage_metrics["estimated_credits"]
+            usage_metrics["estimated_cost_usd"] = _estimate_cost_usd(cost_credits)
+            if usage_metrics["estimated_cost_usd"] is not None:
+                usage_metrics["cost_source"] = (
+                    "provider_credits" if usage_metrics["charged_credits"] is not None
+                    else "estimated_credits"
+                )
             if status not in _TERMINAL:
                 raise FluxGenerationError(f"Flux1.ai image generation timed out ({job_id}).", job)
             if status != "succeeded":
@@ -165,6 +224,7 @@ def generate_image_via_flux1(
             ready_at = time.perf_counter()
 
             results = (job.get("output") or {}).get("images") or []
+            usage_metrics["output_image_count"] = len(results)
             if not results or not isinstance(results[0].get("url"), str):
                 raise FluxGenerationError(f"Flux1.ai returned no output image ({job_id}).", job)
             url = httpx.URL(results[0]["url"])
@@ -184,6 +244,8 @@ def generate_image_via_flux1(
             response.raise_for_status()
             with Image.open(io.BytesIO(response.content)) as image:
                 result = image.convert("RGB")
+            usage_metrics["native_width"], usage_metrics["native_height"] = result.size
+            usage_metrics["status"] = "success"
     except httpx.HTTPStatusError as exc:
         try:
             details = exc.response.json()
@@ -198,6 +260,17 @@ def generate_image_via_flux1(
         raise FluxGenerationError(f"Flux1.ai request returned HTTP {exc.response.status_code}.", job) from exc
     except (httpx.RequestError, ValueError, UnidentifiedImageError) as exc:
         raise FluxGenerationError("Flux1.ai request or image download could not be read.", job) from exc
+    finally:
+        usage_metrics["latency_ms"] = round((time.perf_counter() - usage_started) * 1000, 3)
+        usage_metrics.setdefault("attempts", 0)
+        if usage_metrics["status"] == "pending":
+            usage_metrics["status"] = "failed"
+        if job:
+            usage_metrics.setdefault("provider_job_id", job.get("id"))
+            usage_metrics.setdefault("provider_status", job.get("status"))
+            usage_metrics.setdefault("credits", job.get("credits"))
+            usage_metrics.setdefault("credits_refunded", job.get("credits_refunded"))
+        usage_completion.set_result(usage_metrics)
 
     native_size = result.size
     if on_native_image is not None:
@@ -209,14 +282,36 @@ def generate_image_via_flux1(
             )
         result = (fit_full_body_frame(result, (width, height)) if preserve_frame else
                   ImageOps.fit(result, (width, height), Image.Resampling.LANCZOS))
+    charged_credits = 0 if job.get("credits_refunded") is True else job.get("credits")
+    estimated_credits = model.estimate(params, len(references))
+    cost_credits = charged_credits if charged_credits is not None else estimated_credits
+    estimated_cost_usd = _estimate_cost_usd(cost_credits)
     return result, {
         "submitted_prompt": instructions,
         "model": f"{model.label} (Flux1.ai)",
+        "model_id": model_id,
         "job_id": job_id,
         "conditioning_applied": True,
         "credits": job.get("credits"),
+        "charged_credits": charged_credits,
+        "estimated_credits": estimated_credits,
         "credits_refunded": job.get("credits_refunded"),
+        "cost_unit": "flux_credits",
+        "estimated_cost_usd": estimated_cost_usd,
+        "cost_source": (
+            "provider_credits" if job.get("credits") is not None
+            else "estimated_credits" if estimated_cost_usd is not None
+            else "unavailable"
+        ),
+        "prompt_characters": len(instructions),
+        "prompt_tokens": None,
+        "reference_image_count": len(references),
+        "output_image_count": 1,
+        "requested_width": width,
+        "requested_height": height,
         "native_size": native_size,
+        "native_width": native_size[0],
+        "native_height": native_size[1],
         "parameters": params,
         "request_bytes": len(request_body),
         "timings_ms": {

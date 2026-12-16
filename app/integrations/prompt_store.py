@@ -221,10 +221,36 @@ def record_prompt(feature, category, job_id, item_id, prompt, *, provider=None, 
     document = _mongo_document(
         kind="generated", stage="generation_result", job_id=job_id, item_id=item_id,
         category=str(category or "").strip().lower() or "unknown",
-        prompt=prompt, created_at=datetime.now(timezone.utc), **details,
+        prompt=prompt,
+        prompt_characters=len(provider.get("submitted_prompt") or prompt),
+        prompt_tokens=None,
+        image_count=1, output_image_count=1,
+        created_at=datetime.now(timezone.utc), **details,
     )
     if provider.get("submitted_prompt") and provider["submitted_prompt"] != prompt:
         document["submitted_prompt"] = provider["submitted_prompt"]
+    if provider:
+        document.update({
+            "generation_provider": "flux1",
+            "generation_model": provider.get("model"),
+            "generation_model_id": provider.get("model_id"),
+            "provider_job_id": provider.get("job_id"),
+            "reference_image_count": provider.get("reference_image_count"),
+            "output_image_count": provider.get("output_image_count", 1),
+            "requested_width": provider.get("requested_width"),
+            "requested_height": provider.get("requested_height"),
+            "native_width": provider.get("native_width"),
+            "native_height": provider.get("native_height"),
+            "generation_parameters": provider.get("parameters"),
+            "credits": provider.get("credits"),
+            "charged_credits": provider.get("charged_credits"),
+            "estimated_credits": provider.get("estimated_credits"),
+            "credits_refunded": provider.get("credits_refunded"),
+            "cost_unit": provider.get("cost_unit", "flux_credits"),
+            "estimated_cost_usd": provider.get("estimated_cost_usd"),
+            "cost_source": provider.get("cost_source", "unavailable"),
+            "generation_timings_ms": provider.get("timings_ms"),
+        })
     pending.append((COLLECTIONS[feature], document))
 
 
