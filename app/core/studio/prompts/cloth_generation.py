@@ -8,9 +8,20 @@ from app.core.image_processing.image_utils import reference_box_pixels
 from app.schemas.outfit_grouping import ParentOutfit
 
 FABRIC_PREVIEW = "Original photographed fabric detail."
+SINGLE_VIEW = (
+    "Show exactly one centered product in one front view on one invisible form. "
+    "All references describe the same product. No duplicates, side-by-side variants, split panels or collage."
+)
+DUPATTA_STYLE = (
+    "Use one continuous dupatta behind the neck over both shoulders. Let its two loose ends fall "
+    "vertically down the left and right front edges at equal length in soft natural folds. "
+    "Keep the neckline, placket and central embroidery exposed. No diagonal chest wrap, neck loop "
+    "or separate scarf display. Match the source fabric, color, transparency, borders, length and tassels. "
+    "This layout overrides the photographed draping pose."
+)
 DUPATTA_REFERENCE = (
-    "\n<image1> is the whole outfit. <image2> is a close reference of the same separate dupatta. "
-    "Include its full drape visibly beside the other confirmed garments in this single image."
+    "\n<image1> is the only outfit. <image2> is a fabric detail of its dupatta only. "
+    "Use it for texture and trim only, never as a second view."
 )
 
 _UPPER_SEPARATES = {
@@ -24,7 +35,7 @@ def _build_outfit_generation_plan(
     garments: list[dict[str, Any]],
     custom_prompt: str | None,
 ) -> dict[str, Any]:
-    """Create one Qwen composition from the details of the visible outfit pieces."""
+    """Create one catalog composition from the details of the visible outfit pieces."""
     sections = [
         "Reconstruct the clothing as a single invisible ghost mannequin product photo. Remove the reference "
         "wearer completely, including head, hair, face, neck, skin, arms, hands, legs and feet. "
@@ -46,15 +57,9 @@ def _build_outfit_generation_plan(
         (garment["dupatta_description"] for garment in garments if garment.get("dupatta_description")),
         None,
     )
-    if drape or described_drape:
-        sections.insert(1,
-            "Required visible outfit piece: retain the uploaded dupatta as one separate continuous fabric drape "
-            "on the same mannequin. Hang its full panel down the visible side of the outfit, distinct from "
-            "the sleeve and trouser legs. Reserve room next to the outfit for its full reference length, original border, "
-            "visible end and any tassels beside the outfit. Keep enough of the kurta front, sleeve details and "
-            "embroidered hem exposed, with the bottom garment visible below. Reproduce the dupatta's original "
-            "color, transparency and border from the reference."
-        )
+    includes_dupatta = drape is not None or bool(described_drape) or any(g.get("includes_dupatta") for g in garments)
+    if includes_dupatta:
+        sections.insert(1, DUPATTA_STYLE)
         if not drape and described_drape:
             sections.append(f"Visible dupatta in the source: {described_drape}.")
     for piece, garment in zip(outfit.components, garments):
@@ -68,8 +73,6 @@ def _build_outfit_generation_plan(
                 sections.append(f"{field.replace('_', ' ')}: {details}")
     if custom_prompt and custom_prompt.strip():
         sections.append(f"Apply compatible presentation instructions: {custom_prompt.strip()}")
-    if drape or described_drape:
-        sections.append("Before finishing the image, ensure the entire separate dupatta panel, border and end are visible.")
     sections.append("Final image: one fully visible garment-only outfit, with empty openings and no visible wearer or mannequin parts.")
     return {
         "category": outfit.outfit_category,
@@ -79,6 +82,7 @@ def _build_outfit_generation_plan(
             f"{piece.title}: {item.get('garment_description') or piece.title}."
             for piece, item in zip(outfit.components, garments)
         ),
+        "includes_dupatta": includes_dupatta,
         "dupatta_description": (drape or {}).get("garment_description") or described_drape,
         "studio_styling": custom_prompt,
         "prompt_source": garments[0].get("prompt_source"),
@@ -169,6 +173,12 @@ def build_seedream_cloth_prompt(plan: dict[str, Any]) -> str:
         lines.append("Keep each original piece visible in one assembled outfit, with all borders in their original places.")
     if styling := plan.get("studio_styling"):
         lines.append(f"Additional presentation instructions for the selected product only: {styling}")
+    if not partial:
+        lines.insert(1, SINGLE_VIEW)
+        if category not in {"scarf", "stole", "shawl", "dupatta"} and (
+            plan.get("includes_dupatta") or plan.get("dupatta_description") or plan.get("dupatta_box_2d")
+        ):
+            lines.insert(2, DUPATTA_STYLE)
     if isolation and not partial:
         lines.append("Show one centered product only, with no extra views, duplicates or fabric from neighboring garments.")
     return "\n".join(lines)

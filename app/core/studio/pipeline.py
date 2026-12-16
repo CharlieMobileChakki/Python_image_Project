@@ -294,6 +294,47 @@ def _prepare_outfit_reference(image: Image.Image, boxes: list[Any], wearer_boxes
     return reference.crop(crop_bounds)
 
 
+def _has_side_by_side_outfits(image: Image.Image) -> bool:
+    """Look for two broad, full-height bodies separated by white at chest and hem.
+
+    Allow sleeves to touch at the waist. A leg gap alone is insufficient.
+    """
+    rgb = np.asarray(image.convert("RGB").resize((160, 160), Image.Resampling.BOX))
+    fabric = rgb.min(axis=2) < 235
+    rows = np.flatnonzero(fabric.sum(axis=1) >= 16)
+    if len(rows) < 80:
+        return False
+    body = fabric[rows[0]:rows[-1] + 1]
+    height = len(body)
+    chest = body[height // 8:height * 2 // 5]
+    lower = body[height * 2 // 3:height * 9 // 10]
+    for region in (chest, lower):
+        # Both quarter points must be occupied by substantial garment panels.
+        if min(region[:, 24:56].mean(), region[:, 104:136].mean()) < 0.7:
+            return False
+    gap = (chest.mean(axis=0) < 0.15) & (lower.mean(axis=0) < 0.15)
+    # Require a continuous white strip at least four pixels wide near the center.
+    return bool(np.convolve(gap[68:92], np.ones(4), mode="valid").max() == 4)
+
+
+def generate_checked_cloth(plan, prompt, generate, *, job_id=None, item_id="garment_001", **options):
+    """Retry one split catalog render before either cloth endpoint can publish it."""
+    check_layout = plan.get("outfit_component_count") or plan.get("includes_dupatta") or (
+        plan.get("category") in {"dress", "kurta", "kurti", "gown", "anarkali", "salwar_suit"}
+    )
+    for attempt in range(2):
+        image, meta = generate(prompt=prompt, **options)
+        record_prompt("cloth", plan.get("category"), job_id, item_id, prompt,
+                      provider=meta, plan_prompt=plan.get("prompt"))
+        if not check_layout or not _has_side_by_side_outfits(image):
+            return image, meta, prompt
+        if attempt == 0:
+            logger.warning("Split outfit detected for %s %s. Retrying once.", job_id, item_id)
+            prompt = ("Place a single neckline and bodice at the exact center of the frame. "
+                      "Render the outfit once only with white space on both sides. " + prompt)
+    raise RuntimeError("Cloth Studio produced duplicate outfits twice. No catalog image was saved.")
+
+
 def _process_single_planned_garment(
     idx: int,
     plan: dict[str, Any],
@@ -371,11 +412,15 @@ def _process_single_planned_garment(
     if source_preview:
         generated_raw = render_cloth_source_preview(image_rgb, plan)
         gpu_meta = {"model": "Original Photo (Fabric Detail)", "job_id": "local_source_preview", "gpu_name": None}
-    else:
+    elif is_jewelry:
         generated_raw, gpu_meta = generate_image_via_flux1(prompt=studio_prompt, **generation_options)
         record_prompt(
-            "jewellery" if is_jewelry else "cloth", cat_key, job_id, g_id,
+            "jewellery", cat_key, job_id, g_id,
             studio_prompt, provider=gpu_meta, plan_prompt=plan.get("prompt"),
+        )
+    else:
+        generated_raw, gpu_meta, studio_prompt = generate_checked_cloth(
+            plan, studio_prompt, generate_image_via_flux1, job_id=job_id, item_id=g_id, **generation_options,
         )
     fidelity_issues = None
     cloth_fidelity_enabled = os.getenv("CLOTH_FIDELITY_REVIEW_ENABLED", "false").strip().lower() in {"1", "true", "yes"}

@@ -11,6 +11,7 @@ from PIL import Image
 
 from app.integrations.prompt_store import post_openai
 from app.core.image_processing.image_utils import reference_box_pixels
+from .cloth_generation import DUPATTA_STYLE
 from .common import _encode_image_for_vision
 from .jewelry import _build_final_jewelry_prompt, is_jewelry_domain
 
@@ -1277,8 +1278,8 @@ def _build_final_prompt(
                 "consisting of BOTH the full-length one-piece dress / flared Anarkali gown AND its matching draped dupatta together in ONE cohesive image on a pure solid white background (#FFFFFF). "
                 "CRITICAL ONE-PIECE OUTFIT + DRAPED DUPATTA MANDATE: "
                 "1. THE FULL-WIDTH DRESS / ANARKALI GOWN IS THE HERO CENTERPIECE: Reconstruct the complete, symmetrical, wide flared gown/dress on the central invisible 3D ghost mannequin from shoulders, sleeves, embroidered bodice, and cinched waist all the way down the wide floor-length flared skirt to the decorative bottom hemline! "
-                f"2. COHESIVE DRAPED DUPATTA TOGETHER IN SAME IMAGE: Drape {dup_hint} gracefully over one shoulder and flowing naturally down beside the gown silhouette (NOT replacing the gown!), preserving the dupatta's sheer/woven fabric, gold/contrast border trim, and motifs. "
-                "CRITICAL ANTI-COLLAPSE RULE: ABSOLUTELY DO NOT generate only a narrow standalone folded dupatta cone! The wide flared Anarkali gown/dress silhouette MUST remain completely visible and dominant across the center of the image, with the dupatta draped elegantly over one shoulder! "
+                f"2. COHESIVE DRAPED DUPATTA TOGETHER IN SAME IMAGE: {dup_hint}. {DUPATTA_STYLE} "
+                "CRITICAL ANTI-COLLAPSE RULE: ABSOLUTELY DO NOT generate only a narrow standalone folded dupatta cone! The wide flared Anarkali gown/dress silhouette MUST remain completely visible and dominant across the center of the image! "
                 "No human body, NO head, NO face, NO hair, NO neck, NO skin, NO arms, NO hands, NO legs, NO feet, NO jewelry."
             )
             neg_clause = (
@@ -1290,7 +1291,7 @@ def _build_final_prompt(
             combined_dupatta_rule = (
                 "SINGLE-OUTFIT WITH DRAPED DUPATTA PRESENTATION LOCK: "
                 "This SKU is a single unified outfit sold/displayed with its matching dupatta in ONE studio photo. "
-                "Keep the full flared gown silhouette wide, open, and unobstructed in the center while draping the dupatta cleanly over one shoulder down one side with zero occlusion of the central bodice and skirt embroidery. "
+                "Keep the full flared gown silhouette wide, open, and unobstructed in the center with both dupatta ends framing the central bodice and skirt embroidery. "
             )
         else:
             isolation_header = (

@@ -8,7 +8,7 @@ from typing import Optional
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from PIL import Image, ImageOps
-from app.integrations.prompt_store import bind_prompt, record_prompt, run_with_prompts
+from app.integrations.prompt_store import bind_prompt, run_with_prompts
 
 from app.core.studio.prompts import (
     analyze_garment_and_build_prompts,
@@ -90,7 +90,7 @@ def _run_qwen_pipeline_sync(
 
     from app.core.image_processing import validate_product_output
     from app.core.studio.pipeline import (
-        build_seedream_cloth_inputs, prepare_cloth_canvas, prepare_cloth_reference,
+        build_seedream_cloth_inputs, generate_checked_cloth, prepare_cloth_canvas, prepare_cloth_reference,
     )
 
     plans = analyze_garment_and_build_prompts(
@@ -103,15 +103,14 @@ def _run_qwen_pipeline_sync(
     ref_crop = prepare_cloth_reference(original_pil, primary, len(plans))
     references, prompt_text = build_seedream_cloth_inputs(original_pil, primary, ref_crop)
 
-    generated_raw, gpu_meta = generate_image_via_flux1(
+    generated_raw, gpu_meta, _ = generate_checked_cloth(
+        primary, prompt_text, generate_image_via_flux1,
         reference_image=references,
-        prompt=prompt_text,
         width=CLOTH_CANVAS_SIZE[0],
         height=CLOTH_CANVAS_SIZE[1],
         require_native_size=True,
     )
 
-    record_prompt("cloth", primary.get("category"), None, "garment_001", prompt_text, provider=gpu_meta)
     direct_img = prepare_cloth_canvas(generated_raw)
 
     val_res = validate_product_output(ref_crop, direct_img, expected_count=1, plan=primary)
