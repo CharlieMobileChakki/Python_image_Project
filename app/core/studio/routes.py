@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from io import BytesIO
 import json
 import logging
@@ -13,7 +14,7 @@ from typing import Any
 import uuid
 import zipfile
 
-from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from PIL import Image
 from starlette.concurrency import run_in_threadpool
@@ -147,6 +148,7 @@ async def _stream_jewelry_products(job_id, jobs, run_product):
 )
 async def generate_garment_endpoint(
     request: Request,
+    idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
     file: UploadFile = File(None, description="Input clothing/garment image (model-worn or flat-lay apparel only)"),
     target_garment: str = Form("all", description="Target clothing filter: 'all', 'upper_clothes', 'tie', 'pants', 'dress', 'skirt', 'saree', 'lehenga'"),
     include_base64: bool = Form(True, description="Include Base64 data URI in JSON"),
@@ -186,9 +188,9 @@ async def generate_garment_endpoint(
         response_format,
     )
 
-    try:
+    async def generate_result():
         async with get_semaphore():
-            result = await run_with_prompts(
+            return await run_with_prompts(
                 request,
                 process_garment_pipeline,
                 image_bytes=payload_bytes,
@@ -198,7 +200,41 @@ async def generate_garment_endpoint(
                 item_count_override=item_count_override,
                 force_jewelry=False,
                 requires_extraction=recognition.get("requires_extraction") is True,
+                job_id=(hashlib.sha256(idempotency_key.strip().encode("utf-8")).hexdigest()[:10]
+                        if idempotency_key and idempotency_key.strip() else None),
             )
+
+    try:
+        if idempotency_key and idempotency_key.strip():
+            # Keep the generation task and its completed result so HTTP retries return
+            # the exact same images instead of starting another paid generation.
+            fingerprint = hashlib.sha256(json.dumps([
+                hashlib.sha256(payload_bytes).hexdigest(), target_garment, include_base64,
+                custom_prompt, item_count_override, recognition.get("requires_extraction") is True,
+            ], separators=(",", ":")).encode("utf-8")).hexdigest()
+            request_key = hashlib.sha256(idempotency_key.strip().encode("utf-8")).hexdigest()
+            jobs = getattr(request.app.state, "cloth_requests", None)
+            if jobs is None:
+                jobs = request.app.state.cloth_requests = {}
+            now = time.monotonic()
+            for old_key, (old_fingerprint, old_task, started) in list(jobs.items()):
+                if old_task.done() and now - started > 900:
+                    del jobs[old_key]
+            if request_key in jobs:
+                previous_fingerprint, task, _ = jobs[request_key]
+                if fingerprint != previous_fingerprint:
+                    raise HTTPException(status_code=409, detail="Idempotency-Key already used with different garment input.")
+            else:
+                if len(jobs) >= 128:
+                    oldest_complete = next((key for key, (_, past, _) in jobs.items() if past.done()), None)
+                    if oldest_complete is not None:
+                        del jobs[oldest_complete]
+                task = asyncio.create_task(generate_result())
+                jobs[request_key] = (fingerprint, task, now)
+                task.add_done_callback(lambda completed: None if completed.cancelled() else completed.exception())
+            result = await asyncio.shield(task)
+        else:
+            result = await generate_result()
     except ValueError as exc:
         logger.warning("Validation error on %s (%s): %s", request.url.path, client_host, exc)
         raise HTTPException(status_code=422, detail=str(exc)) from exc

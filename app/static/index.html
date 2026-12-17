@@ -868,6 +868,7 @@
 
       const res = await fetch('/api/generate-cloth', {
         method: 'POST',
+        headers: { 'Idempotency-Key': `studio-item-${item.id}` },
         body: formData,
       });
 

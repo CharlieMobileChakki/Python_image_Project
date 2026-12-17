@@ -64,3 +64,7 @@ def test_split_outfit_not_saved(monkeypatch, tmp_path, retry_duplicate):
             assert saved.getpixel((1024, 1500)) == (0, 100, 0)
     assert generate.call_count == 2
     assert "single neckline" in generate.call_args.kwargs["prompt"]
+    assert [call.kwargs["idempotency_key"] for call in generate.call_args_list] == [
+        "case:garment_001:cloth:layout:0",
+        "case:garment_001:cloth:layout:1",
+    ]

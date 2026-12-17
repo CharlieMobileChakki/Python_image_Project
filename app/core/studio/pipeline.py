@@ -319,11 +319,15 @@ def _has_side_by_side_outfits(image: Image.Image) -> bool:
 
 def generate_checked_cloth(plan, prompt, generate, *, job_id=None, item_id="garment_001", **options):
     """Retry one split catalog render before either cloth endpoint can publish it."""
+    base_idempotency_key = options.pop("idempotency_key", None)
     check_layout = plan.get("outfit_component_count") or plan.get("includes_dupatta") or (
         plan.get("category") in {"dress", "kurta", "kurti", "gown", "anarkali", "salwar_suit"}
     )
     for attempt in range(2):
-        image, meta = generate(prompt=prompt, **options)
+        attempt_options = dict(options)
+        if base_idempotency_key:
+            attempt_options["idempotency_key"] = f"{base_idempotency_key}:layout:{attempt}"
+        image, meta = generate(prompt=prompt, **attempt_options)
         record_prompt("cloth", plan.get("category"), job_id, item_id, prompt,
                       provider=meta, plan_prompt=plan.get("prompt"))
         if not check_layout or not _has_side_by_side_outfits(image):
@@ -413,6 +417,7 @@ def _process_single_planned_garment(
         width=generation_size[0],
         height=generation_size[1],
         require_native_size=not is_jewelry,
+        idempotency_key=f"{job_id}:{g_id}:cloth",
     )
     if source_preview:
         generated_raw = render_cloth_source_preview(image_rgb, plan)

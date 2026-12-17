@@ -1,5 +1,6 @@
 import io
 import json
+import hashlib
 from unittest.mock import MagicMock, patch
 
 import httpx
@@ -441,3 +442,34 @@ def test_prompt_generator_rejects_jewelry_only_vision_output(monkeypatch):
         client.return_value.__enter__.return_value.post.return_value = response
         with pytest.raises(ValueError, match="Jewelry detected in Cloth pipeline"):
             analyze_garment_and_build_prompts(Image.new("RGB", (64, 64)), target_garment="all", allow_jewelry=False)
+
+
+def test_cloth_idempotency_key_reuses_stable_job_id_across_retries(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    monkeypatch.setenv("MONGODB_ENVIRONMENT", "disabled")
+    result = {
+        "success": True, "status": "success", "job_id": "ignored-random-id",
+        "total_garments": 1, "garments": [{"category": "pants", "url": "/api/outputs/item.png"}],
+    }
+
+    def run_pipeline(_request, callback, **kwargs):
+        return callback(**kwargs)
+
+    with (
+        patch("app.core.studio.routes.content_validation.validate_image_subject", return_value={"requires_extraction": True}),
+        patch("app.core.studio.routes.run_with_prompts", side_effect=run_pipeline),
+        patch("app.core.studio.routes.process_garment_pipeline", return_value=result) as pipeline,
+    ):
+        client = TestClient(app)
+        for _ in range(2):
+            response = client.post(
+                "/api/generate-cloth",
+                headers={"Idempotency-Key": "wardrobe-item-1234567890abcdef"},
+                files={"file": ("pants.png", photo_bytes(), "image/png")},
+            )
+            assert response.status_code == 200
+
+    expected_job_id = hashlib.sha256(b"wardrobe-item-1234567890abcdef").hexdigest()[:10]
+    assert [call.kwargs["job_id"] for call in pipeline.call_args_list] == [expected_job_id]
