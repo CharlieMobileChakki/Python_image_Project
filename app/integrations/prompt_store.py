@@ -207,7 +207,7 @@ def post_openai(client, stage, url, *, headers, json, **details):
         user_prompt_characters=user_prompt_characters,
         prompt_characters=system_prompt_characters + user_prompt_characters,
         image_input_count=image_input_count,
-        response_format=json["response_format"], temperature=json.get("temperature"),
+        response_format=json.get("response_format"), temperature=json.get("temperature"),
         max_tokens=json.get("max_tokens"), completion=completion, status="pending",
         cache_status="miss" if stage == "garment_analysis" else "not_applicable", **details,
     )
