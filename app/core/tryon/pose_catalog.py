@@ -25,8 +25,8 @@ async def analyze_pose(
     expected_key = os.getenv("POSE_MANAGEMENT_API_KEY", "").strip()
     if not expected_key or x_pose_management_key != expected_key:
         raise HTTPException(status_code=401, detail="Pose management service authorization failed.")
-    if category.strip().lower() not in {"saree", "lehenga", "kurta", "formal", "western", "normal"}:
-        raise HTTPException(status_code=400, detail="Unsupported pose category.")
+    if not category.strip() or len(category.strip()) > 100:
+        raise HTTPException(status_code=400, detail="Pose category must contain 1 to 100 characters.")
     try:
         raw = await _read_image_upload(image)
         with Image.open(BytesIO(raw)) as decoded:
