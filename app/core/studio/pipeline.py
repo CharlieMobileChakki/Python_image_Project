@@ -351,7 +351,7 @@ def _process_single_planned_garment(
     g_id = f"garment_{idx + 1:03d}"
     bind_prompt(job_id=job_id, item_id=g_id, category=cat_key)
     is_jewelry = is_jewelry_domain(cat_key)
-    expected_cnt = item_count_override or plan.get("item_count", 1)
+    expected_cnt = item_count_override or plan.get("item_count") or 1
     is_complete_outfit = bool(plan.get("outfit_component_count"))
     source_preview = bool(plan.get("cropped_by_frame")) and not is_complete_outfit and not is_jewelry
 
@@ -642,7 +642,10 @@ def execute_studio_generation(
 
     parent_outfit = None
     generation_plans = planned_garments
-    if len(planned_garments) > 1 and (target_garment or "all").strip().lower() == "all":
+    # Headwear is a separate catalog product. Keep every detected component as
+    # its own output instead of folding a turban into a combined outfit render.
+    has_headwear = any(str(plan.get("category", "")).strip().lower() == "headwear" for plan in planned_garments)
+    if len(planned_garments) > 1 and (target_garment or "all").strip().lower() == "all" and not has_headwear:
         parent_outfit = create_parent_outfit_from_items(job_id=job_id, garment_items=planned_garments)
         if parent_outfit:
             categories = {plan["category"] for plan in planned_garments}

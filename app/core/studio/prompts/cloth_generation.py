@@ -162,6 +162,8 @@ def build_seedream_cloth_prompt(plan: dict[str, Any]) -> str:
         )
     elif category == "tie":
         isolation = "Isolate exactly one standalone necktie or bow tie. Omit the shirt, collar, vest and jacket behind it."
+    elif category == "headwear":
+        isolation = "Isolate exactly one standalone headwear item, such as the pagdi or turban named in the product description. Show only the complete wrapped textile and its own ornamentation on white; omit the wearer, hair, face, and all clothing."
     elif category == "skirt":
         isolation = "Isolate exactly one skirt from its waistband to its hem. Omit the top and any other garments."
     elif category in {"scarf", "stole", "shawl", "dupatta"} and not plan.get("outfit_component_count"):

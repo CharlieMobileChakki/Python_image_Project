@@ -474,11 +474,12 @@ CRITICAL RULES:
      - Item 2: Matching bottom garment — classify dynamically by visually observed cut & ankle cuffs: choose `"palazzo"`, `"sharara"`, `"salwar"`, `"churidar"`, or `"pants"`, set matching `trouser_fit`, AND inspect ankle cuffs (`y = 0.78..0.98`) to record any hem embroidery/zari border in `pattern_and_embroidery.regions.bottom_border` (box [ymin=550..720, ymax=970..1000]). Never default wide palazzo pants to "churidar"!
      - Item 3 (ONLY if visibly worn/draped): "dupatta" for the matching Dupatta / Scarf (box tightly framing the dupatta drape).
      Set `is_part_of_ensemble: true`, `ensemble_role` ("upper_garment" | "lower_garment" | "dupatta" | "saree_body" | "blouse"), and shared `matching_set_id`.
+   - TRADITIONAL HEADWEAR: A visibly worn pagdi, turban, safa, or other distinct cloth headwrap is a separate product. Emit its own `headwear` garment entry and tight box around the wrapped fabric only; do not merge it into a kurta, waistcoat, or full outfit. When `target_garment` is `all`, inventory it alongside each distinct visible upper and lower garment. Use `ensemble_role: "headwear"` when it belongs to a coordinated set.
    - For Checked, Gingham, Plaid, Tartan, Striped, or Floral Printed Garments:
      Explicitly populate `pattern_and_embroidery` with `pattern_type`, `check_size` (micro / small / medium / large), `grid_orientation` (orthogonal / diagonal_bias), and `pattern_colors`, PLUS pocket pattern placement, spread/button-down collar, cuffs, and full vertical button placket.
 
 17. Allowed category values:
-   - For Apparel: "upper_clothes", "pants", "dress", "skirt", "saree", "lehenga", "dupatta", "churidar", "salwar", "palazzo", "sharara"
+   - For Apparel: "upper_clothes", "pants", "dress", "skirt", "saree", "lehenga", "dupatta", "churidar", "salwar", "palazzo", "sharara", "headwear"
    - For Neckwear / Accessories: "tie", "scarf", "stole", "shawl"
    - For Jewelry: "necklace", "ring", "earrings", "bangles"
 
@@ -2262,6 +2263,7 @@ def analyze_garment_and_build_prompts(
         )
 
     studio_styling = (custom_prompt or "").strip()
+    target_norm = (target_garment or "all").strip().lower()
     if allow_jewelry and studio_styling:
         cat = target_garment if target_garment and target_garment != "all" else "dress"
         return [
@@ -2276,14 +2278,16 @@ def analyze_garment_and_build_prompts(
 
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
     if not api_key:
+        if target_norm == "all":
+            raise RuntimeError("Cloth Studio needs vision analysis to count separate garments. Configure OPENAI_API_KEY and retry.")
         logger.warning("OPENAI_API_KEY is not set; using default garment prompt fallback.")
         return _fallback_garment_plan(target_garment, studio_styling)
 
     model_name = os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini").strip()
     base_url = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+    vision_timeout = max(10.0, float(os.getenv("OPENAI_VISION_TIMEOUT_SECONDS", "90")))
     b64_jpeg = _encode_image_for_vision(image_rgb, max_edge=2048, quality=95)
 
-    target_norm = (target_garment or "all").strip().lower()
     if target_norm == "upper_clothes":
         user_instruction = (
             "Analyze ONLY the UPPER-BODY garment (shirt, t-shirt, top, kurta, jacket) in this image. "
@@ -2327,16 +2331,21 @@ def analyze_garment_and_build_prompts(
             "   standalone necktie or bow tie adds a fourth entry. Inventory a visible waistcoat independently as well. "
             "   Base the count on visible pieces, including identifiable partly covered layers. Describe only the "
             "   selected garment in each entry and use its own tight box. "
+            "   TRADITIONAL HEADWEAR IS A SEPARATE PRODUCT: If a pagdi, turban, or safa is visible on the wearer's head, "
+            "   emit one additional entry with category 'headwear' and a box tightly around the wrapped cloth only. "
+            "   Do not omit it because it is worn, and never merge it into the waistcoat, kurta, or outfit. "
+            "   When a waistcoat, kurta, one bottom, and pagdi are all visibly present, output exactly four entries: "
+            "   waistcoat, kurta, that single bottom, and headwear. "
             "   CRITICAL ETHNIC SUIT / SINGLE OUTFIT EXTRACTION MANDATE: "
             "   - CASE A (Single One-Piece Outfit with Draped Dupatta — e.g. Floor-Length Anarkali Gown / Maxi Dress + Dupatta with NO separate pants/palazzo/salwar/skirt): "
             "     Emit ONE SINGLE entry ONLY: category 'dress', includes_dupatta: true, is_part_of_ensemble: false, box_2d framing BOTH the entire full-length outfit AND draped dupatta together! Describe both the gown/dress and the draped dupatta in garment_description. "
             "   - CASE B (Multi-Piece Indian Ethnic Suit — Kurta/Kameez + Palazzo/Sharara/Salwar/Churidar/Pants + optional Dupatta, OR Lehenga + Choli + Dupatta, OR Saree + Blouse): "
             "     Extract each distinct visible piece separately with its OWN PRECISE bounding box: "
             "       * Entry 1: Kurta / Tunic (category 'upper_clothes'), box_2d tightly around the kurta/torso [e.g. ymin=100..200, ymax=700..800]. "
-            "       * Entry 2: Matching Bottom (category 'palazzo' | 'sharara' | 'salwar' | 'churidar' | 'pants'), box_2d tightly around the lower legs and ankle hems [e.g. ymin=550..720, ymax=960..1000]! "
+            "       * Entry 2: The one physical matching bottom garment (choose exactly ONE category from 'palazzo', 'sharara', 'salwar', 'churidar', 'pajama', or 'pants'), box_2d tightly around waistband through ankle hems. Never emit multiple entries for alternative names of the same visible bottom. "
             "       * Entry 3 (if visibly worn): Dupatta / Scarf (category 'dupatta'), box_2d tightly around the draped dupatta fabric [e.g. ymin=150..200, ymax=850..950]! "
             "   STRICTLY IGNORE and DO NOT extract any casual/incidental jewelry (such as small rings on fingers, ear studs, thin bracelets, wrist threads) worn by the model. "
-            "   Allowed categories include 'dress', 'upper_clothes', 'pants', 'saree', 'lehenga', 'skirt', 'tie', 'scarf', 'dupatta'. "
+            "   Allowed categories include 'dress', 'upper_clothes', 'pants', 'pajama', 'headwear', 'saree', 'lehenga', 'skirt', 'tie', 'scarf', 'dupatta'. "
             + (
                 "2. STANDALONE JEWELRY SHOWCASE: ONLY if the photo is a dedicated macro jewelry showcase (NOT a casual accessory on a clothed person): "
                 "   - If a dedicated jewelry set (e.g. Necklace AND matching Earrings on display): return multiple entries (necklace, earrings, ring). "
@@ -2380,7 +2389,10 @@ def analyze_garment_and_build_prompts(
         "and leg openings. Never infer trouser legs from category alone. Distinguish shoulder cloths, scarves, "
         "veils and headwear by their structure and use. Do not call every drape a dupatta. If ambiguous, "
         "use a descriptive label and record uncertainty in unknown_attributes instead of guessing origin. "
-        "Give every item its own tight box_2d and detailed description. Inventory all visible components "
+        "Give every item its own tight box_2d and detailed description. Never copy any coordinates from schema examples. "
+        "For a worn full-body photo, the pagdi/headwear box must cover only the head textile, the upper garment boxes "
+        "must cover their own torso fabric, and the lower garment box must extend from its waistband to the ankle hems. "
+        "These boxes must be different when the visible products occupy different body regions. Inventory all visible components "
         "before writing descriptions so later layers are not omitted. For all-mode, reconcile the final garments "
         "array against every distinct visible layer at each opening. Emit each physical item once, even when "
         "its visible portions are disconnected by overlapping clothes. Use scarf for a standalone scarf and reserve "
@@ -2461,7 +2473,7 @@ def analyze_garment_and_build_prompts(
                 }})
 
     try:
-        with httpx.Client(timeout=35.0) as client:
+        with httpx.Client(timeout=vision_timeout) as client:
             resp = post_openai(
                 client, "garment_inventory",
                 f"{base_url}/chat/completions",
@@ -2497,7 +2509,13 @@ def analyze_garment_and_build_prompts(
                         'integer "drop_index" and "keep_index" from the indexed inventory. Map each duplicate '
                         'directly to the best-supported entry for that physical garment. Different labels, '
                         'sleeve guesses or crop extents can describe the same visible garment. Require separately '
-                        'traceable fabric boundaries before counting two garments of similar appearance. '
+                        'Require separately traceable fabric boundaries before counting two garments of similar appearance. '
+                        'In a kurta-pajama photo, churidar, salwar, pajama, and trousers can be alternate names '
+                        'for the same single lower garment; if their boxes and fabric boundaries overlap, keep '
+                        'only the best-supported entry. A visible pagdi, turban, or safa is a distinct headwear '
+                        'product; do not omit it as part of the wearer. '
+                        'Also verify every box against the pixels: headwear at the head, upper garments at the torso, '
+                        'and lower garments from waistband to hems. Never reuse example coordinates or one box for all entries. '
                         'Trace wrapped fabric across the waist and between legs. A bifurcated drape can resemble '
                         'trousers. If its continuous border or motifs lead back to a listed wrap with no separate '
                         'waistband or independent seams, mark the inferred lower garment as a duplicate of that wrap. '
@@ -2515,7 +2533,7 @@ def analyze_garment_and_build_prompts(
                 *payload["messages"][1]["content"][1:],
             ]
             try:
-                with httpx.Client(timeout=35.0) as client:
+                with httpx.Client(timeout=vision_timeout) as client:
                     audit_response = post_openai(
                         client, "garment_inventory_audit",
                         f"{base_url}/chat/completions",
@@ -2552,6 +2570,95 @@ def analyze_garment_and_build_prompts(
                         parsed["tie_visible"] = True
             except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
                 logger.warning("Cloth inventory audit unavailable. Using the initial inventory.")
+        if target_norm == "all" and image_rgb.height > image_rgb.width * 1.2:
+            labels_now = [str(item.get("recognized_label", "")).casefold() for item in items if isinstance(item, dict)]
+            categories_now = [str(item.get("category", "")).casefold() for item in items if isinstance(item, dict)]
+            has_traditional_headwear = any(
+                cat == "headwear" or any(word in label for word in ("pagdi", "turban", "safa"))
+                for cat, label in zip(categories_now, labels_now)
+            )
+            has_kurta = any(any(word in label for word in ("kurta", "kurti", "kameez")) for label in labels_now)
+            lower_categories = {"pants", "trousers", "jeans", "churidar", "salwar", "pajama", "pyjama", "palazzo", "sharara", "gharara"}
+            has_lower = any(cat in lower_categories for cat in categories_now)
+            if has_traditional_headwear and has_kurta and not has_lower:
+                logger.info("Running targeted lower-body check for a headwear + kurta inventory missing bottoms.")
+                width, height = image_rgb.size
+                lower_top = round(height * 0.62)
+                lower_crop = image_rgb.crop((0, lower_top, width, height))
+                lower_b64 = _encode_image_for_vision(lower_crop, max_edge=1536, quality=95)
+                lower_check = {
+                    "model": model_name,
+                    "temperature": 0.0,
+                    "max_tokens": 1600,
+                    "response_format": {"type": "json_object"},
+                    "messages": [
+                        {"role": "system", "content": "You inventory distinct physical clothing products from photos."},
+                        {"role": "user", "content": [
+                            {"type": "text", "text": (
+                                "This is a close crop from the lower torso to the shoes of a person wearing a "
+                                "kurta and pagdi. Check specifically for the separate pajama, salwar, churidar, "
+                                "or trouser. Return JSON {\"garments\": []}. If a separate stitched lower garment "
+                                "is visible below the kurta, return exactly one entry; category must be one of "
+                                "'pajama', 'salwar', 'churidar', or 'pants'. Include recognized_label, "
+                                "garment_description, and tight box_2d normalized to THIS CROP. Do not return the "
+                                "kurta or shoes, and do not list alternate names for the same garment. If absent, "
+                                "return an empty list."
+                            )},
+                            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{lower_b64}", "detail": "high"}},
+                        ]},
+                    ],
+                }
+                try:
+                    with httpx.Client(timeout=vision_timeout) as client:
+                        lower_response = post_openai(
+                            client, "garment_lower_body_check", f"{base_url}/chat/completions",
+                            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                            json=lower_check,
+                        )
+                        lower_response.raise_for_status()
+                    lower_items = json.loads(lower_response.json()["choices"][0]["message"]["content"]).get("garments", [])
+                    additions = []
+                    for item in lower_items if isinstance(lower_items, list) else []:
+                        if not isinstance(item, dict) or not item.get("recognized_label") or not item.get("garment_description"):
+                            continue
+                        lower_category = str(item.get("category", "")).strip().casefold()
+                        if lower_category in {"lower garment", "lower clothes", "bottom", "bottom garment"}:
+                            lower_category = "pajama"
+                        if not lower_category:
+                            lower_description = " ".join((
+                                str(item.get("recognized_label", "")), str(item.get("garment_description", "")),
+                            )).casefold()
+                            for term, normalized in (
+                                ("pajama", "pajama"), ("pyjama", "pajama"), ("salwar", "salwar"),
+                                ("churidar", "churidar"), ("palazzo", "palazzo"), ("sharara", "sharara"),
+                                ("trouser", "pants"), ("pants", "pants"),
+                            ):
+                                if term in lower_description:
+                                    lower_category = normalized
+                                    break
+                        if lower_category not in lower_categories or not reference_box_pixels(image_rgb, item.get("box_2d"), min_size=8):
+                            continue
+                        additions.append({**item, "category": lower_category})
+                    for item in additions:
+                        crop_box = item.get("box_2d")
+                        if isinstance(crop_box, list) and len(crop_box) == 4:
+                            crop_y1, crop_x1, crop_y2, crop_x2 = crop_box
+                            item["box_2d"] = [
+                                round((lower_top + (height - lower_top) * crop_y1 / 1000) * 1000 / height),
+                                crop_x1,
+                                round((lower_top + (height - lower_top) * crop_y2 / 1000) * 1000 / height),
+                                crop_x2,
+                            ]
+                    items.extend(additions[:1])
+                    if not additions:
+                        logger.warning(
+                            "Targeted lower-body check returned no usable item (raw_count=%s, categories=%s).",
+                            len(lower_items) if isinstance(lower_items, list) else "invalid",
+                            [str(entry.get("category", "")) for entry in lower_items if isinstance(entry, dict)]
+                            if isinstance(lower_items, list) else [],
+                        )
+                except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
+                    logger.warning("Targeted lower-body inventory check failed; keeping verified garments only.")
         if not allow_jewelry and target_norm in {"all", "tie"} and isinstance(items, list):
             confirmed_items = []
             seen_tie_bounds = set()
@@ -2593,6 +2700,11 @@ def analyze_garment_and_build_prompts(
                         family = "padded_outerwear"
                     elif cut in {"sweater", "pullover", "jumper"} and descriptor:
                         family = "knitwear"
+                    elif cut in {"pants", "trousers", "trouser", "salwar", "churidar", "pajama", "pyjama", "palazzo", "sharara", "gharara"}:
+                        # Vision may name the same visible lower garment by two
+                        # regional/cut labels. Collapse only matching-label,
+                        # near-identical lower boxes; preserve visibly separate layers.
+                        family = "lower_garment"
                     key = (family, descriptor)
                     if family:
                         prior_bounds = localized_labels.setdefault(key, [])
@@ -2604,7 +2716,7 @@ def analyze_garment_and_build_prompts(
         items = _consolidate_single_outfit_with_dupatta(items, target_norm=target_norm)
         results: list[dict[str, Any]] = []
 
-        APPAREL_CATS = {"dress", "upper_clothes", "pants", "skirt", "saree", "lehenga", "tie", "dupatta", "scarf", "stole", "shawl", "churidar", "salwar", "palazzo", "sharara", "gharara", "pyjama", "pajama"}
+        APPAREL_CATS = {"dress", "upper_clothes", "pants", "skirt", "saree", "lehenga", "tie", "dupatta", "scarf", "stole", "shawl", "churidar", "salwar", "palazzo", "sharara", "gharara", "pyjama", "pajama", "headwear"}
         LOWER_CAT_FAMILY = {"pants", "trousers", "jeans", "chinos", "shorts", "churidar", "salwar", "palazzo", "sharara", "gharara", "pyjama", "pajama", "skirt"}
         UPPER_CAT_FAMILY = {"upper_clothes", "kurta", "kurti", "shirt", "tshirt", "t-shirt", "jacket", "coat", "blazer", "top", "blouse", "vest", "waistcoat", "hoodie"}
         JEWELRY_CATS = {"necklace", "ring", "earrings", "bangles"}
@@ -2887,6 +2999,8 @@ def analyze_garment_and_build_prompts(
         raise
     except Exception as exc:
         logger.warning("ChatGPT Vision prompt generation failed (%s); using fallback prompt.", exc)
+        if target_norm == "all":
+            raise RuntimeError("Could not inventory all visible garments. Please retry when vision analysis is available.") from exc
         return _fallback_garment_plan(target_garment, studio_styling)
 
 

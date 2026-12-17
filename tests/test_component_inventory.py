@@ -42,6 +42,68 @@ def test_vision_inventory_preserves_all_independent_components(monkeypatch, comp
     assert all(plan["studio_styling"] == "Use soft catalog lighting." for plan in plans)
 
 
+def test_pagdi_kurta_waistcoat_pajama_remain_four_standalone_outputs(monkeypatch, tmp_path):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr(studio_pipeline, "OUTPUT_DIR", tmp_path)
+    source = Image.new("RGB", (512, 768), "white")
+    garments = [
+        ("headwear", "Navy pagdi", [5, 300, 155, 700]),
+        ("upper_clothes", "Navy waistcoat", [180, 220, 610, 790]),
+        ("upper_clothes", "Cream kurta", [190, 235, 700, 770]),
+        ("pajama", "Cream pajama", [680, 300, 980, 700]),
+    ]
+    plans = [
+        {"category": category, "recognized_label": label, "garment_description": label,
+         "box_2d": bounds, "prompt_source": "openai:test", "item_count": None}
+        for category, label, bounds in garments
+    ]
+    rendered = Image.new("RGB", (2048, 2048), "white")
+    with (
+        patch.object(studio_pipeline, "analyze_garment_and_build_prompts", return_value=plans),
+        patch.object(studio_pipeline, "generate_image_via_flux1", return_value=(rendered, {})) as generate,
+        patch.object(studio_pipeline, "validate_product_output", return_value={"verified": True}) as validate,
+    ):
+        result = studio_pipeline.execute_studio_generation(source, "pagdi-four-items")
+
+    assert result["outfit_group"] is None
+    assert result["total_garments"] == result["total_detected"] == generate.call_count == 4
+    assert all(call.kwargs["expected_count"] == 1 for call in validate.call_args_list)
+    assert [item["recognized_label"] for item in result["garments"]] == [label for _, label, _ in garments]
+    headwear_request = next(call.kwargs for call in generate.call_args_list if "Navy pagdi" in call.kwargs["prompt"])
+    assert "Isolate exactly one standalone headwear item" in headwear_request["prompt"]
+
+
+def test_all_items_fails_instead_of_silently_returning_one_fallback_item(monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    with pytest.raises(RuntimeError, match="needs vision analysis to count separate garments"):
+        analyze_garment_and_build_prompts(Image.new("RGB", (64, 96)), target_garment="all")
+
+
+def test_pagdi_kurta_inventory_rechecks_visible_missing_pajama(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    existing = [
+        {"category": "headwear", "recognized_label": "Blue pagdi", "garment_description": "Blue pagdi", "box_2d": [5, 300, 160, 700]},
+        {"category": "upper_clothes", "recognized_label": "Navy waistcoat", "garment_description": "Navy waistcoat", "box_2d": [180, 220, 600, 790]},
+        {"category": "upper_clothes", "recognized_label": "Cream kurta", "garment_description": "Cream kurta", "box_2d": [180, 240, 720, 760]},
+    ]
+    responses = []
+    for result in (
+        {"garments": existing},
+        {"missing_garments": [], "duplicate_entries": []},
+        {"garments": [{"category": "", "recognized_label": "Cream pajama",
+                       "garment_description": "Cream straight pajama trousers", "box_2d": [680, 300, 980, 700]}]},
+    ):
+        response = MagicMock()
+        response.json.return_value = {"choices": [{"message": {"content": json.dumps(result)}}]}
+        responses.append(response)
+    with patch("app.core.studio.prompts.httpx.Client") as client:
+        client.return_value.__enter__.return_value.post.side_effect = responses
+        plans = analyze_garment_and_build_prompts(Image.new("RGB", (256, 384)), target_garment="all")
+
+    assert [plan["category"] for plan in plans] == ["headwear", "upper_clothes", "upper_clothes", "pajama"]
+    assert plans[-1]["recognized_label"] == "Cream pajama"
+
+
 @pytest.mark.parametrize(("tie_visible", "tie_box", "expected_count"), [
     (False, [190, 460, 500, 540], 3),
     (True, None, 3),
