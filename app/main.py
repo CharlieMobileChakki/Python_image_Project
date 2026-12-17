@@ -33,6 +33,7 @@ from app.core.studio.direct_cloth import reconstruction_router
 from app.core.studio.routes import router as api_router
 from app.core.test_lab.routes import test_lab_router
 from app.core.tryon.routes import virtual_tryon_router
+from app.core.tryon.pose_catalog import pose_catalog_router
 from app.integrations.flux1.client import FLUX1_MODEL_LABEL, FLUX1_PARALLEL_JOBS, is_flux1_configured
 from app.integrations.mongodb import database_connection
 from app.integrations.prompt_store import capture_request_prompts, prepare_prompt_collections
@@ -96,6 +97,7 @@ app.add_middleware(
 app.include_router(api_router, prefix="/api")
 app.include_router(reconstruction_router, prefix="/api")
 app.include_router(virtual_tryon_router, prefix="/api")
+app.include_router(pose_catalog_router, prefix="/api")
 app.include_router(avatar_router, prefix="/api")
 app.include_router(test_lab_router, prefix="/api")
 

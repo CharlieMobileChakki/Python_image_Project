@@ -1,5 +1,9 @@
 # Arangtik Garment AI — Direct 2048×2048 Studio Generator
 
+## Admin pose catalog integration
+
+The Node backend uses `POST /api/admin/poses/analyze` when an admin adds a new pose image. It requires `X-Pose-Management-Key` to match the server-side `POSE_MANAGEMENT_API_KEY` and returns one reusable prompt. During later `POST /api/virtual-tryon` requests, the backend sends the saved image through the existing `pose` multipart field and the saved direction through the new optional `pose_prompt` field. When `pose_prompt` is present, Python skips repeat pose-reference eligibility analysis, observation, and pose planning; other try-on analysis and output quality checks remain unchanged. See the backend [pose integration contract](../Arangtik/Arangtik_backend/POSE_MANAGEMENT_API.md) for the app-facing API and deployment setup.
+
 FastAPI and web UI that use **ChatGPT Vision** for photo analysis and **Seedream 5.0 Flash via Flux1.ai** for image generation. Jewelry defaults to a local cutout and offers Seedream as a separate option.
 
 ## Stack

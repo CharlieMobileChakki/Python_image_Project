@@ -312,6 +312,7 @@ def process_virtual_tryon_pipeline(
     seed: int | None = None,
     photography_style: str = "auto",
     pose_preference: str = "auto",
+    pose_prompt: str | None = None,
     quality_preset: str = "auto",
     *,
     pose_variant: int | None = None,
@@ -460,6 +461,7 @@ def process_virtual_tryon_pipeline(
             framing=outfit.framing,
             pose_diagnostics=pose_diagnostics,
             pose_reference=pose_reference,
+            saved_pose_prompt=pose_prompt,
             visual_subject=avatar_rgb,
             visual_products=products,
             visual_context={

@@ -1055,6 +1055,7 @@ def plan_outfit_pose(
     framing: str = "",
     pose_diagnostics: dict[str, Any] | None = None,
     pose_reference: Image.Image | None = None,
+    saved_pose_prompt: str | None = None,
     visual_subject: Image.Image | None = None,
     visual_products: list[Image.Image] | None = None,
     visual_context: dict[str, Any] | None = None,
@@ -1072,6 +1073,14 @@ def plan_outfit_pose(
     }
     if pose_diagnostics is not None:
         pose_diagnostics.update(status="unavailable", candidates=[])
+    if saved_pose_prompt and saved_pose_prompt.strip():
+        direction = saved_pose_prompt.strip()[:2000]
+        if pose_diagnostics is not None:
+            pose_diagnostics.update(
+                status="saved_pose", reference_cues=direction,
+                reference_head_to_floor=False, reference_footwear_visible=False,
+            )
+        return {"direction": direction, "source": "saved_pose_catalog"}
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
     if not api_key:
         return fallback

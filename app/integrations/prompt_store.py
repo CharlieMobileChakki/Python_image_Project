@@ -38,6 +38,7 @@ _FEATURES = {
     "qwen_image_endpoint": "cloth",
     "jewelry_studio_endpoint": "jewellery",
     "virtual_tryon": "tryon",
+    "analyze_pose": "tryon",
 }
 
 

@@ -5,6 +5,7 @@ import asyncio
 from hashlib import sha256
 import json
 import logging
+import os
 from time import monotonic
 from typing import Any
 
@@ -72,6 +73,8 @@ async def virtual_tryon(
     occasion: str = Form("smart_casual", description="Target styling occasion."),
     photography_style: str = Form("auto", description="Photography aesthetic: auto, premium_studio, editorial_lookbook, natural_casual, traditional_royal, streetwear_lifestyle."),
     pose_preference: str = Form("auto", description="Pose style: auto (natural contrapposto), relaxed_casual, confident_executive, traditional_graceful, classic_catalog."),
+    pose_prompt: str | None = Form(None, max_length=2000, description="Saved pose direction from the admin pose catalog; skips repeat pose analysis."),
+    x_pose_management_key: str | None = Header(None),
     quality: str = Form("auto", description="Quality preset: auto (1536x2048 by default; configurable via TRYON env settings), high (1536x2048), ultra (1696x2528), standard (832x1152)."),
     custom_prompt: str | None = Form(None, description="Optional extra styling prompt note."),
     include_base64: bool = Form(True),
@@ -105,7 +108,14 @@ async def virtual_tryon(
     if pose is not None:
         try:
             bind_prompt(category="pose", item_id="pose", source_image_key="pose_001")
-            pose_bytes = await validate_and_read_image(pose)
+            if pose_prompt and pose_prompt.strip():
+                expected_key = os.getenv("POSE_MANAGEMENT_API_KEY", "").strip()
+                if not expected_key or x_pose_management_key != expected_key:
+                    raise HTTPException(status_code=401, detail="Saved pose integration authorization failed.")
+                from app.core.http import _read_image_upload
+                pose_bytes = await _read_image_upload(pose)
+            else:
+                pose_bytes = await validate_and_read_image(pose)
         finally:
             await pose.close()
     bind_prompt(source_image_count=1 + len(garment_entries) + len(accessory_entries) + (1 if pose_bytes is not None else 0))
@@ -128,6 +138,7 @@ async def virtual_tryon(
                 seed=seed,
                 photography_style=photography_style,
                 pose_preference=pose_preference,
+                pose_prompt=pose_prompt,
                 quality_preset=quality,
                 pose_reference_bytes=pose_bytes,
                 **({"generation_key": generation_key} if generation_key else {}),
@@ -145,6 +156,7 @@ async def virtual_tryon(
                  for item in garment_entries + accessory_entries],
                 occasion, custom_prompt, public_base, include_base64, seed,
                 photography_style, pose_preference, quality,
+                pose_prompt,
             ]).encode()).digest()
             generation_key = sha256(f"virtual-tryon:{idempotency_key}".encode()).hexdigest()
             jobs = getattr(request.app.state, "tryon_requests", None)
