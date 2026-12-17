@@ -65,6 +65,7 @@ async def virtual_tryon(
     outerwears: list[UploadFile] | None = File(None, description="Optional outerwear garments (blazers, jackets, coats)."),
     neckwears: list[UploadFile] | None = File(None, description="Optional neckwear garments (neckties, bowties, ties)."),
     drapes: list[UploadFile] | None = File(None, description="Optional draping garments (dupatta, odhni, chunni, stole, shawl, scarf)."),
+    headwear: list[UploadFile] | None = File(None, description="Optional headwear garments (turbans, pagris, safas, headwraps)."),
     accessories: list[UploadFile] | None = File(None, description="Optional accessories (watch, shoes, sunglasses, bag, jewelry)."),
     pose: UploadFile | None = File(None, description="Optional pose reference image whose body posture and framing should be matched."),
     max_combinations: int = Form(1, ge=1, le=4, description="Legacy look count. Each try-on generates at most one image."),
@@ -89,6 +90,7 @@ async def virtual_tryon(
         + await _read_upload_group(tops, role_hint="top", max_items=6)
         + await _read_upload_group(neckwears, role_hint="neckwear", max_items=4)
         + await _read_upload_group(drapes, role_hint="drape", max_items=4)
+        + await _read_upload_group(headwear, role_hint="headwear", max_items=4)
         + await _read_upload_group(bottoms, role_hint="bottom", max_items=6)
         + await _read_upload_group(garments, role_hint="auto", max_items=8)
     )[:12]

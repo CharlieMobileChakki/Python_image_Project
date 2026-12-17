@@ -23,11 +23,11 @@ def build_tryon_prompt(outfit: OutfitPlan, wardrobe: dict, pose: str, occasion: 
     )
     lines = [
         "Create a believable photograph of the same person in <image1> wearing the specified products. "
-        "Preserve facial structure, age, skin tone, hairline, hairstyle, facial hair, visible facial marks and recognizable expression. "
+        "Preserve this exact person's facial identity from the avatar: facial structure, age, skin tone, hairline, hairstyle, facial hair, visible facial marks, glasses and recognizable expression. Do not substitute a different person, mannequin, or blank face. "
         + head_direction + "Keep neck, shoulders, skin texture, focus and lighting continuous. "
         "Preserve visible build. Where unseen, use plausible anatomy. Remove avatar borders and decorations.",
         outfit.framing,
-        "Use the numbered product images exactly. Ignore their wearers and background. Preserve color, texture, "
+        "Use EVERY numbered garment reference listed below exactly once in its stated role; do not omit, substitute, merge, or invent any selected item. Ignore garment-photo wearers and backgrounds. Replace the avatar's original clothing wherever a selected garment covers that body area. Preserve each product's color, texture, "
         "pattern, logo, neckline, closure, fit, sleeve and hem. Layer selected pieces according to their listed roles. "
         "Add only minimal necessary coverage, explicitly planned shoes and the designated pose prop, if present.",
     ]
@@ -76,6 +76,8 @@ def build_tryon_prompt(outfit: OutfitPlan, wardrobe: dict, pose: str, occasion: 
     if outfit.preserved_clothing:
         clothing = ", ".join(f"{slot} ({description[:45]})" for slot, description in outfit.preserved_clothing.items())
         lines.append(f"Retain visible, compatible original clothing: {clothing}.")
+    if any(item.get("role") == "headwear" for item in outfit.items):
+        lines.append("Wear each selected headwear item on the avatar's head in its culturally and physically correct wrapped position. Keep the original face, glasses, and hairline visible and unchanged.")
     if "top" in outfit.preserved_clothing and any(item["role"] == "outerwear" for item in outfit.items):
         lines.append("Keep the visible original shirt and its coverage under the new outerwear.")
     if outfit.unknown_slots:
@@ -198,7 +200,12 @@ def build_qwen_tryon_prompt(
         g_title = g.get("title") or f"Garment ({g.get('role', 'apparel')})"
         g_role = g.get("role", "apparel")
 
-        if g_role == "drape":
+        if g_role == "headwear":
+            garment_clauses.append(
+                f"Wear the authentic {g_title} from {tag} correctly on the model's head as headwear, preserving its exact wrap, folds, color and silhouette: "
+                f"colors {g_colors}; design: {g_patterns}. EXACT FABRIC TEXTURE LOCK: {tex}{finish_str}{stitch_str}. {logo_instruction}"
+            )
+        elif g_role == "drape":
             garment_clauses.append(
                 f"Drape the authentic {g_title} from {tag} gracefully across the model's shoulder and cascading down over the arm and side: "
                 f"colors {g_colors}; silhouette & drape: {g_patterns}. "

@@ -77,7 +77,7 @@ _WOMEN_ITEM_HINTS = (
     "blouse", "gown", "kurti", "salwar", "dupatta", "chunni", "odhni", "skirt", "nose ring", "maang tikka",
 )
 _MEN_ITEM_HINTS = ("necktie", "bowtie", "bow tie", "mens kada", "cufflink")
-_ROLE_SORT_ORDER = {"outerwear": 0, "top": 1, "neckwear": 2, "drape": 3, "bottom": 4, "full_outfit": 5}
+_ROLE_SORT_ORDER = {"outerwear": 0, "top": 1, "neckwear": 2, "drape": 3, "bottom": 4, "headwear": 5, "full_outfit": 6}
 _CASCADE_PATH = Path(__file__).resolve().parent.parent / "assets" / "haarcascade_frontalface_default.xml"
 _cascade_lock = Lock()
 _cascade = None
@@ -86,7 +86,7 @@ _cascade = None
 def _infer_garment_role(item: dict[str, Any], idx: int, total: int) -> str:
     """Infer garment role from explicit upload hint, filename keywords, or upload order."""
     hint = str(item.get("role_hint") or "auto").strip().lower()
-    if hint in ("top", "bottom", "full_outfit", "outerwear", "neckwear", "drape"):
+    if hint in ("top", "bottom", "full_outfit", "outerwear", "neckwear", "drape", "headwear"):
         return hint
     fname = str(item.get("filename") or "").lower()
     fname_clean = re.sub(r'[^a-zA-Z0-9]+', ' ', fname)
@@ -94,6 +94,8 @@ def _infer_garment_role(item: dict[str, Any], idx: int, total: int) -> str:
         return "full_outfit"
     if any(k in fname_clean.split() for k in ("dress", "gown", "saree", "sari", "lehenga", "jumpsuit")) and "dress shirt" not in fname_clean:
         return "full_outfit"
+    if bool(re.search(r'\b(turban|pagri|pagdi|safa|pagh|headwrap)\b', fname_clean)):
+        return "headwear"
     if any(k in fname for k in _DRAPE_HINTS) or bool(re.search(r'\b(dupatta|chunni|odhni|stole|shawl|scarf|wrap|chadar)\b', fname_clean)):
         return "drape"
     if any(k in fname for k in _NECKWEAR_HINTS) or bool(re.search(r'\b(tie|necktie|bowtie|neckwear|cravat|ascot)\b', fname_clean)):
@@ -125,6 +127,8 @@ def _normalize_role(raw_role: str | None, fallback: str) -> str:
         return "bottom"
     if val in ("full_outfit", "dress", "outfit", "one_piece", "saree", "lehenga"):
         return "full_outfit"
+    if val in ("headwear", "turban", "pagri", "pagdi", "safa", "headwrap"):
+        return "headwear"
     return fallback
 
 
@@ -640,6 +644,8 @@ def _analyze_garment_single(
             resolved_role = "bottom"
         elif hint == "auto" and lower_wrap and role_raw == "drape" and not {"top", "bottom"} <= component_roles:
             resolved_role = "bottom"
+        elif bool(re.search(r'\b(turban|pagri|pagdi|safa|pagh|headwrap)\b', primary_title)):
+            resolved_role = "headwear"
         elif {"top", "bottom"} <= component_roles or _normalize_role(role_raw, fallback["role"]) == "full_outfit" or (
             any(word in primary_title.split() for word in ("dress", "gown", "saree", "sari", "lehenga", "jumpsuit"))
             and "dress shirt" not in primary_title

@@ -2,7 +2,7 @@ GARMENT_ANALYSIS_SYSTEM_PROMPT = """You are a master e-commerce textile, fabric 
 
 Classify:
 Ignore incidental bags, props and other styling items in the garment photo. Inventory only the intended garment or complete clothing set.
-- `role`: "top" | "bottom" | "full_outfit" | "outerwear" | "neckwear" | "drape" (honor caller `role_hint` if valid unless clearly contradicted; neckties, bowties, ties, and cravats must be classified as "neckwear"; dupattas, chunnis, odhnis, stoles, shawls, and flowing scarves must be classified as "drape"; kurtas, kurtis, tunics, shirts, blouses -> "top"; salwars, churidars, palazzos, pants, skirts, jeans -> "bottom").
+- `role`: "top" | "bottom" | "full_outfit" | "outerwear" | "neckwear" | "drape" | "headwear" (honor caller `role_hint` if valid unless clearly contradicted; turbans, pagris, pagdis, safas, and headwraps must be "headwear"; neckties, bowties, ties, and cravats must be "neckwear"; dupattas, chunnis, odhnis, stoles, shawls, and flowing scarves must be "drape"; kurtas, kurtis, tunics, shirts, blouses -> "top"; salwars, churidars, palazzos, pants, skirts, jeans -> "bottom").
 - `target_gender`: "men" | "women" | "unisex" (e.g., sarees, lehengas, female kurtis/crop-tops/gowns, dupattas -> "women"; standard t-shirts, jeans, chinos, hoodies -> "unisex" unless tailored distinctively for "men" or "women").
 
 Report only visible evidence. Do not guess exact fiber composition, branding or unseen construction.
