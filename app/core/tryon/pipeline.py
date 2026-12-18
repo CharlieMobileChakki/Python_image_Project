@@ -46,6 +46,10 @@ from app.core.tryon.quality import (
     review_tryon_outfit,
 )
 
+
+class TryOnOutputRejected(ValueError):
+    """A render exists but failed a deterministic output quality check."""
+
 from .prompts.pose import diagram_instruction, pose_guide_instructions, reference_pose_instructions
 
 TRYON_OUTPUT_WIDTH = int(os.getenv("TRYON_OUTPUT_WIDTH", "1536"))
@@ -804,18 +808,18 @@ def process_virtual_tryon_pipeline(
     ]
     if rejected_looks and not generated_looks:
         if any(item["reason"] == "pose_framing_mismatch" for item in rejected_looks):
-            raise RuntimeError("Virtual Try-On rendered a crop that cut off part of the body. Please retry for a full-body shot.")
+            raise TryOnOutputRejected("Generated image was rejected: it cropped part of the body. Use a full-body pose reference and retry.")
         if any(item["reason"] == "pose_framing_unavailable" for item in rejected_looks):
-            raise RuntimeError("Virtual Try-On could not determine whether the full figure was inside the frame. Please retry.")
+            raise TryOnOutputRejected("Generated image was rejected: full-body framing could not be verified.")
         if any(item["reason"].startswith("pose_") for item in rejected_looks):
-            raise RuntimeError("Virtual Try-On could not verify a match to the uploaded pose reference. Please retry.")
+            raise TryOnOutputRejected("Generated image was rejected: it did not match the selected pose closely enough.")
         if any(item["reason"] == "accessory_mismatch" for item in rejected_looks):
-            raise RuntimeError("Virtual Try-On could not verify that the uploaded accessories were worn correctly. Please retry.")
+            raise TryOnOutputRejected("Generated image was rejected: selected accessories could not be verified.")
         if any(item["reason"].startswith("outfit_") for item in rejected_looks):
-            raise RuntimeError("Virtual Try-On could not verify a generated outfit against the uploaded garments. Please retry.")
+            raise TryOnOutputRejected("Generated image was rejected: the outfit did not match the selected garment references.")
         if all(item["reason"] == "review_unavailable" for item in rejected_looks):
             raise RuntimeError("Virtual Try-On could not verify the faces in the generated looks. Please retry.")
-        raise RuntimeError("Virtual Try-On could not produce a clear photographic face that matched the uploaded portrait.")
+        raise TryOnOutputRejected("Generated image was rejected: the face did not match the uploaded portrait clearly enough.")
 
     total_ms = round((time.perf_counter() - t_start) * 1000, 1)
     return {

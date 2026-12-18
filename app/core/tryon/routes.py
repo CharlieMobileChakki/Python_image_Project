@@ -14,7 +14,7 @@ from fastapi.responses import Response
 from app.integrations.prompt_store import bind_prompt, run_with_prompts
 
 from app.core.http import _resolve_base_url, get_semaphore, validate_and_read_image
-from app.core.tryon.pipeline import process_virtual_tryon_pipeline
+from app.core.tryon.pipeline import TryOnOutputRejected, process_virtual_tryon_pipeline
 from app.schemas import VirtualTryOnResponse
 
 logger = logging.getLogger(__name__)
@@ -182,6 +182,9 @@ async def virtual_tryon(
             result = await asyncio.shield(task)
     except HTTPException:
         raise
+    except TryOnOutputRejected as exc:
+        logger.warning("Virtual try-on output rejected by quality review: %s", exc)
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
