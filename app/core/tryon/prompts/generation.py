@@ -105,6 +105,33 @@ def build_tryon_prompt(outfit: OutfitPlan, wardrobe: dict, pose: str, occasion: 
         return len(format_flux_prompt("\n".join(items)))
 
     if wire_length(lines) > character_limit:
+        # Keep baseline requests inside Flux's 3K prompt cap while preserving the
+        # identity, framing, garment references, footwear policy, and pose cues.
+        compact = [
+            "Photograph the same person in <image1>; preserve recognizable face, age, skin tone, hair, facial hair, glasses, and expression. Keep natural skin texture and proportions.",
+            outfit.framing[:500],
+            "Use every numbered garment reference exactly once in its stated role. Ignore the garment photo wearer. Preserve each item's color, print, embroidery, cut, neckline, sleeves, and hem; replace covered source clothing. Do not invent extra garments.",
+        ]
+        if face_reference is not None:
+            compact.append(f"<image{face_reference}> is a face identity reference only.")
+        for index, item in enumerate(outfit.items + outfit.accessories, 2):
+            kind = item.get("layer", "garment") if index < len(outfit.items) + 2 else "accessory"
+            compact.append(f"<image{index}> {kind}: {item.get('title', 'selected item')[:55]}.")
+        if outfit.footwear.source != "not_required":
+            compact.append(f"{outfit.footwear.visibility}. Do not shorten or raise a long hem to expose shoes.")
+        compact.append("Pose: " + pose[:550])
+        if photography_direction:
+            compact.append("Photo: " + " ".join(photography_direction.values())[:220])
+        if photography.strip() and photography.strip().lower() != "auto":
+            compact.append(f"Style: {photography[:60]}.")
+        if custom_prompt:
+            compact.append(f"Extra direction: {custom_prompt[:100]}.")
+        if wire_length(compact) > character_limit:
+            compact[-1] = compact[-1][: max(0, character_limit // 8)]
+        if wire_length(compact) > character_limit:
+            compact = compact[:3] + compact[3:-1] + ["Pose: match the full-body pose reference; keep the whole figure in frame."]
+        lines = compact
+    if wire_length(lines) > character_limit:
         raise ValueError("The selected Try-On plan exceeds the model prompt budget.")
     for detail in details:
         if wire_length([*lines, detail]) <= character_limit:
