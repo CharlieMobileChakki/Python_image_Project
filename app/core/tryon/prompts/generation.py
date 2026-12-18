@@ -23,7 +23,8 @@ def build_tryon_prompt(outfit: OutfitPlan, wardrobe: dict, pose: str, occasion: 
     )
     lines = [
         "Create a believable photograph of the same person in <image1> wearing the specified products. "
-        "Preserve this exact person's facial identity from the avatar: facial structure, age, skin tone, hairline, hairstyle, facial hair, visible facial marks, glasses and recognizable expression. Do not substitute a different person, mannequin, or blank face. "
+        "Preserve this exact person's recognizable identity, age, skin tone, hairline, hairstyle, facial hair, visible facial marks, glasses and expression. Do not substitute a different person, mannequin, or blank face. "
+        "Give the face a clean, naturally polished finish: reduce temporary blemishes and harsh shine while retaining pores and real skin texture. A subtly leaner look with gently defined cheeks and jaw is welcome, but keep the person's distinctive proportions and avoid hollow cheeks, a sharp V-shaped jaw, or a different identity. "
         + head_direction + "Keep neck, shoulders, skin texture, focus and lighting continuous. "
         "Preserve visible build. Where unseen, use plausible anatomy. Remove avatar borders and decorations.",
         outfit.framing,
@@ -352,7 +353,7 @@ def build_qwen_tryon_prompt(
     sections = [
         (
             "REFERENCE AUTHORITY: Image1 supplies only the person's identity. Follow the listed garments, accessories and any specified black base layers. "
-            "Preserve facial width, cheek volume, eye spacing, lip anatomy, visible tooth arrangement, "
+            "Preserve recognizable facial identity, eye spacing, lip anatomy, visible tooth arrangement, "
             "natural asymmetry, skin undertone and source expression. Do not substitute a similar-looking model. "
             "PRODUCT LOCK: Preserve each garment's hem length, sleeve coverage, neckline, waist placement, "
             "skirt flare, border width and motif layout. A floor-length gown must not become a calf-length dress. "
@@ -378,11 +379,8 @@ def build_qwen_tryon_prompt(
             "but STRICTLY DISREGARD AND OMIT ANY CIRCULAR HALO BADGES, DOODLE ICONS, OR GRAPHIC CARD BORDERS in the final try-on output. "
             "The model must be seamlessly rendered in a pristine, continuous, photorealistic studio cyclorama backdrop wearing the requested garments. "
             f"{glasses_directive} "
-            "MANDATORY NATURAL FACIAL VOLUME & FULL CHEEK STRUCTURE LOCK (ABSOLUTELY NO ARTIFICIAL FACIAL SLIMMING): "
-            "Preserve the EXACT facial width, cheek fullness, jawline contour, and authentic youthful facial volume of <image1>. "
-            "CRITICAL: ABSOLUTELY DO NOT slim or narrow the face! DO NOT carve a sharp V-line jaw, DO NOT hollow out the cheeks into a skinny runway model, "
-            "and DO NOT elongate the chin! If the person in <image1> has soft, round, youthful cheeks, the generated model MUST have the EXACT SAME soft, round cheeks, "
-            "same face proportions, same cheek volume, and same authentic eye shape without any beautification filters or facial slimming. "
+            "NATURAL FACE CLEANUP: Give the same person a clear, well-lit, naturally polished face. Reduce temporary blemishes and harsh shine without erasing freckles, moles, fine lines, facial hair or pores. A very subtle slimmer appearance and gentle cheek/jaw definition are welcome; keep the recognizable bone structure and proportions. "
+            "Never hollow the cheeks, create a sharp V-line jaw, elongate the chin, or apply a heavy beauty filter. The result must remain unmistakably the person in <image1>. "
             "Keep the model's face and eyes in crisp optical focus at full resolution, with natural skin microtexture and individual hair strands. "
             "Render perfectly sharp, glossy pupils with crisp specular catchlights, clearly defined individual eyelashes, sharp eyebrow hairs, "
             "clean mustache/stubble follicle texture, and natural smooth skin pores without blurriness, pixelation, noisy grain, or waxy smoothing. "
