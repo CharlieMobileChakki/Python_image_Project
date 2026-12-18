@@ -125,21 +125,27 @@ REFERENCE_POSE_CHECKS = (
     "Compare the body position independently of framing. A trouser cuff covering an ankle does not hide "
     "foot placement when the shoe is visible. "
     "Treat matching hand positions beside the hips as equivalent when the product lacks pockets. "
-    "Ignore differences in the reference's face, clothing and mannequin appearance. Mark uncertain "
-    "if a required gesture cannot be judged. Report visible pose mismatches in issues even when the "
-    "generated pose is natural and the garments are visible."
+    "Ignore differences in the reference's face, clothing and mannequin appearance. IMPORTANT: when an opaque "
+    "floor-length garment hides legs or feet in either image, do not infer or fail the pose for hidden leg crossing, "
+    "knee bend, foot direction, or weight support. Compare only the body parts visibly assessable in both images, "
+    "especially torso, shoulders, arms, hands, and clearly visible head orientation. If the visible pose agrees and "
+    "the lower body is concealed by the garment, pose_adherence passes; hidden anatomy alone is not uncertain or a "
+    "mismatch. Use uncertain only when a required visible gesture cannot be judged. Report concrete visible pose "
+    "mismatches in issues even when the generated pose is natural and the garments are visible."
 )
 
 
 REFERENCE_ALIGNMENT_CHECKS = (
     ' Score "reference_head_alignment" independently. Compare head turn toward the viewer left or right, '
     'side tilt or shift over the shoulders, and chin angle. Compare visible gaze when possible. Compare '
-    'orientation even for a faceless mannequin. Use the source portrait for identity only. '
+    'orientation for clear, substantial differences; minor tilt or gaze variation is acceptable. A faceless mannequin '
+    'does not provide reliable gaze evidence, so do not fail on guessed gaze or subtle head-angle differences. '
+    'Use the source portrait for identity only. '
     'Score "reference_hand_alignment" independently. Compare both elbow bends, wrist locations relative to '
     'the waist, and whether the hands meet, overlap, or hang apart. If the target has hands together in '
     'front of the waist, arms down with separate hands must fail. Mark uncertain for ambiguous visible '
     'features. Use not_applicable only when that region of the reference is genuinely unobservable. '
-    'A material change in either check must fail even if the overall stance looks similar. '
+    'Fail only a clear, material change in visible head or hand alignment, not subtle variation or features hidden by the garment. '
 )
 
 

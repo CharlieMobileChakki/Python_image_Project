@@ -721,6 +721,9 @@ def process_virtual_tryon_pipeline(
         report("Image reviewed", look=combo_idx + 1, face=face_review, garments=quality)
         if face_review != "accepted" or quality["status"] != "accepted":
             reason = face_review if face_review != "accepted" else quality["status"]
+            issue_details = quality.get("issues") if isinstance(quality, dict) else None
+            if isinstance(issue_details, list) and issue_details:
+                reason = f"{reason}|{' ; '.join(str(issue)[:160] for issue in issue_details[:3])}"[:700]
             logger.info("Try-on review rejected look | job_id=%s look=%s reason=%s", job_id, combo_idx + 1, reason)
             return None, "outfit_review_unavailable" if face_review == "accepted" and reason == "review_unavailable" else reason
 
@@ -812,7 +815,12 @@ def process_virtual_tryon_pipeline(
         if any(item["reason"] == "pose_framing_unavailable" for item in rejected_looks):
             raise TryOnOutputRejected("Generated image was rejected: full-body framing could not be verified.")
         if any(item["reason"].startswith("pose_") for item in rejected_looks):
-            raise TryOnOutputRejected("Generated image was rejected: it did not match the selected pose closely enough.")
+            pose_reasons = [item["reason"].partition("|")[2] for item in rejected_looks
+                            if item["reason"].startswith("pose_") and "|" in item["reason"]]
+            detail = f" Visible review findings: {'; '.join(pose_reasons)[:500]}" if pose_reasons else ""
+            raise TryOnOutputRejected(
+                "Generated image was rejected: it did not match the selected pose closely enough." + detail
+            )
         if any(item["reason"] == "accessory_mismatch" for item in rejected_looks):
             raise TryOnOutputRejected("Generated image was rejected: selected accessories could not be verified.")
         if any(item["reason"].startswith("outfit_") for item in rejected_looks):
