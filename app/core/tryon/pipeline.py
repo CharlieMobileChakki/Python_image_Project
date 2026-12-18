@@ -719,7 +719,31 @@ def process_virtual_tryon_pipeline(
             if face_review == "accepted" else {"status": "skipped_for_face"}
         )
         report("Image reviewed", look=combo_idx + 1, face=face_review, garments=quality)
-        if face_review != "accepted" or quality["status"] != "accepted":
+        # A pose mismatch is useful review feedback, but it should not discard an
+        # otherwise generated try-on image. Keep face and garment checks strict.
+        pose_related_checks = {
+            "pose_adherence",
+            "reference_head_alignment",
+            "reference_hand_alignment",
+        }
+        reviewed_checks = quality.get("checks") or {}
+        has_non_pose_failure = any(
+            check not in pose_related_checks and outcome == "fail"
+            for check, outcome in reviewed_checks.items()
+        )
+        has_accessory_failure = any(
+            isinstance(item, dict) and item.get("status") == "fail"
+            for item in quality.get("accessory_wearing", [])
+        )
+        pose_mismatch_only = (
+            face_review == "accepted"
+            and quality.get("status") == "pose_mismatch"
+            and not quality.get("missing")
+            and not quality.get("unexpected")
+            and not has_non_pose_failure
+            and not has_accessory_failure
+        )
+        if face_review != "accepted" or (quality["status"] != "accepted" and not pose_mismatch_only):
             reason = face_review if face_review != "accepted" else quality["status"]
             issue_details = quality.get("issues") if isinstance(quality, dict) else None
             if isinstance(issue_details, list) and issue_details:
