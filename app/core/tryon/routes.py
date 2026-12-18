@@ -6,6 +6,7 @@ from hashlib import sha256
 import json
 import logging
 import os
+import re
 from time import monotonic
 from typing import Any
 
@@ -82,6 +83,11 @@ async def virtual_tryon(
     idempotency_key: str | None = Header(None, min_length=16, max_length=128),
 ):
     """Curate outfit pairings from multiple garments + accessories and render avatar try-on images."""
+    if idempotency_key and idempotency_key.startswith("ai-stylist-"):
+        linked_look_id = idempotency_key.removeprefix("ai-stylist-")
+        if re.fullmatch(r"[a-fA-F0-9]{24}", linked_look_id):
+            # Internal usage rows can join to AiLook without changing the app contract.
+            bind_prompt(tryon_look_key=linked_look_id.lower())
     try:
         bind_prompt(category="avatar", item_id="avatar", source_image_key="avatar_001")
         avatar_bytes = await validate_and_read_image(avatar, expected="portrait")

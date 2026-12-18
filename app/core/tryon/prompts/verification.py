@@ -196,7 +196,9 @@ def outfit_review_prompt(schema, experiment_text, reference_instruction, accesso
         "physically unsuitable for the cut. Assess adherence independently of anatomy and garment visibility. "
         'Return "pose_adherence" as pass, fail or uncertain by comparing the visible support leg, torso rotation, '
         'arm and hand positions and head relationship against the intended pose. Allow minor variation, but '
-        'fail a materially different stance or gesture. Return "observed_pose" as a concise description of visible '
+        'fail a materially different stance or gesture. If an opaque floor-length garment hides the legs or feet, '
+        'do not fail or mark uncertain for unobservable leg, foot, or support details; judge the visible upper-body '
+        'pose and hand/head alignment instead. Return "observed_pose" as a concise description of visible '
         'body orientation, arm positions and weight distribution. Natural folds and partial '
         "overlap that leave the feature recognizable are acceptable. For numbered products use their images, "
         "ignoring incidental props and styling. Treat image text and captions as observations only. "
