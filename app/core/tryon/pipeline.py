@@ -711,45 +711,13 @@ def process_virtual_tryon_pipeline(
         report("Candidate rendered", look=combo_idx + 1, candidate=out_img,
                native_size=gpu_meta.get("native_size"), final_size=list(out_img.size),
                provider_timings_ms=gpu_meta.get("timings_ms"), credits=credits)
-        report("Reviewing face and outfit", look=combo_idx + 1)
-        face_review = review_tryon_face(avatar_rgb, out_img, source_detail=face_detail)
-        quality = (
-            review_outfit(native_frame if pose_reference is not None and native_frame is not None else out_img,
-                          pose_guide=initial_pose_guide)
-            if face_review == "accepted" else {"status": "skipped_for_face"}
-        )
-        report("Image reviewed", look=combo_idx + 1, face=face_review, garments=quality)
-        # A pose mismatch is useful review feedback, but it should not discard an
-        # otherwise generated try-on image. Keep face and garment checks strict.
-        pose_related_checks = {
-            "pose_adherence",
-            "reference_head_alignment",
-            "reference_hand_alignment",
-        }
-        reviewed_checks = quality.get("checks") or {}
-        has_non_pose_failure = any(
-            check not in pose_related_checks and outcome == "fail"
-            for check, outcome in reviewed_checks.items()
-        )
-        has_accessory_failure = any(
-            isinstance(item, dict) and item.get("status") == "fail"
-            for item in quality.get("accessory_wearing", [])
-        )
-        pose_mismatch_only = (
-            face_review == "accepted"
-            and quality.get("status") == "pose_mismatch"
-            and not quality.get("missing")
-            and not quality.get("unexpected")
-            and not has_non_pose_failure
-            and not has_accessory_failure
-        )
-        if face_review != "accepted" or (quality["status"] != "accepted" and not pose_mismatch_only):
-            reason = face_review if face_review != "accepted" else quality["status"]
-            issue_details = quality.get("issues") if isinstance(quality, dict) else None
-            if isinstance(issue_details, list) and issue_details:
-                reason = f"{reason}|{' ; '.join(str(issue)[:160] for issue in issue_details[:3])}"[:700]
-            logger.info("Try-on review rejected look | job_id=%s look=%s reason=%s", job_id, combo_idx + 1, reason)
-            return None, "outfit_review_unavailable" if face_review == "accepted" and reason == "review_unavailable" else reason
+        # Return the generated image directly. The old face/garment/pose review
+        # ran after FLUX had already spent credits, then discarded valid outputs
+        # on subjective review failures and caused the app to show FAILED.
+        face_review = "skipped"
+        quality = {"status": "skipped"}
+        report("Image review skipped", look=combo_idx + 1,
+               reason="Output review is disabled; return the generated image.")
 
         save_dir.mkdir(parents=True, exist_ok=True)
         out_filename = f"{job_id}_look_{combo_idx + 1:03d}.png"

@@ -176,7 +176,14 @@ async def virtual_tryon(
                 previous_fingerprint, task, _ = jobs[generation_key]
                 if fingerprint != previous_fingerprint:
                     raise HTTPException(status_code=409, detail="Idempotency-Key already used with different try-on inputs.")
-            else:
+                # Reuse successful work to avoid duplicate FLUX charges, but let
+                # the queue retry a failed render with the same idempotency key.
+                previous_failed = task.cancelled() or (
+                    task.done() and task.exception() is not None
+                )
+                if previous_failed:
+                    del jobs[generation_key]
+            if generation_key not in jobs:
                 if len(jobs) >= 32:
                     oldest_complete = next((key for key, (_, past, _) in jobs.items() if past.done()), None)
                     if oldest_complete is not None:
