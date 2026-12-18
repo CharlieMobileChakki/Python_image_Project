@@ -344,7 +344,11 @@ def process_virtual_tryon_pipeline(
     job_id = uuid.uuid4().hex[:12]
     bind_prompt(job_id=job_id, category=occasion, item_id="wardrobe")
     save_dir = OUTPUT_DIR if output_dir is None else output_dir
-    first_variant = pose_variant or 0
+    first_variant = (
+        pose_variant if pose_variant is not None
+        else int(seed) % 4 if seed is not None
+        else int(job_id[:8], 16) % 4
+    )
     prompt_limit = min(FLUX_IMAGE_MODELS[model].prompt_limit for model in model_ids)
     if benchmark_models:
         prompt_limit = min(prompt_limit, 3000)

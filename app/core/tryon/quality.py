@@ -110,6 +110,13 @@ def _plan_footwear(selected, preserved, full_body, floor_length):
         return FootwearPlan("user_provided", selected["title"], visibility, "Uploaded footwear takes priority.")
     if source_shoes:
         return FootwearPlan("original_preserved", source_shoes, visibility, "Preserve footwear observed in the source.")
+    if full_body and not floor_length:
+        return FootwearPlan(
+            "ai_selected",
+            "A coordinated, realistic pair of shoes that suits the garment, occasion, and avatar",
+            visibility,
+            "Full-body outfit with visible feet; add appropriate footwear.",
+        )
     return FootwearPlan("not_required", "", visibility, "No footwear was supplied or observed.")
 
 
